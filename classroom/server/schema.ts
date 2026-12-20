@@ -1,0 +1,153 @@
+import type { Db } from '../../src/core/db/database';
+
+/** Classroom schema. One SQLite file per deployment; a deployment can hold several schools. */
+export function migrateClassroom(db: Db): void {
+  if (db.userVersion >= 1) return;
+  db.tx(() => {
+    db.exec(`
+      CREATE TABLE schools (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        teacher_code TEXT NOT NULL UNIQUE,
+        ai_provider TEXT NOT NULL DEFAULT 'demo',
+        ai_model TEXT NOT NULL DEFAULT '',
+        ai_base_url TEXT NOT NULL DEFAULT '',
+        ai_key TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE users (
+        id TEXT PRIMARY KEY,
+        school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+        email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('admin', 'teacher', 'student')),
+        password_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expires_at TEXT NOT NULL
+      );
+      CREATE TABLE classes (
+        id TEXT PRIMARY KEY,
+        school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+        teacher_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        subject TEXT NOT NULL DEFAULT '',
+        join_code TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE enrollments (
+        class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        grp TEXT NOT NULL DEFAULT '',
+        joined_at TEXT NOT NULL,
+        PRIMARY KEY (class_id, student_id)
+      );
+      CREATE TABLE posts (
+        id TEXT PRIMARY KEY,
+        class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+        author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        body TEXT NOT NULL,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        assignment_id TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE comments (
+        id TEXT PRIMARY KEY,
+        post_id TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+        author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE assignments (
+        id TEXT PRIMARY KEY,
+        class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('homework', 'practice', 'test')),
+        instructions TEXT NOT NULL DEFAULT '',
+        materials TEXT NOT NULL DEFAULT '',
+        questions TEXT NOT NULL DEFAULT '[]',
+        ai_mode TEXT NOT NULL DEFAULT 'hints' CHECK (ai_mode IN ('off', 'hints', 'tutor', 'open')),
+        ai_max_messages INTEGER NOT NULL DEFAULT 30,
+        ai_blocked_topics TEXT NOT NULL DEFAULT '',
+        ai_weight INTEGER NOT NULL DEFAULT 20,
+        time_limit_min INTEGER,
+        due_at TEXT,
+        status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published', 'template')),
+        target_group TEXT NOT NULL DEFAULT '',
+        published_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE assignment_targets (
+        assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        reason TEXT NOT NULL DEFAULT 'class',
+        assigned_at TEXT NOT NULL,
+        PRIMARY KEY (assignment_id, student_id)
+      );
+      CREATE TABLE assign_rules (
+        id TEXT PRIMARY KEY,
+        class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('weekly', 'score_below')),
+        template_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+        target_group TEXT NOT NULL DEFAULT '',
+        weekday INTEGER,
+        time TEXT,
+        due_days INTEGER NOT NULL DEFAULT 7,
+        source_assignment_id TEXT REFERENCES assignments(id) ON DELETE CASCADE,
+        threshold INTEGER,
+        active INTEGER NOT NULL DEFAULT 1,
+        copy_id TEXT,
+        last_run_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE ai_sessions (
+        id TEXT PRIMARY KEY,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        class_id TEXT REFERENCES classes(id) ON DELETE CASCADE,
+        assignment_id TEXT REFERENCES assignments(id) ON DELETE CASCADE,
+        policy TEXT NOT NULL,
+        paused INTEGER NOT NULL DEFAULT 0,
+        started_at TEXT NOT NULL,
+        last_active_at TEXT NOT NULL
+      );
+      CREATE TABLE ai_messages (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES ai_sessions(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('student', 'assistant', 'teacher', 'system')),
+        content TEXT NOT NULL,
+        flags TEXT NOT NULL DEFAULT '[]',
+        draft TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX ai_messages_session ON ai_messages(session_id, created_at);
+      CREATE TABLE submissions (
+        id TEXT PRIMARY KEY,
+        assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        answers TEXT NOT NULL DEFAULT '{}',
+        reflection TEXT NOT NULL DEFAULT '',
+        paste_count INTEGER NOT NULL DEFAULT 0,
+        started_at TEXT NOT NULL,
+        submitted_at TEXT,
+        UNIQUE (assignment_id, student_id)
+      );
+      CREATE TABLE grades (
+        submission_id TEXT PRIMARY KEY REFERENCES submissions(id) ON DELETE CASCADE,
+        work_score REAL NOT NULL,
+        work_max REAL NOT NULL,
+        work_detail TEXT NOT NULL,
+        ai_score REAL,
+        ai_detail TEXT NOT NULL,
+        final_percent REAL NOT NULL,
+        needs_review INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'auto' CHECK (status IN ('auto', 'reviewed')),
+        teacher_comment TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL
+      );
+    `);
+    db.userVersion = 1;
+  });
+}

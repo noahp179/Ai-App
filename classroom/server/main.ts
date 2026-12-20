@@ -1,0 +1,25 @@
+#!/usr/bin/env node
+// TeachAID classroom server: the API and the built web app on one port.
+//
+//   npm run classroom -- [--port 8080] [--host 0.0.0.0] [--db ./classroom.db] [--seed-demo]
+import path from 'node:path';
+import { createClassroomServer } from './app';
+import { seedDemo } from './seed';
+
+function arg(name: string, fallback: string): string {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > 0 && process.argv[i + 1] ? process.argv[i + 1]! : fallback;
+}
+
+const port = Number(arg('port', process.env.PORT ?? '8080'));
+const host = arg('host', process.env.HOST ?? '127.0.0.1');
+const dbPath = path.resolve(arg('db', process.env.TEACHAID_DB ?? 'classroom.db'));
+const staticDir = path.resolve(__dirname, '../classroom-web');
+const { server, db, close } = createClassroomServer({ dbPath, staticDir, log: (l) => console.log(`${new Date().toISOString()} ${l}`) });
+if (process.argv.includes('--seed-demo')) {
+  const r = seedDemo(db);
+  if (r) console.log(`Demo school created. Teacher: ${r.teacher} / ${r.password}. Students: ${r.students.join(', ')} / ${r.password}.`);
+  else console.log('Demo school already exists.');
+}
+server.listen(port, host, () => console.log(`TeachAID on http://${host}:${port} (database ${dbPath})`));
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => void close().then(() => process.exit(0)));

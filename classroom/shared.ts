@@ -1,0 +1,139 @@
+// Types shared by the classroom server and web app.
+
+export type Role = 'admin' | 'teacher' | 'student';
+export type AssignmentKind = 'homework' | 'practice' | 'test';
+export type AiMode = 'off' | 'hints' | 'tutor' | 'open';
+export type QuestionType = 'mc' | 'numeric' | 'short' | 'long';
+
+export interface Question {
+  id: string;
+  type: QuestionType;
+  prompt: string;
+  /** Multiple choice options. */
+  choices?: string[];
+  /** Correct answer: the choice text for mc, a number for numeric, key words or a model answer for short/long. */
+  answer: string;
+  points: number;
+}
+
+export interface AiPolicy {
+  mode: AiMode;
+  maxMessages: number;
+  blockedTopics: string[];
+  materials: string;
+  instructions: string;
+  title: string;
+}
+
+export interface Me {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  schoolId: string;
+  schoolName: string;
+}
+
+export interface ClassSummary {
+  id: string;
+  name: string;
+  subject: string;
+  joinCode: string;
+  teacherName: string;
+  studentCount: number;
+}
+
+export interface Assignment {
+  id: string;
+  classId: string;
+  title: string;
+  kind: AssignmentKind;
+  instructions: string;
+  materials: string;
+  questions: Question[];
+  aiMode: AiMode;
+  aiMaxMessages: number;
+  aiBlockedTopics: string;
+  aiWeight: number;
+  timeLimitMin: number | null;
+  dueAt: string | null;
+  status: 'draft' | 'published' | 'template';
+  targetGroup: string;
+  publishedAt: string | null;
+  createdAt: string;
+}
+
+/** What a student sees: no answers. */
+export type StudentAssignment = Omit<Assignment, 'questions'> & {
+  questions: Omit<Question, 'answer'>[];
+  submission: { startedAt: string; submittedAt: string | null; answers: Record<string, string>; reflection: string } | null;
+  grade: GradeView | null;
+};
+
+export interface Flag {
+  kind: 'answer_seeking' | 'off_topic' | 'blocked_topic' | 'answer_leak_blocked' | 'cap_reached' | 'safety';
+  note: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'student' | 'assistant' | 'teacher' | 'system';
+  content: string;
+  flags: Flag[];
+  createdAt: string;
+}
+
+export interface AiCriterion {
+  key: string;
+  label: string;
+  score: number; // 0..1
+  weight: number;
+  note: string;
+}
+
+export interface QuestionResult {
+  questionId: string;
+  earned: number;
+  max: number;
+  note: string;
+  needsReview: boolean;
+}
+
+export interface GradeView {
+  workScore: number;
+  workMax: number;
+  workDetail: QuestionResult[];
+  aiScore: number | null;
+  aiDetail: AiCriterion[];
+  finalPercent: number;
+  needsReview: boolean;
+  status: 'auto' | 'reviewed';
+  teacherComment: string;
+}
+
+export interface LiveSession {
+  sessionId: string;
+  studentId: string;
+  studentName: string;
+  assignmentId: string | null;
+  assignmentTitle: string;
+  paused: boolean;
+  lastActiveAt: string;
+  messageCount: number;
+  flagCount: number;
+  lastMessage: string;
+}
+
+export const AI_MODE_LABELS: Record<AiMode, string> = {
+  off: 'Off: no AI',
+  hints: 'Hints only',
+  tutor: 'Tutor',
+  open: 'Open',
+};
+
+export const AI_MODE_HELP: Record<AiMode, string> = {
+  off: 'Students cannot open the AI tutor. Use for closed tests.',
+  hints: 'The tutor asks guiding questions and gives one small hint at a time. It never gives answers or worked solutions.',
+  tutor: 'The tutor explains ideas and works through similar examples, but not the assigned questions.',
+  open: 'Students can use AI freely. Every message is still logged for you.',
+};

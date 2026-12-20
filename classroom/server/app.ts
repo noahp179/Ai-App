@@ -1,0 +1,1245 @@
+// TeachAID classroom API: schools, accounts, classes, the class stream,
+// assignments with auto-assign rules, the AI gateway, live monitoring and grading.
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { Db } from '../../src/core/db/database';
+import type {
+  AiPolicy,
+  Assignment,
+  ChatMessage,
+  ClassSummary,
+  Flag,
+  GradeView,
+  LiveSession,
+  Me,
+  Question,
+  StudentAssignment,
+} from '../shared';
+import { callModel, checkLeak, classifyStudentMessage, demoTutor, PROVIDERS, systemPrompt, type SchoolAi } from './ai';
+import { combine, gradeWork, scoreAiUse, type LoggedMessage, type WrittenGrader } from './grading';
+import { migrateClassroom } from './schema';
+
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+type Row = Record<string, unknown>;
+type UserRow = { id: string; school_id: string; email: string; name: string; role: Me['role']; password_hash: string };
+type AssignmentRow = {
+  id: string;
+  class_id: string;
+  title: string;
+  kind: Assignment['kind'];
+  instructions: string;
+  materials: string;
+  questions: string;
+  ai_mode: Assignment['aiMode'];
+  ai_max_messages: number;
+  ai_blocked_topics: string;
+  ai_weight: number;
+  time_limit_min: number | null;
+  due_at: string | null;
+  status: Assignment['status'];
+  target_group: string;
+  published_at: string | null;
+  created_at: string;
+};
+type ClassRow = { id: string; school_id: string; teacher_id: string; name: string; subject: string; join_code: string };
+type SessionRow = { id: string; student_id: string; class_id: string | null; assignment_id: string | null; policy: string; paused: number; started_at: string; last_active_at: string };
+type MsgRow = { id: string; session_id: string; role: ChatMessage['role']; content: string; flags: string; draft: string | null; created_at: string };
+
+interface Ctx {
+  method: string;
+  url: URL;
+  body: Row;
+  user: UserRow | null;
+}
+type Handler = (c: Ctx, params: string[]) => unknown | Promise<unknown>;
+
+export interface ClassroomOptions {
+  dbPath: string;
+  staticDir?: string;
+  log?: (line: string) => void;
+  now?: () => Date;
+}
+
+const now = (o: ClassroomOptions) => (o.now ? o.now() : new Date()).toISOString();
+const code = (n: number) => {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = randomBytes(n);
+  let s = '';
+  for (const b of bytes) s += alphabet[b % alphabet.length];
+  return s;
+};
+const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
+export function hashPassword(pw: string): string {
+  const salt = randomBytes(16);
+  return `${salt.toString('hex')}:${scryptSync(pw, salt, 32).toString('hex')}`;
+}
+function checkPassword(pw: string, stored: string): boolean {
+  const [salt, hash] = stored.split(':');
+  if (!salt || !hash) return false;
+  const a = scryptSync(pw, Buffer.from(salt, 'hex'), 32);
+  const b = Buffer.from(hash, 'hex');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function str(body: Row, key: string, opts: { max?: number; optional?: boolean; min?: number } = {}): string {
+  const v = body[key];
+  if (v === undefined || v === null || v === '') {
+    if (opts.optional) return '';
+    throw new HttpError(400, `${key} is required.`);
+  }
+  if (typeof v !== 'string') throw new HttpError(400, `${key} must be text.`);
+  const t = v.trim();
+  if (opts.min && t.length < opts.min) throw new HttpError(400, `${key} must be at least ${opts.min} characters.`);
+  if (t.length > (opts.max ?? 200)) throw new HttpError(400, `${key} is too long.`);
+  return t;
+}
+function num(body: Row, key: string, fallback: number | null, min: number, max: number): number | null {
+  const v = body[key];
+  if (v === undefined || v === null || v === '') return fallback;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < min || n > max) throw new HttpError(400, `${key} must be between ${min} and ${max}.`);
+  return n;
+}
+
+function parseQuestions(v: unknown): Question[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > 100) throw new HttpError(400, 'questions must be a list of up to 100 questions.');
+  return v.map((raw, i) => {
+    const q = raw as Row;
+    const type = q.type;
+    if (type !== 'mc' && type !== 'numeric' && type !== 'short' && type !== 'long') throw new HttpError(400, `Question ${i + 1} has an unknown type.`);
+    const prompt = str(q, 'prompt', { max: 4000 });
+    const answer = typeof q.answer === 'string' ? q.answer.trim().slice(0, 4000) : String(q.answer ?? '');
+    const choices = type === 'mc' ? (Array.isArray(q.choices) ? q.choices.map((c) => String(c).trim()).filter(Boolean).slice(0, 10) : []) : undefined;
+    if (type === 'mc' && (!choices || choices.length < 2)) throw new HttpError(400, `Question ${i + 1} needs at least two choices.`);
+    if (type === 'mc' && choices && !choices.includes(answer)) throw new HttpError(400, `Question ${i + 1}: the answer must be one of the choices.`);
+    if (type === 'numeric' && !Number.isFinite(Number(answer))) throw new HttpError(400, `Question ${i + 1}: the answer must be a number.`);
+    const points = Number(q.points ?? 1);
+    return {
+      id: typeof q.id === 'string' && q.id ? q.id.slice(0, 40) : randomUUID().slice(0, 8),
+      type,
+      prompt,
+      answer,
+      points: Number.isFinite(points) && points > 0 ? Math.min(points, 100) : 1,
+      ...(choices ? { choices } : {}),
+    };
+  });
+}
+
+export function createClassroomServer(opts: ClassroomOptions) {
+  const db = new Db(opts.dbPath);
+  migrateClassroom(db);
+  const log = opts.log ?? (() => {});
+
+  // ---------- live events (server-sent events) ----------
+  const listeners = new Map<string, Set<http.ServerResponse>>();
+  const publish = (userId: string, event: string, data: unknown) => {
+    const set = listeners.get(userId);
+    if (!set) return;
+    const line = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const res of set) res.write(line);
+  };
+
+  // ---------- helpers ----------
+  const issueToken = (userId: string) => {
+    const token = randomBytes(32).toString('base64url');
+    const expires = new Date(Date.now() + 30 * 864e5).toISOString();
+    db.run('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', [hashToken(token), userId, expires]);
+    return token;
+  };
+  const meOf = (u: UserRow): Me => {
+    const school = db.get<{ name: string }>('SELECT name FROM schools WHERE id = ?', [u.school_id]);
+    return { id: u.id, name: u.name, email: u.email, role: u.role, schoolId: u.school_id, schoolName: school?.name ?? '' };
+  };
+  const requireUser = (c: Ctx): UserRow => {
+    if (!c.user) throw new HttpError(401, 'Please sign in.');
+    return c.user;
+  };
+  const requireStaff = (c: Ctx): UserRow => {
+    const u = requireUser(c);
+    if (u.role === 'student') throw new HttpError(403, 'Only teachers can do this.');
+    return u;
+  };
+  const requireStudent = (c: Ctx): UserRow => {
+    const u = requireUser(c);
+    if (u.role !== 'student') throw new HttpError(403, 'Only students can do this.');
+    return u;
+  };
+  const classFor = (id: string): ClassRow => {
+    const k = db.get<ClassRow>('SELECT * FROM classes WHERE id = ?', [id]);
+    if (!k) throw new HttpError(404, 'Class not found.');
+    return k;
+  };
+  const isEnrolled = (classId: string, studentId: string) => !!db.get('SELECT 1 FROM enrollments WHERE class_id = ? AND student_id = ?', [classId, studentId]);
+  /** Teacher of the class, or an admin of its school. */
+  const teacherClass = (u: UserRow, classId: string): ClassRow => {
+    const k = classFor(classId);
+    if (k.teacher_id === u.id || (u.role === 'admin' && k.school_id === u.school_id)) return k;
+    throw new HttpError(403, 'This is not your class.');
+  };
+  const memberClass = (u: UserRow, classId: string): ClassRow => {
+    const k = classFor(classId);
+    if (u.role === 'student') {
+      if (!isEnrolled(classId, u.id)) throw new HttpError(403, 'You are not in this class.');
+      return k;
+    }
+    return teacherClass(u, classId);
+  };
+  const assignmentRow = (id: string): AssignmentRow => {
+    const a = db.get<AssignmentRow>('SELECT * FROM assignments WHERE id = ?', [id]);
+    if (!a) throw new HttpError(404, 'Assignment not found.');
+    return a;
+  };
+  const toAssignment = (a: AssignmentRow): Assignment => ({
+    id: a.id,
+    classId: a.class_id,
+    title: a.title,
+    kind: a.kind,
+    instructions: a.instructions,
+    materials: a.materials,
+    questions: JSON.parse(a.questions) as Question[],
+    aiMode: a.ai_mode,
+    aiMaxMessages: a.ai_max_messages,
+    aiBlockedTopics: a.ai_blocked_topics,
+    aiWeight: a.ai_weight,
+    timeLimitMin: a.time_limit_min,
+    dueAt: a.due_at,
+    status: a.status,
+    targetGroup: a.target_group,
+    publishedAt: a.published_at,
+    createdAt: a.created_at,
+  });
+  const isAssigned = (assignmentId: string, studentId: string) => !!db.get('SELECT 1 FROM assignment_targets WHERE assignment_id = ? AND student_id = ?', [assignmentId, studentId]);
+  const schoolAi = (schoolId: string): SchoolAi => {
+    const s = db.get<{ ai_provider: string; ai_model: string; ai_base_url: string; ai_key: string }>('SELECT ai_provider, ai_model, ai_base_url, ai_key FROM schools WHERE id = ?', [schoolId]);
+    return { provider: s?.ai_provider ?? 'demo', model: s?.ai_model ?? '', baseUrl: s?.ai_base_url ?? '', key: s?.ai_key ?? '' };
+  };
+  const toMsg = (m: MsgRow): ChatMessage => ({ id: m.id, role: m.role, content: m.content, flags: JSON.parse(m.flags) as Flag[], createdAt: m.created_at });
+  const gradeOf = (submissionId: string): GradeView | null => {
+    const g = db.get<Row>('SELECT * FROM grades WHERE submission_id = ?', [submissionId]);
+    if (!g) return null;
+    return {
+      workScore: g.work_score as number,
+      workMax: g.work_max as number,
+      workDetail: JSON.parse(g.work_detail as string),
+      aiScore: (g.ai_score as number | null) ?? null,
+      aiDetail: JSON.parse(g.ai_detail as string),
+      finalPercent: g.final_percent as number,
+      needsReview: !!g.needs_review,
+      status: g.status as GradeView['status'],
+      teacherComment: g.teacher_comment as string,
+    };
+  };
+
+  // ---------- assigning ----------
+  const assignToStudents = (a: AssignmentRow, studentIds: string[], reason: string) => {
+    const t = now(opts);
+    for (const sid of studentIds) db.run('INSERT OR IGNORE INTO assignment_targets (assignment_id, student_id, reason, assigned_at) VALUES (?, ?, ?, ?)', [a.id, sid, reason, t]);
+  };
+  const classStudents = (classId: string, group: string): string[] =>
+    db.all<{ student_id: string }>(`SELECT student_id FROM enrollments WHERE class_id = ? ${group ? 'AND grp = ?' : ''}`, group ? [classId, group] : [classId]).map((r) => r.student_id);
+  const publishAssignment = (a: AssignmentRow, authorId: string, reason = 'class') => {
+    const t = now(opts);
+    db.run("UPDATE assignments SET status = 'published', published_at = COALESCE(published_at, ?) WHERE id = ?", [t, a.id]);
+    if (a.target_group !== '__individual__') assignToStudents(a, classStudents(a.class_id, a.target_group), reason);
+    const due = a.due_at ? ` Due ${a.due_at.slice(0, 16).replace('T', ' ')}.` : '';
+    const who = a.target_group && a.target_group !== '__individual__' ? ` (group ${a.target_group})` : '';
+    if (a.target_group !== '__individual__') {
+      db.run('INSERT INTO posts (id, class_id, author_id, body, pinned, assignment_id, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)', [
+        randomUUID(),
+        a.class_id,
+        authorId,
+        `New ${a.kind}: **${a.title}**${who}.${due}`,
+        a.id,
+        t,
+      ]);
+    }
+  };
+  const cloneAssignment = (tpl: AssignmentRow, overrides: Partial<AssignmentRow>): AssignmentRow => {
+    const row: AssignmentRow = { ...tpl, ...overrides, id: randomUUID(), created_at: now(opts), published_at: null };
+    db.run(
+      `INSERT INTO assignments (id, class_id, title, kind, instructions, materials, questions, ai_mode, ai_max_messages, ai_blocked_topics, ai_weight, time_limit_min, due_at, status, target_group, created_at)
+       VALUES (:id, :class_id, :title, :kind, :instructions, :materials, :questions, :ai_mode, :ai_max_messages, :ai_blocked_topics, :ai_weight, :time_limit_min, :due_at, 'draft', :target_group, :created_at)`,
+      {
+        id: row.id,
+        class_id: row.class_id,
+        title: row.title,
+        kind: row.kind,
+        instructions: row.instructions,
+        materials: row.materials,
+        questions: row.questions,
+        ai_mode: row.ai_mode,
+        ai_max_messages: row.ai_max_messages,
+        ai_blocked_topics: row.ai_blocked_topics,
+        ai_weight: row.ai_weight,
+        time_limit_min: row.time_limit_min,
+        due_at: row.due_at,
+        target_group: row.target_group,
+        created_at: row.created_at,
+      },
+    );
+    return row;
+  };
+
+  type RuleRow = {
+    id: string;
+    class_id: string;
+    kind: 'weekly' | 'score_below';
+    template_id: string;
+    target_group: string;
+    weekday: number | null;
+    time: string | null;
+    due_days: number;
+    source_assignment_id: string | null;
+    threshold: number | null;
+    active: number;
+    last_run_at: string | null;
+    copy_id: string | null;
+  };
+  const runWeeklyRule = (r: RuleRow): string => {
+    const tpl = assignmentRow(r.template_id);
+    const k = classFor(r.class_id);
+    const at = opts.now ? opts.now() : new Date();
+    const due = new Date(at.getTime() + r.due_days * 864e5).toISOString();
+    const label = at.toISOString().slice(0, 10);
+    const copy = cloneAssignment(tpl, { title: `${tpl.title} (${label})`, due_at: due, target_group: r.target_group });
+    publishAssignment(copy, k.teacher_id, 'rule');
+    db.run('UPDATE assign_rules SET last_run_at = ? WHERE id = ?', [at.toISOString(), r.id]);
+    log(`auto-assign rule ${r.id} posted ${copy.id}`);
+    return copy.id;
+  };
+  /** Runs weekly rules that are due. Called every minute and from tests. */
+  const tickRules = () => {
+    const at = opts.now ? opts.now() : new Date();
+    const today = at.toISOString().slice(0, 10);
+    const hhmm = at.toISOString().slice(11, 16);
+    for (const r of db.all<RuleRow>("SELECT * FROM assign_rules WHERE kind = 'weekly' AND active = 1")) {
+      if (r.weekday !== at.getUTCDay()) continue;
+      if ((r.time ?? '00:00') > hhmm) continue;
+      if (r.last_run_at && r.last_run_at.slice(0, 10) === today) continue;
+      runWeeklyRule(r);
+    }
+  };
+  const applyScoreRules = (assignmentId: string, studentId: string, percent: number) => {
+    for (const r of db.all<RuleRow>("SELECT * FROM assign_rules WHERE kind = 'score_below' AND active = 1 AND source_assignment_id = ?", [assignmentId])) {
+      if (percent >= (r.threshold ?? 0)) continue;
+      let copyId = r.copy_id;
+      if (!copyId || !db.get('SELECT 1 FROM assignments WHERE id = ?', [copyId])) {
+        const tpl = assignmentRow(r.template_id);
+        const due = new Date((opts.now ? opts.now() : new Date()).getTime() + r.due_days * 864e5).toISOString();
+        const copy = cloneAssignment(tpl, { target_group: '__individual__', due_at: due });
+        publishAssignment(copy, classFor(r.class_id).teacher_id, 'rule');
+        copyId = copy.id;
+        db.run('UPDATE assign_rules SET copy_id = ? WHERE id = ?', [copyId, r.id]);
+      }
+      assignToStudents(assignmentRow(copyId), [studentId], `score under ${r.threshold}%`);
+      publish(studentId, 'assigned', { assignmentId: copyId });
+      log(`score rule ${r.id} assigned ${copyId} to ${studentId}`);
+    }
+  };
+
+  // ---------- grading ----------
+  const writtenGrader = (schoolId: string): WrittenGrader => async (q, answer) => {
+    const ai = schoolAi(schoolId);
+    if (ai.provider === 'demo') return null;
+    const text = await callModel(ai, {
+      system: 'You grade a secondary-school answer against the teacher\'s model answer or rubric. Reply with JSON only: {"fraction": number from 0 to 1, "note": "one sentence of feedback for the student"}.',
+      history: [{ role: 'user', content: `Question: ${q.prompt}\nModel answer or rubric: ${q.answer}\nStudent answer: ${answer}` }],
+    });
+    const m = text.match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    const v = JSON.parse(m[0]) as { fraction?: unknown; note?: unknown };
+    if (typeof v.fraction !== 'number') return null;
+    return { fraction: v.fraction, note: typeof v.note === 'string' ? v.note : '' };
+  };
+  const loggedMessages = (assignmentId: string, studentId: string): LoggedMessage[] =>
+    db
+      .all<MsgRow>(
+        'SELECT m.* FROM ai_messages m JOIN ai_sessions s ON s.id = m.session_id WHERE s.assignment_id = ? AND s.student_id = ? ORDER BY m.created_at, m.rowid',
+        [assignmentId, studentId],
+      )
+      .map((m) => ({ role: m.role, content: m.content, flags: JSON.parse(m.flags) as Flag[], draft: m.draft, createdAt: m.created_at }));
+  const gradeSubmission = async (subId: string, schoolId: string) => {
+    const s = db.get<{ id: string; assignment_id: string; student_id: string; answers: string; reflection: string; paste_count: number; started_at: string }>(
+      'SELECT * FROM submissions WHERE id = ?',
+      [subId],
+    );
+    if (!s) throw new HttpError(404, 'Submission not found.');
+    const a = toAssignment(assignmentRow(s.assignment_id));
+    const answers = JSON.parse(s.answers) as Record<string, string>;
+    const work = await gradeWork(a.questions, answers, writtenGrader(schoolId));
+    const ai = scoreAiUse({
+      questions: a.questions,
+      answers,
+      reflection: s.reflection,
+      pasteCount: s.paste_count,
+      startedAt: s.started_at,
+      aiMode: a.aiMode,
+      aiWeight: a.aiWeight,
+      messages: loggedMessages(a.id, s.student_id),
+    });
+    const g = combine(work, ai, a.aiWeight);
+    db.run(
+      `INSERT INTO grades (submission_id, work_score, work_max, work_detail, ai_score, ai_detail, final_percent, needs_review, status, teacher_comment, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'auto', '', ?)
+       ON CONFLICT(submission_id) DO UPDATE SET work_score = excluded.work_score, work_max = excluded.work_max, work_detail = excluded.work_detail,
+         ai_score = excluded.ai_score, ai_detail = excluded.ai_detail, final_percent = excluded.final_percent, needs_review = excluded.needs_review,
+         status = 'auto', updated_at = excluded.updated_at`,
+      [subId, g.workScore, g.workMax, JSON.stringify(g.workDetail), g.aiScore, JSON.stringify(g.aiDetail), g.finalPercent, g.needsReview ? 1 : 0, now(opts)],
+    );
+    return { grade: g, assignment: a, studentId: s.student_id };
+  };
+
+  // ---------- routes ----------
+  const routes: { method: string; pattern: RegExp; handler: Handler }[] = [];
+  const route = (method: string, p: string, handler: Handler) =>
+    routes.push({ method, pattern: new RegExp(`^/api${p.replace(/:[a-z]+/g, '([A-Za-z0-9_-]{1,64})')}$`), handler });
+
+  // Accounts
+  route('POST', '/schools', (c) => {
+    const schoolName = str(c.body, 'schoolName');
+    const name = str(c.body, 'name');
+    const email = str(c.body, 'email').toLowerCase();
+    const password = str(c.body, 'password', { min: 8 });
+    if (db.get('SELECT 1 FROM users WHERE email = ?', [email])) throw new HttpError(409, 'That email already has an account.');
+    const schoolId = randomUUID();
+    const userId = randomUUID();
+    db.tx(() => {
+      db.run('INSERT INTO schools (id, name, teacher_code, created_at) VALUES (?, ?, ?, ?)', [schoolId, schoolName, code(8), now(opts)]);
+      db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, 'admin', ?, ?)", [userId, schoolId, email, name, hashPassword(password), now(opts)]);
+    });
+    const u = db.get<UserRow>('SELECT * FROM users WHERE id = ?', [userId])!;
+    return { token: issueToken(userId), me: meOf(u) };
+  });
+  route('POST', '/signup/teacher', (c) => {
+    const teacherCode = str(c.body, 'teacherCode').toUpperCase();
+    const school = db.get<{ id: string }>('SELECT id FROM schools WHERE teacher_code = ?', [teacherCode]);
+    if (!school) throw new HttpError(404, 'That school code was not found. Ask your school admin for it.');
+    return signup(c, school.id, 'teacher');
+  });
+  route('POST', '/signup/student', (c) => {
+    const joinCode = str(c.body, 'joinCode').toUpperCase();
+    if (c.body.over13 !== true) throw new HttpError(400, 'TeachAID is for students aged 13 and over.');
+    const k = db.get<ClassRow>('SELECT * FROM classes WHERE join_code = ?', [joinCode]);
+    if (!k) throw new HttpError(404, 'That class code was not found. Check it with your teacher.');
+    const out = signup(c, k.school_id, 'student');
+    enroll(k, out.me.id);
+    return out;
+  });
+  const signup = (c: Ctx, schoolId: string, role: 'teacher' | 'student') => {
+    const name = str(c.body, 'name');
+    const email = str(c.body, 'email').toLowerCase();
+    const password = str(c.body, 'password', { min: 8 });
+    if (db.get('SELECT 1 FROM users WHERE email = ?', [email])) throw new HttpError(409, 'That email already has an account. Sign in instead.');
+    const id = randomUUID();
+    db.run('INSERT INTO users (id, school_id, email, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [id, schoolId, email, name, role, hashPassword(password), now(opts)]);
+    const u = db.get<UserRow>('SELECT * FROM users WHERE id = ?', [id])!;
+    return { token: issueToken(id), me: meOf(u) };
+  };
+  const enroll = (k: ClassRow, studentId: string) => {
+    db.run('INSERT OR IGNORE INTO enrollments (class_id, student_id, joined_at) VALUES (?, ?, ?)', [k.id, studentId, now(opts)]);
+    for (const a of db.all<AssignmentRow>("SELECT * FROM assignments WHERE class_id = ? AND status = 'published' AND target_group = ''", [k.id])) assignToStudents(a, [studentId], 'class');
+  };
+  route('POST', '/login', (c) => {
+    const email = str(c.body, 'email').toLowerCase();
+    const password = str(c.body, 'password');
+    const u = db.get<UserRow>('SELECT * FROM users WHERE email = ?', [email]);
+    if (!u || !checkPassword(password, u.password_hash)) throw new HttpError(401, 'Email or password is wrong.');
+    return { token: issueToken(u.id), me: meOf(u) };
+  });
+  route('POST', '/logout', (c) => {
+    const t = c.url.searchParams.get('token');
+    if (t) db.run('DELETE FROM sessions WHERE token_hash = ?', [hashToken(t)]);
+    return { ok: true };
+  });
+  route('GET', '/me', (c) => meOf(requireUser(c)));
+
+  // School settings
+  route('GET', '/school', (c) => {
+    const u = requireStaff(c);
+    const s = db.get<Row>('SELECT * FROM schools WHERE id = ?', [u.school_id])!;
+    const teachers = db.all<Row>("SELECT id, name, email, role FROM users WHERE school_id = ? AND role != 'student' ORDER BY name", [u.school_id]);
+    return {
+      name: s.name,
+      teacherCode: u.role === 'admin' ? s.teacher_code : null,
+      ai: { provider: s.ai_provider, model: s.ai_model, baseUrl: s.ai_base_url, hasKey: !!s.ai_key },
+      providers: PROVIDERS,
+      teachers,
+      isAdmin: u.role === 'admin',
+    };
+  });
+  route('PUT', '/school', (c) => {
+    const u = requireStaff(c);
+    if (u.role !== 'admin') throw new HttpError(403, 'Only the school admin can change school settings.');
+    const name = str(c.body, 'name', { optional: true });
+    if (name) db.run('UPDATE schools SET name = ? WHERE id = ?', [name, u.school_id]);
+    const ai = c.body.ai as Row | undefined;
+    if (ai) {
+      const provider = str(ai, 'provider');
+      if (!PROVIDERS.some((p) => p.id === provider)) throw new HttpError(400, 'Unknown AI provider.');
+      db.run('UPDATE schools SET ai_provider = ?, ai_model = ?, ai_base_url = ? WHERE id = ?', [provider, str(ai, 'model', { optional: true }), str(ai, 'baseUrl', { optional: true, max: 500 }), u.school_id]);
+      if (typeof ai.key === 'string' && ai.key.trim()) db.run('UPDATE schools SET ai_key = ? WHERE id = ?', [ai.key.trim(), u.school_id]);
+      if (ai.clearKey === true) db.run("UPDATE schools SET ai_key = '' WHERE id = ?", [u.school_id]);
+    }
+    return { ok: true };
+  });
+  route('POST', '/school/test-ai', async (c) => {
+    const u = requireStaff(c);
+    const ai = schoolAi(u.school_id);
+    if (ai.provider === 'demo') return { ok: true, reply: 'The built-in demo tutor is active.' };
+    try {
+      const reply = await callModel(ai, { system: 'Reply with one short sentence.', history: [{ role: 'user', content: 'Say hello to the teacher.' }] });
+      return { ok: true, reply };
+    } catch (e) {
+      return { ok: false, reply: e instanceof Error ? e.message : String(e) };
+    }
+  });
+
+  // Classes
+  route('GET', '/classes', (c) => {
+    const u = requireUser(c);
+    const sql = `SELECT c.*, t.name AS teacher_name, (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id) AS n
+                 FROM classes c JOIN users t ON t.id = c.teacher_id`;
+    const rows =
+      u.role === 'student'
+        ? db.all<Row>(`${sql} JOIN enrollments e2 ON e2.class_id = c.id WHERE e2.student_id = ? ORDER BY c.name`, [u.id])
+        : db.all<Row>(`${sql} WHERE c.teacher_id = ? ORDER BY c.name`, [u.id]);
+    return rows.map(
+      (r): ClassSummary => ({
+        id: r.id as string,
+        name: r.name as string,
+        subject: r.subject as string,
+        joinCode: u.role === 'student' ? '' : (r.join_code as string),
+        teacherName: r.teacher_name as string,
+        studentCount: Number(r.n),
+      }),
+    );
+  });
+  route('POST', '/classes', (c) => {
+    const u = requireStaff(c);
+    const id = randomUUID();
+    db.run('INSERT INTO classes (id, school_id, teacher_id, name, subject, join_code, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+      id,
+      u.school_id,
+      u.id,
+      str(c.body, 'name'),
+      str(c.body, 'subject', { optional: true }),
+      code(6),
+      now(opts),
+    ]);
+    return { id };
+  });
+  route('POST', '/classes/join', (c) => {
+    const u = requireStudent(c);
+    const k = db.get<ClassRow>('SELECT * FROM classes WHERE join_code = ?', [str(c.body, 'joinCode').toUpperCase()]);
+    if (!k || k.school_id !== u.school_id) throw new HttpError(404, 'That class code was not found.');
+    enroll(k, u.id);
+    return { id: k.id };
+  });
+  route('GET', '/classes/:id', (c, [id]) => {
+    const u = requireUser(c);
+    const k = memberClass(u, id!);
+    const teacher = db.get<{ name: string }>('SELECT name FROM users WHERE id = ?', [k.teacher_id]);
+    const students =
+      u.role === 'student'
+        ? []
+        : db.all<Row>('SELECT u.id, u.name, u.email, e.grp AS "group" FROM enrollments e JOIN users u ON u.id = e.student_id WHERE e.class_id = ? ORDER BY u.name', [k.id]);
+    return { id: k.id, name: k.name, subject: k.subject, joinCode: u.role === 'student' ? '' : k.join_code, teacherName: teacher?.name ?? '', students, isTeacher: u.role !== 'student' };
+  });
+  route('PUT', '/classes/:id/students/:sid', (c, [id, sid]) => {
+    teacherClass(requireStaff(c), id!);
+    db.run('UPDATE enrollments SET grp = ? WHERE class_id = ? AND student_id = ?', [str(c.body, 'group', { optional: true, max: 40 }), id!, sid!]);
+    return { ok: true };
+  });
+  route('DELETE', '/classes/:id/students/:sid', (c, [id, sid]) => {
+    teacherClass(requireStaff(c), id!);
+    db.run('DELETE FROM enrollments WHERE class_id = ? AND student_id = ?', [id!, sid!]);
+    return { ok: true };
+  });
+
+  // Stream
+  route('GET', '/classes/:id/posts', (c, [id]) => {
+    memberClass(requireUser(c), id!);
+    const posts = db.all<Row>(
+      'SELECT p.*, u.name AS author_name, u.role AS author_role FROM posts p JOIN users u ON u.id = p.author_id WHERE p.class_id = ? ORDER BY p.pinned DESC, p.created_at DESC LIMIT 200',
+      [id!],
+    );
+    return posts.map((p) => ({
+      id: p.id,
+      body: p.body,
+      pinned: !!p.pinned,
+      assignmentId: p.assignment_id,
+      authorName: p.author_name,
+      authorRole: p.author_role,
+      createdAt: p.created_at,
+      comments: db.all<Row>('SELECT c.id, c.body, c.created_at AS createdAt, u.name AS authorName FROM comments c JOIN users u ON u.id = c.author_id WHERE c.post_id = ? ORDER BY c.created_at', [p.id as string]),
+    }));
+  });
+  route('POST', '/classes/:id/posts', (c, [id]) => {
+    const u = requireStaff(c);
+    teacherClass(u, id!);
+    const pid = randomUUID();
+    db.run('INSERT INTO posts (id, class_id, author_id, body, pinned, created_at) VALUES (?, ?, ?, ?, ?, ?)', [pid, id!, u.id, str(c.body, 'body', { max: 10000 }), c.body.pinned === true ? 1 : 0, now(opts)]);
+    return { id: pid };
+  });
+  route('PUT', '/posts/:id', (c, [id]) => {
+    const u = requireStaff(c);
+    const p = db.get<{ class_id: string }>('SELECT class_id FROM posts WHERE id = ?', [id!]);
+    if (!p) throw new HttpError(404, 'Post not found.');
+    teacherClass(u, p.class_id);
+    db.run('UPDATE posts SET pinned = ? WHERE id = ?', [c.body.pinned === true ? 1 : 0, id!]);
+    return { ok: true };
+  });
+  route('DELETE', '/posts/:id', (c, [id]) => {
+    const u = requireStaff(c);
+    const p = db.get<{ class_id: string }>('SELECT class_id FROM posts WHERE id = ?', [id!]);
+    if (!p) throw new HttpError(404, 'Post not found.');
+    teacherClass(u, p.class_id);
+    db.run('DELETE FROM posts WHERE id = ?', [id!]);
+    return { ok: true };
+  });
+  route('POST', '/posts/:id/comments', (c, [id]) => {
+    const u = requireUser(c);
+    const p = db.get<{ class_id: string }>('SELECT class_id FROM posts WHERE id = ?', [id!]);
+    if (!p) throw new HttpError(404, 'Post not found.');
+    memberClass(u, p.class_id);
+    db.run('INSERT INTO comments (id, post_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)', [randomUUID(), id!, u.id, str(c.body, 'body', { max: 2000 }), now(opts)]);
+    return { ok: true };
+  });
+
+  // Assignments
+  const assignmentFields = (body: Row, partial: boolean) => {
+    const out: Row = {};
+    const set = (col: string, key: string, v: unknown) => {
+      if (!partial || body[key] !== undefined) out[col] = v;
+    };
+    if (!partial || body.title !== undefined) out.title = str(body, 'title');
+    if (body.kind !== undefined || !partial) {
+      const kind = body.kind ?? 'homework';
+      if (kind !== 'homework' && kind !== 'practice' && kind !== 'test') throw new HttpError(400, 'Unknown assignment kind.');
+      out.kind = kind;
+    }
+    set('instructions', 'instructions', str(body, 'instructions', { optional: true, max: 20000 }));
+    set('materials', 'materials', str(body, 'materials', { optional: true, max: 100000 }));
+    if (!partial || body.questions !== undefined) out.questions = JSON.stringify(parseQuestions(body.questions));
+    if (!partial || body.aiMode !== undefined) {
+      const m = body.aiMode ?? 'hints';
+      if (m !== 'off' && m !== 'hints' && m !== 'tutor' && m !== 'open') throw new HttpError(400, 'Unknown AI mode.');
+      out.ai_mode = m;
+    }
+    set('ai_max_messages', 'aiMaxMessages', num(body, 'aiMaxMessages', 30, 1, 500));
+    set('ai_blocked_topics', 'aiBlockedTopics', str(body, 'aiBlockedTopics', { optional: true, max: 2000 }));
+    set('ai_weight', 'aiWeight', num(body, 'aiWeight', 20, 0, 100));
+    set('time_limit_min', 'timeLimitMin', num(body, 'timeLimitMin', null, 1, 600));
+    if (!partial || body.dueAt !== undefined) {
+      const d = body.dueAt;
+      if (d && (typeof d !== 'string' || Number.isNaN(Date.parse(d)))) throw new HttpError(400, 'dueAt must be a date.');
+      out.due_at = d ? new Date(d as string).toISOString() : null;
+    }
+    set('target_group', 'targetGroup', str(body, 'targetGroup', { optional: true, max: 40 }));
+    if (body.template === true) out.status = 'template';
+    return out;
+  };
+
+  route('GET', '/classes/:id/assignments', (c, [id]) => {
+    const u = requireUser(c);
+    memberClass(u, id!);
+    if (u.role === 'student') {
+      const rows = db.all<AssignmentRow>(
+        "SELECT a.* FROM assignments a JOIN assignment_targets t ON t.assignment_id = a.id WHERE a.class_id = ? AND t.student_id = ? AND a.status = 'published' ORDER BY COALESCE(a.due_at, a.published_at) DESC",
+        [id!, u.id],
+      );
+      return rows.map((a) => {
+        const s = db.get<{ id: string; submitted_at: string | null; started_at: string }>('SELECT id, submitted_at, started_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
+        const g = s ? gradeOf(s.id) : null;
+        return {
+          id: a.id,
+          title: a.title,
+          kind: a.kind,
+          dueAt: a.due_at,
+          aiMode: a.ai_mode,
+          state: s?.submitted_at ? 'submitted' : s ? 'started' : 'not_started',
+          finalPercent: g && (g.status === 'reviewed' || !g.needsReview) ? g.finalPercent : null,
+        };
+      });
+    }
+    const rows = db.all<AssignmentRow>('SELECT * FROM assignments WHERE class_id = ? ORDER BY created_at DESC', [id!]);
+    return rows.map((a) => ({
+      ...toAssignment(a),
+      assigned: Number(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM assignment_targets WHERE assignment_id = ?', [a.id])?.n ?? 0),
+      submitted: Number(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM submissions WHERE assignment_id = ? AND submitted_at IS NOT NULL', [a.id])?.n ?? 0),
+    }));
+  });
+  route('POST', '/classes/:id/assignments', (c, [id]) => {
+    const u = requireStaff(c);
+    teacherClass(u, id!);
+    const f = assignmentFields(c.body, false);
+    const aid = randomUUID();
+    db.run(
+      `INSERT INTO assignments (id, class_id, title, kind, instructions, materials, questions, ai_mode, ai_max_messages, ai_blocked_topics, ai_weight, time_limit_min, due_at, status, target_group, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        aid,
+        id!,
+        f.title as string,
+        f.kind as string,
+        f.instructions as string,
+        f.materials as string,
+        f.questions as string,
+        f.ai_mode as string,
+        f.ai_max_messages as number,
+        f.ai_blocked_topics as string,
+        f.ai_weight as number,
+        f.time_limit_min as number | null,
+        f.due_at as string | null,
+        (f.status as string) ?? 'draft',
+        f.target_group as string,
+        now(opts),
+      ],
+    );
+    if (c.body.publish === true && f.status !== 'template') publishAssignment(assignmentRow(aid), u.id);
+    return { id: aid };
+  });
+  route('GET', '/assignments/:id', (c, [id]) => {
+    const u = requireUser(c);
+    const a = assignmentRow(id!);
+    memberClass(u, a.class_id);
+    if (u.role !== 'student') return toAssignment(a);
+    if (!isAssigned(a.id, u.id) || a.status !== 'published') throw new HttpError(404, 'Assignment not found.');
+    const full = toAssignment(a);
+    const s = db.get<{ id: string; started_at: string; submitted_at: string | null; answers: string; reflection: string }>('SELECT * FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
+    const g = s ? gradeOf(s.id) : null;
+    const out: StudentAssignment = {
+      ...full,
+      questions: full.questions.map(({ answer: _answer, ...q }) => q),
+      submission: s ? { startedAt: s.started_at, submittedAt: s.submitted_at, answers: JSON.parse(s.answers), reflection: s.reflection } : null,
+      grade: g,
+    };
+    return out;
+  });
+  route('PUT', '/assignments/:id', (c, [id]) => {
+    const u = requireStaff(c);
+    const a = assignmentRow(id!);
+    teacherClass(u, a.class_id);
+    const f = assignmentFields(c.body, true);
+    for (const [k, v] of Object.entries(f)) {
+      if (v === undefined) continue;
+      if (!/^[a-z_]+$/.test(k)) continue;
+      db.run(`UPDATE assignments SET ${k} = ? WHERE id = ?`, [v as string | number | null, a.id]);
+    }
+    return { ok: true };
+  });
+  route('POST', '/assignments/:id/publish', (c, [id]) => {
+    const u = requireStaff(c);
+    const a = assignmentRow(id!);
+    teacherClass(u, a.class_id);
+    if (a.status === 'template') throw new HttpError(400, 'Templates are posted by auto-assign rules. Make a copy to post it now.');
+    publishAssignment(a, u.id);
+    for (const sid of classStudents(a.class_id, a.target_group)) publish(sid, 'assigned', { assignmentId: a.id });
+    return { ok: true };
+  });
+  route('DELETE', '/assignments/:id', (c, [id]) => {
+    const u = requireStaff(c);
+    const a = assignmentRow(id!);
+    teacherClass(u, a.class_id);
+    db.run('DELETE FROM posts WHERE assignment_id = ?', [a.id]);
+    db.run('DELETE FROM assignments WHERE id = ?', [a.id]);
+    return { ok: true };
+  });
+  route('GET', '/assignments/:id/submissions', (c, [id]) => {
+    const u = requireStaff(c);
+    const a = assignmentRow(id!);
+    teacherClass(u, a.class_id);
+    return db
+      .all<Row>(
+        `SELECT u.id AS studentId, u.name AS studentName, s.id AS submissionId, s.started_at AS startedAt, s.submitted_at AS submittedAt
+         FROM assignment_targets t JOIN users u ON u.id = t.student_id
+         LEFT JOIN submissions s ON s.assignment_id = t.assignment_id AND s.student_id = t.student_id
+         WHERE t.assignment_id = ? ORDER BY u.name`,
+        [a.id],
+      )
+      .map((r) => ({ ...r, grade: r.submissionId ? gradeOf(r.submissionId as string) : null }));
+  });
+
+  // Student work
+  route('POST', '/assignments/:id/start', (c, [id]) => {
+    const u = requireStudent(c);
+    const a = assignmentRow(id!);
+    if (!isAssigned(a.id, u.id) || a.status !== 'published') throw new HttpError(404, 'Assignment not found.');
+    db.run("INSERT OR IGNORE INTO submissions (id, assignment_id, student_id, answers, started_at) VALUES (?, ?, ?, '{}', ?)", [randomUUID(), a.id, u.id, now(opts)]);
+    return { ok: true };
+  });
+  const saveDraft = (c: Ctx, a: AssignmentRow, u: UserRow) => {
+    const s = db.get<{ id: string; submitted_at: string | null }>('SELECT id, submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
+    if (!s) throw new HttpError(400, 'Start the assignment first.');
+    if (s.submitted_at) throw new HttpError(409, 'You already submitted this assignment.');
+    const answers = c.body.answers && typeof c.body.answers === 'object' ? (c.body.answers as Record<string, unknown>) : {};
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(answers)) clean[k.slice(0, 40)] = String(v ?? '').slice(0, 20000);
+    db.run('UPDATE submissions SET answers = ?, reflection = ?, paste_count = ? WHERE id = ?', [
+      JSON.stringify(clean),
+      str(c.body, 'reflection', { optional: true, max: 4000 }),
+      num(c.body, 'pasteCount', 0, 0, 10000) ?? 0,
+      s.id,
+    ]);
+    return s.id;
+  };
+  route('PUT', '/assignments/:id/draft', (c, [id]) => {
+    const u = requireStudent(c);
+    const a = assignmentRow(id!);
+    if (!isAssigned(a.id, u.id)) throw new HttpError(404, 'Assignment not found.');
+    saveDraft(c, a, u);
+    return { ok: true };
+  });
+  route('POST', '/assignments/:id/submit', async (c, [id]) => {
+    const u = requireStudent(c);
+    const a = assignmentRow(id!);
+    if (!isAssigned(a.id, u.id)) throw new HttpError(404, 'Assignment not found.');
+    const subId = saveDraft(c, a, u);
+    db.run('UPDATE submissions SET submitted_at = ? WHERE id = ?', [now(opts), subId]);
+    const { grade } = await gradeSubmission(subId, u.school_id);
+    if (!grade.needsReview) applyScoreRules(a.id, u.id, grade.finalPercent);
+    const k = classFor(a.class_id);
+    publish(k.teacher_id, 'submitted', { assignmentId: a.id, studentId: u.id });
+    return { ok: true };
+  });
+  route('GET', '/submissions/:id', (c, [id]) => {
+    const u = requireStaff(c);
+    const s = db.get<Row>('SELECT s.*, u.name AS student_name FROM submissions s JOIN users u ON u.id = s.student_id WHERE s.id = ?', [id!]);
+    if (!s) throw new HttpError(404, 'Submission not found.');
+    const a = assignmentRow(s.assignment_id as string);
+    teacherClass(u, a.class_id);
+    const sessions = db.all<SessionRow>('SELECT * FROM ai_sessions WHERE assignment_id = ? AND student_id = ?', [a.id, s.student_id as string]);
+    const chat = sessions.flatMap((ss) => db.all<MsgRow>('SELECT * FROM ai_messages WHERE session_id = ? ORDER BY created_at, rowid', [ss.id]).map(toMsg));
+    return {
+      id: s.id,
+      studentName: s.student_name,
+      startedAt: s.started_at,
+      submittedAt: s.submitted_at,
+      answers: JSON.parse(s.answers as string),
+      reflection: s.reflection,
+      pasteCount: s.paste_count,
+      assignment: toAssignment(a),
+      grade: gradeOf(s.id as string),
+      chat,
+    };
+  });
+  route('PUT', '/submissions/:id/grade', (c, [id]) => {
+    const u = requireStaff(c);
+    const s = db.get<{ id: string; assignment_id: string; student_id: string }>('SELECT * FROM submissions WHERE id = ?', [id!]);
+    if (!s) throw new HttpError(404, 'Submission not found.');
+    const a = assignmentRow(s.assignment_id);
+    teacherClass(u, a.class_id);
+    const g = gradeOf(s.id);
+    if (!g) throw new HttpError(400, 'This submission has not been graded yet.');
+    const earned = (c.body.earned ?? {}) as Record<string, unknown>;
+    const work = g.workDetail.map((r) => {
+      const v = earned[r.questionId];
+      if (v === undefined || v === null || v === '') return r;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0 || n > r.max) throw new HttpError(400, `Points must be between 0 and ${r.max}.`);
+      return { ...r, earned: n, needsReview: false, note: r.needsReview ? 'Graded by your teacher.' : r.note };
+    });
+    const aiScore = c.body.aiScore === undefined ? g.aiScore : c.body.aiScore === null ? null : num(c.body, 'aiScore', null, 0, 100);
+    const combined = combine(work, { score: aiScore, criteria: g.aiDetail }, a.ai_weight);
+    db.run("UPDATE grades SET work_score = ?, work_detail = ?, ai_score = ?, final_percent = ?, needs_review = 0, status = 'reviewed', teacher_comment = ?, updated_at = ? WHERE submission_id = ?", [
+      combined.workScore,
+      JSON.stringify(work),
+      aiScore,
+      combined.finalPercent,
+      str(c.body, 'teacherComment', { optional: true, max: 4000 }),
+      now(opts),
+      s.id,
+    ]);
+    applyScoreRules(a.id, s.student_id, combined.finalPercent);
+    publish(s.student_id, 'graded', { assignmentId: a.id });
+    return { ok: true };
+  });
+  route('POST', '/submissions/:id/regrade', async (c, [id]) => {
+    const u = requireStaff(c);
+    const s = db.get<{ id: string; assignment_id: string }>('SELECT id, assignment_id FROM submissions WHERE id = ?', [id!]);
+    if (!s) throw new HttpError(404, 'Submission not found.');
+    teacherClass(u, assignmentRow(s.assignment_id).class_id);
+    await gradeSubmission(s.id, u.school_id);
+    return { ok: true };
+  });
+  route('POST', '/submissions/:id/reopen', (c, [id]) => {
+    const u = requireStaff(c);
+    const s = db.get<{ id: string; assignment_id: string; student_id: string }>('SELECT * FROM submissions WHERE id = ?', [id!]);
+    if (!s) throw new HttpError(404, 'Submission not found.');
+    teacherClass(u, assignmentRow(s.assignment_id).class_id);
+    db.run('UPDATE submissions SET submitted_at = NULL WHERE id = ?', [s.id]);
+    db.run('DELETE FROM grades WHERE submission_id = ?', [s.id]);
+    publish(s.student_id, 'reopened', { assignmentId: s.assignment_id });
+    return { ok: true };
+  });
+
+  // Gradebook
+  route('GET', '/classes/:id/gradebook', (c, [id]) => {
+    const u = requireStaff(c);
+    teacherClass(u, id!);
+    const students = db.all<{ id: string; name: string }>('SELECT u.id, u.name FROM enrollments e JOIN users u ON u.id = e.student_id WHERE e.class_id = ? ORDER BY u.name', [id!]);
+    const assignments = db.all<{ id: string; title: string; kind: string; due_at: string | null }>("SELECT id, title, kind, due_at FROM assignments WHERE class_id = ? AND status = 'published' ORDER BY COALESCE(due_at, published_at)", [id!]);
+    const cells: Record<string, Record<string, { state: string; percent: number | null; aiScore: number | null; needsReview: boolean; submissionId: string | null }>> = {};
+    for (const s of students) {
+      cells[s.id] = {};
+      for (const a of assignments) {
+        if (!isAssigned(a.id, s.id)) continue;
+        const sub = db.get<{ id: string; submitted_at: string | null }>('SELECT id, submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, s.id]);
+        const g = sub ? gradeOf(sub.id) : null;
+        cells[s.id]![a.id] = {
+          state: sub?.submitted_at ? 'submitted' : sub ? 'started' : a.due_at && Date.parse(a.due_at) < Date.now() ? 'missing' : 'assigned',
+          percent: g?.finalPercent ?? null,
+          aiScore: g?.aiScore ?? null,
+          needsReview: g?.needsReview ?? false,
+          submissionId: sub?.id ?? null,
+        };
+      }
+    }
+    return { students, assignments: assignments.map((a) => ({ id: a.id, title: a.title, kind: a.kind, dueAt: a.due_at })), cells };
+  });
+
+  // Auto-assign rules
+  route('GET', '/classes/:id/rules', (c, [id]) => {
+    teacherClass(requireStaff(c), id!);
+    return db
+      .all<Row>(
+        `SELECT r.*, t.title AS template_title, s.title AS source_title FROM assign_rules r JOIN assignments t ON t.id = r.template_id
+         LEFT JOIN assignments s ON s.id = r.source_assignment_id WHERE r.class_id = ? ORDER BY r.created_at`,
+        [id!],
+      )
+      .map((r) => ({
+        id: r.id,
+        kind: r.kind,
+        templateId: r.template_id,
+        templateTitle: r.template_title,
+        targetGroup: r.target_group,
+        weekday: r.weekday,
+        time: r.time,
+        dueDays: r.due_days,
+        sourceAssignmentId: r.source_assignment_id,
+        sourceTitle: r.source_title,
+        threshold: r.threshold,
+        active: !!r.active,
+        lastRunAt: r.last_run_at,
+      }));
+  });
+  route('POST', '/classes/:id/rules', (c, [id]) => {
+    teacherClass(requireStaff(c), id!);
+    const kind = c.body.kind;
+    if (kind !== 'weekly' && kind !== 'score_below') throw new HttpError(400, 'Unknown rule kind.');
+    const tpl = assignmentRow(str(c.body, 'templateId'));
+    if (tpl.class_id !== id) throw new HttpError(400, 'The assignment must be in this class.');
+    let source: string | null = null;
+    if (kind === 'score_below') {
+      const s = assignmentRow(str(c.body, 'sourceAssignmentId'));
+      if (s.class_id !== id) throw new HttpError(400, 'The assignment must be in this class.');
+      source = s.id;
+    }
+    const time = kind === 'weekly' ? str(c.body, 'time') : null;
+    if (time && !/^\d{2}:\d{2}$/.test(time)) throw new HttpError(400, 'time must look like 08:00.');
+    const rid = randomUUID();
+    db.run(
+      'INSERT INTO assign_rules (id, class_id, kind, template_id, target_group, weekday, time, due_days, source_assignment_id, threshold, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        rid,
+        id!,
+        kind,
+        tpl.id,
+        str(c.body, 'targetGroup', { optional: true, max: 40 }),
+        kind === 'weekly' ? num(c.body, 'weekday', null, 0, 6) : null,
+        time,
+        num(c.body, 'dueDays', 7, 0, 60) ?? 7,
+        source,
+        kind === 'score_below' ? num(c.body, 'threshold', 70, 1, 100) : null,
+        now(opts),
+      ],
+    );
+    return { id: rid };
+  });
+  route('POST', '/rules/:id/run', (c, [id]) => {
+    const r = db.get<RuleRow>('SELECT * FROM assign_rules WHERE id = ?', [id!]);
+    if (!r) throw new HttpError(404, 'Rule not found.');
+    teacherClass(requireStaff(c), r.class_id);
+    if (r.kind !== 'weekly') throw new HttpError(400, 'Only schedule rules can be run now.');
+    return { assignmentId: runWeeklyRule(r) };
+  });
+  route('PUT', '/rules/:id', (c, [id]) => {
+    const r = db.get<RuleRow>('SELECT * FROM assign_rules WHERE id = ?', [id!]);
+    if (!r) throw new HttpError(404, 'Rule not found.');
+    teacherClass(requireStaff(c), r.class_id);
+    db.run('UPDATE assign_rules SET active = ? WHERE id = ?', [c.body.active === true ? 1 : 0, r.id]);
+    return { ok: true };
+  });
+  route('DELETE', '/rules/:id', (c, [id]) => {
+    const r = db.get<RuleRow>('SELECT * FROM assign_rules WHERE id = ?', [id!]);
+    if (!r) throw new HttpError(404, 'Rule not found.');
+    teacherClass(requireStaff(c), r.class_id);
+    db.run('DELETE FROM assign_rules WHERE id = ?', [r.id]);
+    return { ok: true };
+  });
+
+  // AI sessions
+  const sessionView = (s: SessionRow) => {
+    const policy = JSON.parse(s.policy) as AiPolicy;
+    const messages = db.all<MsgRow>('SELECT * FROM ai_messages WHERE session_id = ? ORDER BY created_at, rowid', [s.id]).map(toMsg);
+    const used = messages.filter((m) => m.role === 'student').length;
+    return { id: s.id, assignmentId: s.assignment_id, mode: policy.mode, paused: !!s.paused, maxMessages: policy.maxMessages, remaining: Math.max(0, policy.maxMessages - used), messages };
+  };
+  route('POST', '/ai/sessions', (c) => {
+    const u = requireStudent(c);
+    const assignmentId = typeof c.body.assignmentId === 'string' ? c.body.assignmentId : null;
+    if (assignmentId) {
+      const a = assignmentRow(assignmentId);
+      if (!isAssigned(a.id, u.id)) throw new HttpError(404, 'Assignment not found.');
+      if (a.ai_mode === 'off') throw new HttpError(403, 'AI help is turned off for this assignment.');
+      const existing = db.get<SessionRow>('SELECT * FROM ai_sessions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
+      if (existing) return sessionView(existing);
+      const policy: AiPolicy = {
+        mode: a.ai_mode,
+        maxMessages: a.ai_max_messages,
+        blockedTopics: a.ai_blocked_topics.split(',').map((t) => t.trim()).filter(Boolean),
+        materials: a.materials,
+        instructions: [a.instructions, ...(JSON.parse(a.questions) as Question[]).map((q, i) => `Question ${i + 1}: ${q.prompt}`)].join('\n'),
+        title: a.title,
+      };
+      const id = randomUUID();
+      db.run('INSERT INTO ai_sessions (id, student_id, class_id, assignment_id, policy, started_at, last_active_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [id, u.id, a.class_id, a.id, JSON.stringify(policy), now(opts), now(opts)]);
+      return sessionView(db.get<SessionRow>('SELECT * FROM ai_sessions WHERE id = ?', [id])!);
+    }
+    const existing = db.get<SessionRow>('SELECT * FROM ai_sessions WHERE assignment_id IS NULL AND student_id = ? ORDER BY started_at DESC', [u.id]);
+    if (existing) return sessionView(existing);
+    const policy: AiPolicy = { mode: 'tutor', maxMessages: 200, blockedTopics: [], materials: '', instructions: 'Self-study: help the student learn whatever school subject they ask about.', title: 'Self-study' };
+    const id = randomUUID();
+    db.run('INSERT INTO ai_sessions (id, student_id, policy, started_at, last_active_at) VALUES (?, ?, ?, ?, ?)', [id, u.id, JSON.stringify(policy), now(opts), now(opts)]);
+    return sessionView(db.get<SessionRow>('SELECT * FROM ai_sessions WHERE id = ?', [id])!);
+  });
+  const sessionRow = (id: string) => {
+    const s = db.get<SessionRow>('SELECT * FROM ai_sessions WHERE id = ?', [id]);
+    if (!s) throw new HttpError(404, 'Chat not found.');
+    return s;
+  };
+  const insertMsg = (sessionId: string, role: ChatMessage['role'], content: string, flags: Flag[], draft: string | null): ChatMessage => {
+    const id = randomUUID();
+    const t = now(opts);
+    db.run('INSERT INTO ai_messages (id, session_id, role, content, flags, draft, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [id, sessionId, role, content, JSON.stringify(flags), draft, t]);
+    db.run('UPDATE ai_sessions SET last_active_at = ? WHERE id = ?', [t, sessionId]);
+    return { id, role, content, flags, createdAt: t };
+  };
+  route('GET', '/ai/sessions/:id', (c, [id]) => {
+    const u = requireUser(c);
+    const s = sessionRow(id!);
+    if (u.role === 'student' ? s.student_id !== u.id : !s.class_id || (teacherClass(u, s.class_id), false)) throw new HttpError(403, 'Not your chat.');
+    return sessionView(s);
+  });
+  route('POST', '/ai/sessions/:id/messages', async (c, [id]) => {
+    const u = requireStudent(c);
+    const s = sessionRow(id!);
+    if (s.student_id !== u.id) throw new HttpError(403, 'Not your chat.');
+    const policy = JSON.parse(s.policy) as AiPolicy;
+    const a = s.assignment_id ? assignmentRow(s.assignment_id) : null;
+    if (a) {
+      // The teacher may have changed the mode since the chat started; the stricter live setting wins.
+      const live = a.ai_mode;
+      if (live === 'off') throw new HttpError(403, 'Your teacher has turned AI help off for this assignment.');
+      policy.mode = live;
+      const sub = db.get<{ submitted_at: string | null }>('SELECT submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
+      if (sub?.submitted_at) throw new HttpError(409, 'This assignment is submitted, so the tutor is closed.');
+    }
+    if (s.paused) throw new HttpError(423, 'Your teacher has paused AI help for you. Keep working on your own for now.');
+    const content = str(c.body, 'content', { max: 4000 });
+    const draft = c.body.draft && typeof c.body.draft === 'object' ? JSON.stringify(c.body.draft).slice(0, 50000) : null;
+    const used = Number(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM ai_messages WHERE session_id = ? AND role = 'student'", [s.id])?.n ?? 0);
+    const k = s.class_id ? classFor(s.class_id) : null;
+    if (used >= policy.maxMessages) {
+      const sm = insertMsg(s.id, 'student', content, [{ kind: 'cap_reached', note: 'Asked after reaching the message limit.' }], draft);
+      const am = insertMsg(s.id, 'system', 'You have used all your AI messages for this assignment. Keep going on your own, you have got this.', [], null);
+      if (k) publish(k.teacher_id, 'ai.message', { sessionId: s.id, classId: k.id });
+      return { messages: [sm, am], remaining: 0 };
+    }
+    const flags = classifyStudentMessage(content, policy);
+    const sm = insertMsg(s.id, 'student', content, flags, draft);
+    let reply: string;
+    const ai = schoolAi(u.school_id);
+    const history = db
+      .all<MsgRow>("SELECT * FROM ai_messages WHERE session_id = ? AND role IN ('student', 'assistant') ORDER BY created_at, rowid", [s.id])
+      .slice(-30)
+      .map((m) => ({ role: m.role === 'student' ? ('user' as const) : ('assistant' as const), content: m.content }));
+    try {
+      reply = ai.provider === 'demo' ? demoTutor(policy, content, flags) : await callModel(ai, { system: systemPrompt(policy), history });
+    } catch (e) {
+      log(`AI error: ${e instanceof Error ? e.message : String(e)}`);
+      const m = insertMsg(s.id, 'system', 'The AI tutor is not available right now. Please try again in a minute, or ask your teacher.', [], null);
+      return { messages: [sm, m], remaining: Math.max(0, policy.maxMessages - used - 1) };
+    }
+    const questions = a ? (JSON.parse(a.questions) as Question[]) : [];
+    const checked = checkLeak(reply, questions, policy.mode);
+    const am = insertMsg(s.id, 'assistant', checked.text, checked.flag ? [checked.flag] : [], null);
+    if (k) {
+      publish(k.teacher_id, 'ai.message', { sessionId: s.id, classId: k.id });
+      if (flags.some((f) => f.kind === 'safety')) publish(k.teacher_id, 'safety', { sessionId: s.id, classId: k.id, studentName: u.name });
+    }
+    return { messages: [sm, am], remaining: Math.max(0, policy.maxMessages - used - 1) };
+  });
+
+  // Live monitor
+  route('GET', '/classes/:id/live', (c, [id]) => {
+    teacherClass(requireStaff(c), id!);
+    const rows = db.all<Row>(
+      `SELECT s.id, s.student_id, s.assignment_id, s.paused, s.last_active_at, u.name AS student_name, a.title AS assignment_title,
+         (SELECT COUNT(*) FROM ai_messages m WHERE m.session_id = s.id) AS n,
+         (SELECT COUNT(*) FROM ai_messages m WHERE m.session_id = s.id AND m.flags != '[]') AS f,
+         (SELECT content FROM ai_messages m WHERE m.session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS last
+       FROM ai_sessions s JOIN users u ON u.id = s.student_id LEFT JOIN assignments a ON a.id = s.assignment_id
+       WHERE s.class_id = ? ORDER BY f DESC, s.last_active_at DESC`,
+      [id!],
+    );
+    return rows.map(
+      (r): LiveSession => ({
+        sessionId: r.id as string,
+        studentId: r.student_id as string,
+        studentName: r.student_name as string,
+        assignmentId: (r.assignment_id as string | null) ?? null,
+        assignmentTitle: (r.assignment_title as string | null) ?? '',
+        paused: !!r.paused,
+        lastActiveAt: r.last_active_at as string,
+        messageCount: Number(r.n),
+        flagCount: Number(r.f),
+        lastMessage: ((r.last as string | null) ?? '').slice(0, 160),
+      }),
+    );
+  });
+  route('POST', '/ai/sessions/:id/pause', (c, [id]) => {
+    const u = requireStaff(c);
+    const s = sessionRow(id!);
+    if (!s.class_id) throw new HttpError(403, 'Not a class chat.');
+    teacherClass(u, s.class_id);
+    const paused = c.body.paused === true;
+    db.run('UPDATE ai_sessions SET paused = ? WHERE id = ?', [paused ? 1 : 0, s.id]);
+    insertMsg(s.id, 'system', paused ? 'Your teacher paused AI help.' : 'Your teacher turned AI help back on.', [], null);
+    publish(s.student_id, 'session', { sessionId: s.id });
+    return { ok: true };
+  });
+  route('POST', '/ai/sessions/:id/nudge', (c, [id]) => {
+    const u = requireStaff(c);
+    const s = sessionRow(id!);
+    if (!s.class_id) throw new HttpError(403, 'Not a class chat.');
+    teacherClass(u, s.class_id);
+    const m = insertMsg(s.id, 'teacher', str(c.body, 'content', { max: 2000 }), [], null);
+    publish(s.student_id, 'session', { sessionId: s.id });
+    return m;
+  });
+
+  // ---------- HTTP plumbing ----------
+  const readBody = (req: http.IncomingMessage): Promise<Row> =>
+    new Promise((resolve, reject) => {
+      let size = 0;
+      const chunks: Buffer[] = [];
+      req.on('data', (ch: Buffer) => {
+        size += ch.length;
+        if (size > 2_000_000) {
+          reject(new HttpError(413, 'Request too large.'));
+          req.destroy();
+        } else chunks.push(ch);
+      });
+      req.on('end', () => {
+        if (!chunks.length) return resolve({});
+        try {
+          const v = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          resolve(v && typeof v === 'object' ? (v as Row) : {});
+        } catch {
+          reject(new HttpError(400, 'Invalid JSON.'));
+        }
+      });
+      req.on('error', reject);
+    });
+  const userFromToken = (t: string | null): UserRow | null => {
+    if (!t) return null;
+    const s = db.get<{ user_id: string; expires_at: string }>('SELECT user_id, expires_at FROM sessions WHERE token_hash = ?', [hashToken(t)]);
+    if (!s || s.expires_at < new Date().toISOString()) return null;
+    return db.get<UserRow>('SELECT * FROM users WHERE id = ?', [s.user_id]) ?? null;
+  };
+  const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+  const serveStatic = (url: URL, res: http.ServerResponse) => {
+    const dir = opts.staticDir;
+    if (!dir || !existsSync(dir)) {
+      res.writeHead(404, { 'content-type': 'text/plain' }).end('Web app not built. Run npm run classroom:build.');
+      return;
+    }
+    let file = path.join(dir, path.normalize(decodeURIComponent(url.pathname)).replace(/^([/\\])+/, ''));
+    if (!file.startsWith(dir) || !existsSync(file) || statSync(file).isDirectory()) file = path.join(dir, 'index.html');
+    res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream', 'cache-control': file.endsWith('index.html') ? 'no-cache' : 'public, max-age=3600' });
+    res.end(readFileSync(file));
+  };
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (!url.pathname.startsWith('/api/')) return serveStatic(url, res);
+    const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : null;
+    const user = userFromToken(bearer ?? url.searchParams.get('token'));
+    if (url.pathname === '/api/events' && req.method === 'GET') {
+      if (!user) return void res.writeHead(401).end();
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+      res.write(': connected\n\n');
+      let set = listeners.get(user.id);
+      if (!set) listeners.set(user.id, (set = new Set()));
+      set.add(res);
+      const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+      req.on('close', () => {
+        clearInterval(ping);
+        set.delete(res);
+      });
+      return;
+    }
+    const send = (status: number, data: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(JSON.stringify(data));
+    };
+    try {
+      const match = routes.find((r) => r.method === req.method && r.pattern.test(url.pathname));
+      if (!match) return send(404, { error: 'Not found.' });
+      const params = (url.pathname.match(match.pattern) ?? []).slice(1);
+      const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readBody(req);
+      const out = await match.handler({ method: req.method ?? 'GET', url, body, user }, params);
+      send(200, out ?? { ok: true });
+    } catch (e) {
+      if (e instanceof HttpError) return send(e.status, { error: e.message });
+      log(`error ${req.method} ${url.pathname}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+      send(500, { error: 'Something went wrong on the server.' });
+    }
+  });
+
+  const timer = setInterval(() => {
+    try {
+      tickRules();
+    } catch (e) {
+      log(`rule tick failed: ${String(e)}`);
+    }
+  }, 60_000);
+  timer.unref();
+
+  return {
+    server,
+    db,
+    tickRules,
+    close: () =>
+      new Promise<void>((resolve) => {
+        clearInterval(timer);
+        for (const set of listeners.values()) for (const r of set) r.end();
+        server.close(() => {
+          db.close();
+          resolve();
+        });
+      }),
+  };
+}

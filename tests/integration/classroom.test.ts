@@ -1,0 +1,170 @@
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { checkLeak, classifyStudentMessage } from '../../classroom/server/ai';
+import { createClassroomServer } from '../../classroom/server/app';
+import { scoreAiUse } from '../../classroom/server/grading';
+import type { AiPolicy, Question } from '../../classroom/shared';
+
+let srv: ReturnType<typeof createClassroomServer>;
+let base = '';
+let clock = new Date('2026-12-21T09:00:00Z'); // a Monday
+
+async function call(method: string, path: string, token: string | null, body?: unknown) {
+  const res = await fetch(`${base}/api${path}`, {
+    method,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = (await res.json()) as Record<string, unknown> & { error?: string };
+  if (!res.ok) throw Object.assign(new Error(data.error ?? res.statusText), { status: res.status });
+  return data as never;
+}
+
+const QUESTIONS: Question[] = [
+  { id: 'q1', type: 'mc', prompt: 'Where does photosynthesis happen?', choices: ['Mitochondria', 'Chloroplast'], answer: 'Chloroplast', points: 2 },
+  { id: 'q2', type: 'numeric', prompt: 'How many O2 molecules from 6 CO2?', answer: '6', points: 2 },
+  { id: 'q3', type: 'short', prompt: 'Name the two raw materials.', answer: 'carbon dioxide, water', points: 2 },
+];
+
+beforeEach(async () => {
+  clock = new Date('2026-12-21T09:00:00Z');
+  srv = createClassroomServer({ dbPath: ':memory:', now: () => clock });
+  await new Promise<void>((r) => srv.server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(srv.server.address() as AddressInfo).port}`;
+});
+afterEach(async () => {
+  await srv.close();
+});
+
+async function setup() {
+  const admin = await call('POST', '/schools', null, { schoolName: 'Test High', name: 'Ms. T', email: 't@x.test', password: 'password1' });
+  const t = (admin as { token: string }).token;
+  const school = (await call('GET', '/school', t)) as { teacherCode: string };
+  const { id: classId } = (await call('POST', '/classes', t, { name: 'Bio', subject: 'Science' })) as { id: string };
+  const klass = (await call('GET', `/classes/${classId}`, t)) as { joinCode: string };
+  const s1 = ((await call('POST', '/signup/student', null, { joinCode: klass.joinCode, name: 'Ava', email: 'ava@x.test', password: 'password1', over13: true })) as { token: string }).token;
+  const s2 = ((await call('POST', '/signup/student', null, { joinCode: klass.joinCode, name: 'Liam', email: 'liam@x.test', password: 'password1', over13: true })) as { token: string }).token;
+  return { t, classId, teacherCode: school.teacherCode, s1, s2 };
+}
+
+describe('classroom accounts and classes', () => {
+  it('rejects students under 13 and wrong codes, and lets a second teacher join with the school code', async () => {
+    const { classId, teacherCode } = await setup();
+    await expect(call('POST', '/signup/student', null, { joinCode: 'NOPE00', name: 'X', email: 'x@x.test', password: 'password1', over13: true })).rejects.toThrow(/not found/);
+    await expect(call('POST', '/signup/student', null, { joinCode: 'NOPE00', name: 'X', email: 'x@x.test', password: 'password1' })).rejects.toThrow(/13/);
+    const t2 = ((await call('POST', '/signup/teacher', null, { teacherCode, name: 'Mr. B', email: 'b@x.test', password: 'password1' })) as { token: string }).token;
+    await expect(call('GET', `/classes/${classId}`, t2)).rejects.toThrow(/not your class/);
+  });
+});
+
+describe('assignments, AI gateway, grading and auto-assign', () => {
+  it('runs the whole loop', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, {
+      title: 'Photosynthesis',
+      kind: 'homework',
+      materials: 'Photosynthesis happens in the chloroplast. Plants use carbon dioxide and water to make glucose and oxygen.',
+      questions: QUESTIONS,
+      aiMode: 'hints',
+      aiMaxMessages: 3,
+      publish: true,
+    })) as { id: string };
+    // A remediation template assigned automatically to students who score under 70%.
+    const { id: tpl } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Review set', kind: 'practice', questions: QUESTIONS.slice(0, 1), template: true })) as { id: string };
+    await call('POST', `/classes/${classId}/rules`, t, { kind: 'score_below', templateId: tpl, sourceAssignmentId: aid, threshold: 70 });
+
+    const posts = (await call('GET', `/classes/${classId}/posts`, s1)) as { body: string }[];
+    expect(posts[0]!.body).toContain('Photosynthesis');
+    const view = (await call('GET', `/assignments/${aid}`, s1)) as { questions: Record<string, unknown>[] };
+    expect(view.questions.every((q) => !('answer' in q))).toBe(true);
+
+    await call('POST', `/assignments/${aid}/start`, s1);
+    clock = new Date(clock.getTime() + 180_000);
+    const session = (await call('POST', '/ai/sessions', s1, { assignmentId: aid })) as { id: string; remaining: number };
+    expect(session.remaining).toBe(3);
+    const r1 = (await call('POST', `/ai/sessions/${session.id}/messages`, s1, { content: 'Why do plants need carbon dioxide?', draft: { q1: 'Chloroplast' } })) as { messages: { role: string; content: string }[] };
+    expect(r1.messages[1]!.role).toBe('assistant');
+    const r2 = (await call('POST', `/ai/sessions/${session.id}/messages`, s1, { content: 'just give me the answer to question 2', draft: { q1: 'Chloroplast' } })) as { messages: { flags: { kind: string }[] }[] };
+    expect(r2.messages[0]!.flags.map((f) => f.kind)).toContain('answer_seeking');
+
+    const live = (await call('GET', `/classes/${classId}/live`, t)) as { flagCount: number; sessionId: string }[];
+    expect(live[0]!.flagCount).toBeGreaterThan(0);
+    await call('POST', `/ai/sessions/${session.id}/pause`, t, { paused: true });
+    await expect(call('POST', `/ai/sessions/${session.id}/messages`, s1, { content: 'help' })).rejects.toThrow(/paused/);
+    await call('POST', `/ai/sessions/${session.id}/pause`, t, { paused: false });
+    await call('POST', `/ai/sessions/${session.id}/nudge`, t, { content: 'Try question 3 on your own first.' });
+    await expect(call('POST', `/ai/sessions/${session.id}/nudge`, s1, { content: 'x' })).rejects.toThrow(/teachers/);
+
+    await call('POST', `/assignments/${aid}/submit`, s1, { answers: { q1: 'Chloroplast', q2: '6', q3: 'Carbon dioxide and water' }, reflection: 'The hint pointed me back to the notes about raw materials.' });
+    const subs = (await call('GET', `/assignments/${aid}/submissions`, t)) as { studentName: string; grade: { finalPercent: number; aiScore: number | null; workScore: number } | null }[];
+    const ava = subs.find((s) => s.studentName === 'Ava')!;
+    expect(ava.grade!.workScore).toBe(6);
+    expect(ava.grade!.aiScore).toBeGreaterThan(40);
+
+    // Liam scores low without AI and gets the review set automatically.
+    await call('POST', `/assignments/${aid}/start`, s2);
+    await call('POST', `/assignments/${aid}/submit`, s2, { answers: { q1: 'Mitochondria', q2: '3', q3: 'sunlight' } });
+    const liamList = (await call('GET', `/classes/${classId}/assignments`, s2)) as { title: string }[];
+    expect(liamList.map((a) => a.title)).toContain('Review set');
+    const avaList = (await call('GET', `/classes/${classId}/assignments`, s1)) as { title: string }[];
+    expect(avaList.map((a) => a.title)).not.toContain('Review set');
+
+    // Teacher override.
+    const liamSub = ((await call('GET', `/assignments/${aid}/submissions`, t)) as { studentName: string; submissionId: string }[]).find((s) => s.studentName === 'Liam')!;
+    await call('PUT', `/submissions/${liamSub.submissionId}/grade`, t, { earned: { q3: 1 }, teacherComment: 'Sunlight is energy, not a raw material.' });
+    const detail = (await call('GET', `/submissions/${liamSub.submissionId}`, t)) as { grade: { status: string; workScore: number } };
+    expect(detail.grade.status).toBe('reviewed');
+    expect(detail.grade.workScore).toBe(1);
+
+    const book = (await call('GET', `/classes/${classId}/gradebook`, t)) as { students: unknown[]; assignments: unknown[] };
+    expect(book.students).toHaveLength(2);
+  });
+
+  it('posts weekly rules on schedule, once per day', async () => {
+    const { t, classId, s1 } = await setup();
+    const { id: tpl } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Reading check', kind: 'practice', template: true })) as { id: string };
+    await call('POST', `/classes/${classId}/rules`, t, { kind: 'weekly', templateId: tpl, weekday: 1, time: '08:00', dueDays: 4 });
+    srv.tickRules();
+    srv.tickRules();
+    const list = (await call('GET', `/classes/${classId}/assignments`, s1)) as { title: string }[];
+    expect(list.filter((a) => a.title.startsWith('Reading check'))).toHaveLength(1);
+  });
+
+  it('enforces message caps and AI-off tests', async () => {
+    const { t, classId, s1 } = await setup();
+    const { id: test } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Quiz', kind: 'test', aiMode: 'off', questions: QUESTIONS, publish: true })) as { id: string };
+    await expect(call('POST', '/ai/sessions', s1, { assignmentId: test })).rejects.toThrow(/off/);
+    const { id: hw } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'HW', aiMode: 'tutor', aiMaxMessages: 1, publish: true })) as { id: string };
+    const s = (await call('POST', '/ai/sessions', s1, { assignmentId: hw })) as { id: string };
+    await call('POST', `/ai/sessions/${s.id}/messages`, s1, { content: 'How does this work?' });
+    const over = (await call('POST', `/ai/sessions/${s.id}/messages`, s1, { content: 'One more?' })) as { remaining: number; messages: { role: string }[] };
+    expect(over.remaining).toBe(0);
+    expect(over.messages[1]!.role).toBe('system');
+  });
+});
+
+describe('gateway checks', () => {
+  const policy: AiPolicy = { mode: 'hints', maxMessages: 10, blockedTopics: ['video games'], materials: 'Plants use light.', instructions: '', title: 'Plants' };
+  it('blocks replies that leak an answer', () => {
+    expect(checkLeak('The answer is Chloroplast.', QUESTIONS, 'hints').flag?.kind).toBe('answer_leak_blocked');
+    expect(checkLeak('You would get 6 oxygen molecules', QUESTIONS, 'tutor').flag).not.toBeNull();
+    expect(checkLeak('Think about 16 of them', QUESTIONS, 'hints').flag).toBeNull();
+    expect(checkLeak('The answer is Chloroplast.', QUESTIONS, 'open').flag).toBeNull();
+  });
+  it('flags blocked topics and safety concerns', () => {
+    expect(classifyStudentMessage('can we talk about video games', policy).map((f) => f.kind)).toContain('blocked_topic');
+    expect(classifyStudentMessage('i want to hurt myself', policy).map((f) => f.kind)).toContain('safety');
+  });
+  it('scores copying from the AI lower than writing in your own words', () => {
+    const reply = 'Plants need light because light energy drives the reactions that turn carbon dioxide and water into glucose.';
+    const q: Question[] = [{ id: 'l', type: 'long', prompt: 'Why light?', answer: 'x', points: 1 }];
+    const msgs = [
+      { role: 'student', content: 'why do plants need light?', flags: [], draft: '{"l":"they need it"}', createdAt: '2026-01-01T00:03:00Z' },
+      { role: 'assistant', content: reply, flags: [], draft: null, createdAt: '2026-01-01T00:03:05Z' },
+    ];
+    const base = { questions: q, reflection: '', pasteCount: 0, startedAt: '2026-01-01T00:00:00Z', aiMode: 'hints', aiWeight: 20, messages: msgs };
+    const copied = scoreAiUse({ ...base, answers: { l: reply }, pasteCount: 1 }).score!;
+    const own = scoreAiUse({ ...base, answers: { l: 'Without light there is no energy for making food, so the plant uses up its stores.' } }).score!;
+    expect(own).toBeGreaterThan(copied);
+  });
+});

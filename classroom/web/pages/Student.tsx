@@ -1,0 +1,274 @@
+import { useEffect, useRef, useState } from 'react';
+import { AI_MODE_LABELS, type GradeView, type StudentAssignment } from '../../shared';
+import { api, fmtDate, go, useEvents, useLoad } from '../api';
+import { Badge, Empty, Err, Md, Tabs, pct, tone, useAction } from '../ui';
+import { TutorPanel } from './Chat';
+import { Stream } from './Stream';
+
+interface WorkItem {
+  id: string;
+  title: string;
+  kind: string;
+  dueAt: string | null;
+  aiMode: keyof typeof AI_MODE_LABELS;
+  state: 'not_started' | 'started' | 'submitted';
+  finalPercent: number | null;
+}
+
+export function StudentClassPage({ classId, tab }: { classId: string; tab: string }) {
+  const k = useLoad<{ name: string; subject: string; teacherName: string }>(`/classes/${classId}`);
+  const work = useLoad<WorkItem[]>(`/classes/${classId}/assignments`);
+  useEvents((ev) => (ev === 'assigned' || ev === 'graded' || ev === 'reopened') && work.reload());
+  return (
+    <div className="page">
+      <h1>{k.data?.name}</h1>
+      <div className="muted">
+        {k.data?.subject} · {k.data?.teacherName}
+      </div>
+      <Tabs
+        active={tab}
+        onChange={(t) => go(`class/${classId}/${t}`)}
+        tabs={[
+          { id: 'work', label: 'My work' },
+          { id: 'stream', label: 'Stream' },
+        ]}
+      />
+      {tab === 'stream' ? (
+        <Stream classId={classId} canPost={false} />
+      ) : (
+        <div>
+          <Err msg={work.error} />
+          {work.data && work.data.length === 0 && <Empty>No work assigned yet.</Empty>}
+          {(work.data ?? []).map((w) => (
+            <a key={w.id} className="card work-item row between" href={`#/assignment/${w.id}`}>
+              <div>
+                <strong>{w.title}</strong>
+                <div className="muted small">
+                  <span className="cap">{w.kind}</span> · AI: {AI_MODE_LABELS[w.aiMode]} {w.dueAt ? `· due ${fmtDate(w.dueAt)}` : ''}
+                </div>
+              </div>
+              {w.state === 'submitted' ? (
+                w.finalPercent !== null ? <Badge tone={tone(w.finalPercent)}>{pct(w.finalPercent)}</Badge> : <Badge tone="info">Turned in</Badge>
+              ) : w.state === 'started' ? (
+                <Badge tone="warn">In progress</Badge>
+              ) : w.dueAt && Date.parse(w.dueAt) < Date.now() ? (
+                <Badge tone="bad">Missing</Badge>
+              ) : (
+                <Badge>To do</Badge>
+              )}
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }) {
+  const { data, error, reload } = useLoad<StudentAssignment>(`/assignments/${assignmentId}`);
+  useEvents((ev, d) => d.assignmentId === assignmentId && (ev === 'graded' || ev === 'reopened') && reload());
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [reflection, setReflection] = useState('');
+  const pastes = useRef(0);
+  const dirty = useRef(false);
+  const [saved, setSaved] = useState<string>('');
+  const [confirming, setConfirming] = useState(false);
+  const [nowMs, setNowMs] = useState(Date.now());
+  const a = useAction();
+  const answersRef = useRef(answers);
+  answersRef.current = answers;
+
+  useEffect(() => {
+    if (data?.submission) {
+      setAnswers(data.submission.answers);
+      setReflection(data.submission.reflection);
+    }
+  }, [data?.submission?.startedAt, data?.submission?.submittedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const started = !!data?.submission;
+  const submitted = !!data?.submission?.submittedAt;
+  // Autosave every few seconds while working.
+  useEffect(() => {
+    if (!started || submitted) return;
+    const t = setInterval(() => {
+      if (!dirty.current) return;
+      dirty.current = false;
+      api('PUT', `/assignments/${assignmentId}/draft`, { answers: answersRef.current, reflection, pasteCount: pastes.current })
+        .then(() => setSaved(`Saved ${new Date().toLocaleTimeString()}`))
+        .catch(() => (dirty.current = true));
+    }, 4000);
+    return () => clearInterval(t);
+  }, [started, submitted, assignmentId, reflection]);
+  useEffect(() => {
+    if (!data?.timeLimitMin || !started || submitted) return;
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [data?.timeLimitMin, started, submitted]);
+
+  if (!data) return <div className="page"><Err msg={error} /></div>;
+  const deadline = data.timeLimitMin && data.submission ? Date.parse(data.submission.startedAt) + data.timeLimitMin * 60_000 : null;
+  const left = deadline ? Math.max(0, deadline - nowMs) : null;
+  const edit = (id: string, v: string) => {
+    dirty.current = true;
+    setAnswers({ ...answers, [id]: v });
+  };
+  const onPaste = () => {
+    pastes.current += 1;
+  };
+  const submit = () =>
+    a.run(async () => {
+      await api('POST', `/assignments/${assignmentId}/submit`, { answers, reflection, pasteCount: pastes.current });
+      setConfirming(false);
+      reload();
+    });
+  const showTutor = data.aiMode !== 'off' && started;
+
+  return (
+    <div className={showTutor ? 'page work-layout' : 'page'}>
+      <div className="work-main">
+        <h1>{data.title}</h1>
+        <div className="muted">
+          <span className="cap">{data.kind}</span> {data.dueAt ? `· due ${fmtDate(data.dueAt)}` : ''} · AI: {AI_MODE_LABELS[data.aiMode]}
+          {data.timeLimitMin ? ` · ${data.timeLimitMin} minute limit` : ''}
+        </div>
+        {data.instructions && <Md text={data.instructions} />}
+        {data.materials && (
+          <details className="card">
+            <summary>Class notes for this assignment</summary>
+            <Md text={data.materials} />
+          </details>
+        )}
+        {!started ? (
+          <div className="card">
+            <p>{data.timeLimitMin ? `The ${data.timeLimitMin} minute timer starts when you click Start.` : 'Your answers save automatically as you work.'}</p>
+            <button className="primary" onClick={() => a.run(async () => (await api('POST', `/assignments/${assignmentId}/start`), reload()))}>
+              Start
+            </button>
+            <Err msg={a.error} />
+          </div>
+        ) : (
+          <>
+            {left !== null && !submitted && <div className={left < 120_000 ? 'alert bad' : 'alert'}>Time left: {Math.floor(left / 60000)}:{String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}</div>}
+            {submitted && <GradeCard grade={data.grade} questions={data.questions} />}
+            {data.questions.map((q, i) => {
+              const result = data.grade?.workDetail.find((r) => r.questionId === q.id);
+              return (
+                <div key={q.id} className="card question">
+                  <div className="row between">
+                    <strong>Question {i + 1}</strong>
+                    <span className="muted small">{result && data.grade && (!data.grade.needsReview || data.grade.status === 'reviewed') ? `${result.earned} / ${result.max}` : `${q.points} pts`}</span>
+                  </div>
+                  <Md text={q.prompt} />
+                  {q.type === 'mc' ? (
+                    <div className="choices">
+                      {(q.choices ?? []).map((c) => (
+                        <label key={c} className="check">
+                          <input type="radio" name={q.id} disabled={submitted} checked={answers[q.id] === c} onChange={() => edit(q.id, c)} /> {c}
+                        </label>
+                      ))}
+                    </div>
+                  ) : q.type === 'long' ? (
+                    <textarea rows={6} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste} onChange={(e) => edit(q.id, e.target.value)} />
+                  ) : (
+                    <input inputMode={q.type === 'numeric' ? 'decimal' : 'text'} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste} onChange={(e) => edit(q.id, e.target.value)} />
+                  )}
+                  {result && submitted && <div className="muted small">{result.note}</div>}
+                </div>
+              );
+            })}
+            {data.aiMode !== 'off' && (
+              <div className="card">
+                <strong>Reflection</strong>
+                <p className="muted small">In a sentence or two: how did the AI tutor help you, and what did you figure out yourself? This counts toward your AI-use score.</p>
+                <textarea rows={3} disabled={submitted} value={reflection} onChange={(e) => ((dirty.current = true), setReflection(e.target.value))} />
+              </div>
+            )}
+            {!submitted && (
+              <div className="row">
+                {confirming ? (
+                  <>
+                    <span>Submit now? You can't change answers after.</span>
+                    <button className="primary" disabled={a.busy} onClick={submit}>
+                      Yes, submit
+                    </button>
+                    <button onClick={() => setConfirming(false)}>Not yet</button>
+                  </>
+                ) : (
+                  <button className="primary" onClick={() => setConfirming(true)}>
+                    Submit
+                  </button>
+                )}
+                <span className="muted small">{saved}</span>
+              </div>
+            )}
+            <Err msg={a.error} />
+          </>
+        )}
+      </div>
+      {showTutor && (
+        <div className="work-side">
+          <TutorPanel assignmentId={assignmentId} getDraft={() => answersRef.current} closed={submitted} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function GradeCard({ grade, questions }: { grade: GradeView | null; questions: { id: string }[] }) {
+  if (!grade) return <div className="card">Turned in. Your grade will appear here.</div>;
+  if (grade.needsReview && grade.status !== 'reviewed') return <div className="card">Turned in. Some answers need your teacher to grade them, so your grade will appear soon.</div>;
+  void questions;
+  return (
+    <div className="card grade-card">
+      <div className="row between">
+        <div>
+          <div className="muted small">Final grade</div>
+          <div className="big-num">{pct(grade.finalPercent)}</div>
+        </div>
+        <div>
+          <div className="muted small">Work</div>
+          <div className="mid-num">
+            {grade.workScore} / {grade.workMax}
+          </div>
+        </div>
+        <div>
+          <div className="muted small">AI use</div>
+          <div className="mid-num">{grade.aiScore === null ? 'No AI used' : `${Math.round(grade.aiScore)} / 100`}</div>
+        </div>
+      </div>
+      {grade.aiDetail.length > 0 && (
+        <div className="criteria">
+          {grade.aiDetail.map((c) => (
+            <div key={c.key} className="criterion">
+              <div className="row between">
+                <span>{c.label}</span>
+                <span className="muted small">{Math.round(c.score * 100)}%</span>
+              </div>
+              <div className="bar">
+                <span style={{ width: `${c.score * 100}%` }} />
+              </div>
+              <div className="muted small">{c.note}</div>
+            </div>
+          ))}
+        </div>
+      )}
+      {grade.teacherComment && (
+        <div className="notice">
+          <strong>Teacher:</strong> {grade.teacherComment}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function SelfStudyPage() {
+  return (
+    <div className="page">
+      <h1>Self-study tutor</h1>
+      <p className="muted">Ask about anything you are learning at school. This chat is for your own practice and is not part of an assignment.</p>
+      <div className="narrow">
+        <TutorPanel assignmentId={null} />
+      </div>
+    </div>
+  );
+}

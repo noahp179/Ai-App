@@ -1,0 +1,174 @@
+import { useEffect, useState } from 'react';
+import type { ClassSummary, Me } from '../shared';
+import { api, go, setToken, getToken, useLoad, useRoute } from './api';
+import { AssignmentEditor } from './pages/AssignmentEditor';
+import { AuthPage } from './pages/Auth';
+import { SchoolPage } from './pages/School';
+import { StudentAssignmentPage, StudentClassPage, SelfStudyPage } from './pages/Student';
+import { SubmissionPage, AssignmentResultsPage } from './pages/Review';
+import { TeacherClassPage } from './pages/Teacher';
+import { Err } from './ui';
+
+export function App() {
+  const [me, setMe] = useState<Me | null>(null);
+  const [checked, setChecked] = useState(false);
+  useEffect(() => {
+    if (!getToken()) return setChecked(true);
+    api<Me>('GET', '/me')
+      .then(setMe)
+      .catch(() => setToken(null))
+      .finally(() => setChecked(true));
+  }, []);
+  if (!checked) return null;
+  if (!me)
+    return (
+      <AuthPage
+        onAuthed={(token, m) => {
+          setToken(token);
+          setMe(m);
+          go('');
+        }}
+      />
+    );
+  return <Shell me={me} />;
+}
+
+function Shell({ me }: { me: Me }) {
+  const route = useRoute();
+  const classes = useLoad<ClassSummary[]>('/classes', [route[0], route[1]]);
+  const staff = me.role !== 'student';
+  const signOut = async () => {
+    await api('POST', `/logout?token=${encodeURIComponent(getToken() ?? '')}`).catch(() => {});
+    setToken(null);
+    location.hash = '#/';
+    location.reload();
+  };
+  const [section, id, sub] = route;
+  let page;
+  if (section === 'class' && id) page = staff ? <TeacherClassPage classId={id} tab={sub ?? 'stream'} /> : <StudentClassPage classId={id} tab={sub ?? 'work'} />;
+  else if (section === 'assignment' && id && sub === 'edit') page = <AssignmentEditor assignmentId={id} />;
+  else if (section === 'new-assignment' && id) page = <AssignmentEditor classId={id} />;
+  else if (section === 'assignment' && id) page = staff ? <AssignmentResultsPage assignmentId={id} /> : <StudentAssignmentPage assignmentId={id} />;
+  else if (section === 'submission' && id) page = <SubmissionPage submissionId={id} />;
+  else if (section === 'self-study') page = <SelfStudyPage />;
+  else if (section === 'school' && staff) page = <SchoolPage />;
+  else page = <Home me={me} classes={classes.data} reload={classes.reload} error={classes.error} />;
+
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <a className="brand" href="#/">
+          <span className="logo">T</span> TeachAID
+        </a>
+        <div className="school">{me.schoolName}</div>
+        <nav>
+          <a href="#/" className={!section ? 'nav active' : 'nav'}>
+            Home
+          </a>
+          <div className="nav-head">Classes</div>
+          {(classes.data ?? []).map((k) => (
+            <a key={k.id} href={`#/class/${k.id}`} className={section === 'class' && id === k.id ? 'nav active' : 'nav'}>
+              {k.name}
+            </a>
+          ))}
+          {!staff && (
+            <>
+              <div className="nav-head">Learn</div>
+              <a href="#/self-study" className={section === 'self-study' ? 'nav active' : 'nav'}>
+                Self-study tutor
+              </a>
+            </>
+          )}
+          {staff && (
+            <>
+              <div className="nav-head">School</div>
+              <a href="#/school" className={section === 'school' ? 'nav active' : 'nav'}>
+                Settings and AI
+              </a>
+            </>
+          )}
+        </nav>
+        <div className="me">
+          <div>
+            <strong>{me.name}</strong>
+            <div className="muted small">{me.role === 'admin' ? 'School admin' : me.role === 'teacher' ? 'Teacher' : 'Student'}</div>
+          </div>
+          <button className="link" onClick={signOut}>
+            Sign out
+          </button>
+        </div>
+      </aside>
+      <main className="main">{page}</main>
+    </div>
+  );
+}
+
+function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] | null; reload: () => void; error: string | null }) {
+  const staff = me.role !== 'student';
+  const [name, setName] = useState('');
+  const [subject, setSubject] = useState('');
+  const [joinCode, setJoinCode] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const create = async () => {
+    setErr(null);
+    try {
+      const { id } = await api<{ id: string }>('POST', '/classes', { name, subject });
+      setName('');
+      setSubject('');
+      reload();
+      go(`class/${id}`);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+  const join = async () => {
+    setErr(null);
+    try {
+      const { id } = await api<{ id: string }>('POST', '/classes/join', { joinCode });
+      reload();
+      go(`class/${id}`);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+  return (
+    <div className="page">
+      <h1>Hi, {me.name.split(' ')[0]}</h1>
+      <Err msg={error} />
+      <div className="grid cards">
+        {(classes ?? []).map((k) => (
+          <a key={k.id} className="card class-card" href={`#/class/${k.id}`}>
+            <div className="class-name">{k.name}</div>
+            <div className="muted">{k.subject || 'Class'}</div>
+            <div className="muted small">{staff ? `${k.studentCount} students · join code ${k.joinCode}` : k.teacherName}</div>
+          </a>
+        ))}
+        {classes && classes.length === 0 && <div className="card muted">{staff ? 'Create your first class below.' : 'Join a class with the code from your teacher.'}</div>}
+      </div>
+      {staff ? (
+        <div className="card narrow">
+          <h3>Create a class</h3>
+          <div className="row">
+            <input placeholder="Class name, e.g. Biology 10" value={name} onChange={(e) => setName(e.target.value)} />
+            <input placeholder="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
+            <button className="primary" disabled={!name.trim()} onClick={create}>
+              Create
+            </button>
+          </div>
+          <Err msg={err} />
+        </div>
+      ) : (
+        <div className="card narrow">
+          <h3>Join a class</h3>
+          <div className="row">
+            <input placeholder="Class code" value={joinCode} onChange={(e) => setJoinCode(e.target.value.toUpperCase())} />
+            <button className="primary" disabled={!joinCode.trim()} onClick={join}>
+              Join
+            </button>
+          </div>
+          <Err msg={err} />
+        </div>
+      )}
+    </div>
+  );
+}
