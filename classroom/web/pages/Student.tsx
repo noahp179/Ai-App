@@ -121,7 +121,8 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
       setConfirming(false);
       reload();
     });
-  const showTutor = data.aiMode !== 'off' && started;
+  const released = submitted && !!data.grade && (!data.grade.needsReview || data.grade.status === 'reviewed');
+  const showTutor = (data.aiMode !== 'off' && started) || released;
 
   return (
     <div className={showTutor ? 'page work-layout' : 'page'}>
@@ -207,7 +208,11 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
       </div>
       {showTutor && (
         <div className="work-side">
-          <TutorPanel assignmentId={assignmentId} getDraft={() => answersRef.current} closed={submitted} />
+          {released ? (
+            <TutorPanel key="review" assignmentId={assignmentId} review />
+          ) : (
+            <TutorPanel key="work" assignmentId={assignmentId} getDraft={() => answersRef.current} closed={submitted} />
+          )}
         </div>
       )}
     </div>

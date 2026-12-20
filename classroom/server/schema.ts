@@ -20,6 +20,13 @@ export function migrateClassroom(db: Db): void {
       db.userVersion = 2;
     });
   }
+  if (db.userVersion < 3) {
+    db.tx(() => {
+      // 'review' chats open after the grade is released and may explain answers. They never count toward the AI-use score.
+      db.exec("ALTER TABLE ai_sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'work'");
+      db.userVersion = 3;
+    });
+  }
 }
 
 function migrateV1(db: Db): void {

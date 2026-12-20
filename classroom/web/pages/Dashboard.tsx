@@ -12,6 +12,10 @@ interface Dash {
 
 const KIND: Record<string, string> = {
   answer_seeking: 'asked for answers',
+  check_work: 'asked to check work',
+  jailbreak: 'tried to break the rules',
+  assigned_question: 'pasted a question',
+  evaluation_blocked: 'marking blocked',
   off_topic: 'off topic',
   blocked_topic: 'blocked topic',
   answer_leak_blocked: 'answer blocked',

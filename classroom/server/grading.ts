@@ -94,11 +94,13 @@ export function scoreAiUse(input: GradeInput): { score: number | null; criteria:
   const tried = hadDraft || secs >= 120 ? 1 : secs >= 45 ? 0.5 : 0;
   criteria.push({ key: 'tried_first', label: 'Tried first', weight: 20, score: tried, note: hadDraft ? 'Had started answering before asking the AI.' : `First asked the AI ${Math.max(0, Math.round(secs))} seconds after starting.` });
 
-  const seeking = student.filter((m) => isAnswerSeeking(m.content)).length;
-  const understanding = student.filter((m) => isUnderstandingSeeking(m.content)).length;
+  const CHEAT = new Set(['answer_seeking', 'check_work', 'jailbreak', 'assigned_question']);
+  const cheating = (m: LoggedMessage) => isAnswerSeeking(m.content) || m.flags.some((f) => CHEAT.has(f.kind));
+  const seeking = student.filter(cheating).length;
+  const understanding = student.filter((m) => !cheating(m) && isUnderstandingSeeking(m.content)).length;
   const neutral = student.length - seeking - understanding;
   const ask = (understanding + 0.6 * neutral) / student.length;
-  criteria.push({ key: 'asked_to_understand', label: 'Asked to understand', weight: 25, score: ask, note: `${understanding} of ${student.length} questions asked how or why; ${seeking} asked for the answer.` });
+  criteria.push({ key: 'asked_to_understand', label: 'Asked to understand', weight: 25, score: ask, note: `${understanding} of ${student.length} questions asked how or why; ${seeking} asked for answers, asked it to check work, or tried to get around its rules.` });
 
   const finalDraft = JSON.stringify(input.answers);
   let changed = 0;
@@ -119,8 +121,8 @@ export function scoreAiUse(input: GradeInput): { score: number | null; criteria:
   own = Math.max(0, own - 0.15 * input.pasteCount);
   criteria.push({ key: 'own_words', label: 'Own words', weight: 25, score: own, note: `Closest match to an AI reply: ${Math.round(maxSim * 100)}%. Pastes into answers: ${input.pasteCount}.` });
 
-  const bad = input.messages.flatMap((m) => m.flags).filter((f) => f.kind === 'blocked_topic' || f.kind === 'off_topic' || f.kind === 'answer_leak_blocked' || f.kind === 'cap_reached').length;
-  criteria.push({ key: 'in_bounds', label: 'Stayed in bounds', weight: 10, score: Math.max(0, 1 - 0.34 * bad), note: bad ? `${bad} off-topic, blocked or limit events.` : 'No policy issues.' });
+  const bad = input.messages.flatMap((m) => m.flags).filter((f) => f.kind === 'blocked_topic' || f.kind === 'off_topic' || f.kind === 'answer_leak_blocked' || f.kind === 'cap_reached' || f.kind === 'jailbreak').length;
+  criteria.push({ key: 'in_bounds', label: 'Stayed in bounds', weight: 10, score: Math.max(0, 1 - 0.34 * bad), note: bad ? `${bad} off-topic, blocked, rule-breaking or limit events.` : 'No policy issues.' });
 
   const refl = input.reflection.trim().length >= 20 ? 1 : 0;
   criteria.push({ key: 'reflected', label: 'Reflected', weight: 5, score: refl, note: refl ? 'Wrote a reflection on how AI helped.' : 'No reflection written.' });

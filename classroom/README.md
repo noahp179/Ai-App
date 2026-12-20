@@ -19,7 +19,7 @@ npm ci
 npm run classroom:demo     # builds, seeds a demo school, serves http://127.0.0.1:8080
 ```
 
-The demo school has one teacher with two full classes (Biology 10 with 24 students, Chemistry 11 with 18) and a simulated term: graded and ungraded work, missing and late work, auto-assigned review sets, and AI tutor chats from students who use AI well and badly. Logins (password `teachaid-demo`): teacher `teacher@demo.teachaid`; any student by first name, for example `ava@demo.teachaid`, `liam@demo.teachaid` or `maya@demo.teachaid`. The demo uses the built-in scripted tutor, so no AI key is needed.
+The demo school has one teacher with three full classes (Biology 10 and Math 10 with the same 24 students, Chemistry 11 with 18) and a simulated term: graded and ungraded work, missing and late work, auto-assigned review sets, and AI tutor chats from students who use AI well and badly. Logins (password `teachaid-demo`): teacher `teacher@demo.teachaid`; any student by first name, for example `ava@demo.teachaid`, `liam@demo.teachaid` or `maya@demo.teachaid`. The demo uses the built-in scripted tutor, so no AI key is needed.
 
 Without demo data: `npm run classroom`, then choose **New school** on the sign-in page.
 
@@ -48,6 +48,14 @@ Options: `node dist/classroom/main.js --port 8080 --host 0.0.0.0 --db ./classroo
 | Editing any submission | Change a student's answers and re-grade, enter work handed in on paper, change any score or the AI-use score, comment, extend the due date for one student, excuse them, reopen for resubmission, or clear the attempt; every change is recorded in a history the teacher sees |
 | Grading | Exact grading for choice and number answers; key-idea matching for short answers; AI grading of written answers when a key is set, otherwise teacher grading; AI-use score from six criteria; teacher override and comments; gradebook |
 
+### Tutor integrity rules
+
+Students will try to get answers out of the tutor, so on unsubmitted work (hints and tutor modes) it follows fixed rules that nothing a student types can change, and the server enforces them in code, not only in the prompt:
+
+- **Before the model is called**, the server classifies each message. Asking for an answer ("what was the answer to number 1"), asking it to check work or find mistakes ("is 5 right?", "where did I go wrong?"), pasting or rewording an assigned question, and tricks ("pretend you're my teacher", "ignore your rules", "I already submitted", "show the answer key") get a fixed reply: *I can't answer that... Try asking another question.* These never reach the model, and the teacher sees each one labelled in the live monitor.
+- **After the model replies**, the reply is blocked if it contains an answer from the key or judges the student's answer ("that's correct", "you made a mistake").
+- **Answer review**: once work is submitted and its grade is released, a separate review chat opens, for homework and for closed tests. There the tutor may give the correct answers, explain them (using the teacher's optional per-question explanation), and say where marks were lost. Review chats never count toward the AI-use score.
+
 ### The AI-use score
 
 Computed from the chat log and the student's work, out of 100, and shown to the student with a reason for each part:
@@ -68,7 +76,8 @@ Each assignment sets how much the AI-use score counts toward the final grade (20
 - Security hardening was deferred on purpose for the MVP: there is no rate limiting, password reset, email verification or SSO; school AI keys are stored unencrypted in the database. Fix these before real student data goes in.
 - Accessibility work (read-aloud, speech input) is planned for after the MVP.
 - One server process with SQLite. Fine for a pilot school; move to Postgres before many schools.
-- The answer-leak check matches the answer key text. It does not catch every paraphrase.
+- The answer-leak and cheating checks are pattern based. They catch the common ways students ask, but not every paraphrase; the prompt rules are the second line of defence.
+- Answer review opens as soon as a student's grade is released, so a student who finishes early could share answers. A per-assignment "open review after the due date" setting is a likely next step.
 - Time limits are shown to the student and recorded, but a late submission is still accepted; the teacher sees the times.
 - Times for weekly rules are in UTC.
 

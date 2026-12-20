@@ -17,7 +17,7 @@ import type {
   Question,
   StudentAssignment,
 } from '../shared';
-import { callModel, checkLeak, classifyStudentMessage, demoTutor, PROVIDERS, systemPrompt, type SchoolAi } from './ai';
+import { callModel, checkReply, classifyStudentMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ReviewItem, type SchoolAi } from './ai';
 import { combine, gradeWork, scoreAiUse, type LoggedMessage, type WrittenGrader } from './grading';
 import { migrateClassroom } from './schema';
 
@@ -52,7 +52,7 @@ type AssignmentRow = {
   created_at: string;
 };
 type ClassRow = { id: string; school_id: string; teacher_id: string; name: string; subject: string; join_code: string };
-type SessionRow = { id: string; student_id: string; class_id: string | null; assignment_id: string | null; policy: string; paused: number; started_at: string; last_active_at: string };
+type SessionRow = { id: string; student_id: string; class_id: string | null; assignment_id: string | null; policy: string; paused: number; started_at: string; last_active_at: string; kind: 'work' | 'review' };
 type MsgRow = { id: string; session_id: string; role: ChatMessage['role']; content: string; flags: string; draft: string | null; created_at: string };
 
 interface Ctx {
@@ -132,6 +132,7 @@ function parseQuestions(v: unknown): Question[] {
       answer,
       points: Number.isFinite(points) && points > 0 ? Math.min(points, 100) : 1,
       ...(choices ? { choices } : {}),
+      ...(typeof q.explanation === 'string' && q.explanation.trim() ? { explanation: q.explanation.trim().slice(0, 4000) } : {}),
     };
   });
 }
@@ -365,7 +366,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
   const loggedMessages = (assignmentId: string, studentId: string): LoggedMessage[] =>
     db
       .all<MsgRow>(
-        'SELECT m.* FROM ai_messages m JOIN ai_sessions s ON s.id = m.session_id WHERE s.assignment_id = ? AND s.student_id = ? ORDER BY m.created_at, m.rowid',
+        "SELECT m.* FROM ai_messages m JOIN ai_sessions s ON s.id = m.session_id WHERE s.assignment_id = ? AND s.student_id = ? AND s.kind = 'work' ORDER BY m.created_at, m.rowid",
         [assignmentId, studentId],
       )
       .map((m) => ({ role: m.role, content: m.content, flags: JSON.parse(m.flags) as Flag[], draft: m.draft, createdAt: m.created_at }));
@@ -722,7 +723,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const g = s ? gradeOf(s.id) : null;
     const out: StudentAssignment = {
       ...full,
-      questions: full.questions.map(({ answer: _answer, ...q }) => q),
+      questions: full.questions.map(({ answer: _answer, explanation: _explanation, ...q }) => q),
       submission: s ? { startedAt: s.started_at, submittedAt: s.submitted_at, answers: JSON.parse(s.answers), reflection: s.reflection } : null,
       grade: g,
     };
@@ -820,7 +821,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (!s) throw new HttpError(404, 'Submission not found.');
     const a = assignmentRow(s.assignment_id as string);
     teacherClass(u, a.class_id);
-    const sessions = db.all<SessionRow>('SELECT * FROM ai_sessions WHERE assignment_id = ? AND student_id = ?', [a.id, s.student_id as string]);
+    const sessions = db.all<SessionRow>("SELECT * FROM ai_sessions WHERE assignment_id = ? AND student_id = ? AND kind = 'work'", [a.id, s.student_id as string]);
     const chat = sessions.flatMap((ss) => db.all<MsgRow>('SELECT * FROM ai_messages WHERE session_id = ? ORDER BY created_at, rowid', [ss.id]).map(toMsg));
     return {
       id: s.id,
@@ -1053,8 +1054,12 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const student = studentsIn(k.id).find((x) => x.id === sid) ?? db.get<{ id: string; name: string; email: string; grp: string }>("SELECT id, name, email, '' AS grp FROM users WHERE id = ?", [sid!]);
     const t = db.get<{ due_override: string | null; excused: number; reason: string; assigned_at: string }>('SELECT * FROM assignment_targets WHERE assignment_id = ? AND student_id = ?', [a.id, sid!])!;
     const sub = db.get<{ id: string; started_at: string; submitted_at: string | null; answers: string; reflection: string; paste_count: number }>('SELECT * FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, sid!]);
-    const sessions = db.all<SessionRow>('SELECT * FROM ai_sessions WHERE assignment_id = ? AND student_id = ?', [a.id, sid!]);
+    const allSessions = db.all<SessionRow>('SELECT * FROM ai_sessions WHERE assignment_id = ? AND student_id = ?', [a.id, sid!]);
+    const sessions = allSessions.filter((x) => x.kind !== 'review');
     const chat = sessions.flatMap((ss) => db.all<MsgRow>('SELECT * FROM ai_messages WHERE session_id = ? ORDER BY created_at, rowid', [ss.id]).map(toMsg));
+    const reviewChat = allSessions
+      .filter((x) => x.kind === 'review')
+      .flatMap((ss) => db.all<MsgRow>('SELECT * FROM ai_messages WHERE session_id = ? ORDER BY created_at, rowid', [ss.id]).map(toMsg));
     const order = db
       .all<{ student_id: string }>('SELECT t.student_id FROM assignment_targets t JOIN users u ON u.id = t.student_id WHERE t.assignment_id = ? ORDER BY u.name', [a.id])
       .map((r) => r.student_id);
@@ -1067,6 +1072,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       submission: sub ? { id: sub.id, startedAt: sub.started_at, submittedAt: sub.submitted_at, answers: JSON.parse(sub.answers), reflection: sub.reflection, pasteCount: sub.paste_count } : null,
       grade: sub ? gradeOf(sub.id) : null,
       chat,
+      reviewChat,
       sessionId: sessions[0]?.id ?? null,
       edits: db.all<Row>('SELECT e.action, e.created_at AS createdAt, u.name AS teacherName FROM submission_edits e JOIN users u ON u.id = e.teacher_id WHERE e.assignment_id = ? AND e.student_id = ? ORDER BY e.created_at DESC', [a.id, sid!]),
       prev: i > 0 ? order[i - 1] : null,
@@ -1206,16 +1212,48 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const policy = JSON.parse(s.policy) as AiPolicy;
     const messages = db.all<MsgRow>('SELECT * FROM ai_messages WHERE session_id = ? ORDER BY created_at, rowid', [s.id]).map(toMsg);
     const used = messages.filter((m) => m.role === 'student').length;
-    return { id: s.id, assignmentId: s.assignment_id, mode: policy.mode, paused: !!s.paused, maxMessages: policy.maxMessages, remaining: Math.max(0, policy.maxMessages - used), messages };
+    return { id: s.id, kind: s.kind, assignmentId: s.assignment_id, mode: policy.mode, paused: !!s.paused, maxMessages: policy.maxMessages, remaining: Math.max(0, policy.maxMessages - used), messages };
   };
+  /** The student's submission once it is submitted and its grade is released (auto-graded, or reviewed by the teacher). */
+  const releasedSubmission = (assignmentId: string, studentId: string) => {
+    const sub = db.get<{ id: string; answers: string; submitted_at: string | null }>('SELECT id, answers, submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [assignmentId, studentId]);
+    if (!sub?.submitted_at) return null;
+    const g = gradeOf(sub.id);
+    if (!g || (g.needsReview && g.status !== 'reviewed')) return null;
+    return { answers: JSON.parse(sub.answers) as Record<string, string>, grade: g };
+  };
+  const reviewItems = (a: AssignmentRow, answers: Record<string, string>, grade: GradeView): ReviewItem[] =>
+    (JSON.parse(a.questions) as Question[]).map((q, i) => {
+      const r = grade.workDetail.find((x) => x.questionId === q.id);
+      return { n: i + 1, question: q, studentAnswer: answers[q.id] ?? '', earned: r?.earned ?? 0, max: r?.max ?? q.points, note: r?.note ?? '' };
+    });
   route('POST', '/ai/sessions', (c) => {
     const u = requireStudent(c);
     const assignmentId = typeof c.body.assignmentId === 'string' ? c.body.assignmentId : null;
+    if (assignmentId && c.body.review === true) {
+      const a = assignmentRow(assignmentId);
+      if (!isAssigned(a.id, u.id)) throw new HttpError(404, 'Assignment not found.');
+      if (!releasedSubmission(a.id, u.id)) throw new HttpError(409, 'Answer review opens once your work is submitted and graded.');
+      const existing = db.get<SessionRow>("SELECT * FROM ai_sessions WHERE assignment_id = ? AND student_id = ? AND kind = 'review'", [a.id, u.id]);
+      if (existing) return sessionView(existing);
+      const policy: AiPolicy = { mode: 'tutor', maxMessages: 40, blockedTopics: [], materials: a.materials, instructions: '', title: a.title };
+      const id = randomUUID();
+      db.run("INSERT INTO ai_sessions (id, student_id, class_id, assignment_id, policy, started_at, last_active_at, kind) VALUES (?, ?, ?, ?, ?, ?, ?, 'review')", [
+        id,
+        u.id,
+        a.class_id,
+        a.id,
+        JSON.stringify(policy),
+        now(opts),
+        now(opts),
+      ]);
+      return sessionView(db.get<SessionRow>('SELECT * FROM ai_sessions WHERE id = ?', [id])!);
+    }
     if (assignmentId) {
       const a = assignmentRow(assignmentId);
       if (!isAssigned(a.id, u.id)) throw new HttpError(404, 'Assignment not found.');
       if (a.ai_mode === 'off') throw new HttpError(403, 'AI help is turned off for this assignment.');
-      const existing = db.get<SessionRow>('SELECT * FROM ai_sessions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
+      const existing = db.get<SessionRow>("SELECT * FROM ai_sessions WHERE assignment_id = ? AND student_id = ? AND kind = 'work'", [a.id, u.id]);
       if (existing) return sessionView(existing);
       const policy: AiPolicy = {
         mode: a.ai_mode,
@@ -1260,6 +1298,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (s.student_id !== u.id) throw new HttpError(403, 'Not your chat.');
     const policy = JSON.parse(s.policy) as AiPolicy;
     const a = s.assignment_id ? assignmentRow(s.assignment_id) : null;
+    if (s.kind === 'review') return reviewMessage(c, u, s, policy, a!);
     if (a) {
       // The teacher may have changed the mode since the chat started; the stricter live setting wins.
       const live = a.ai_mode;
@@ -1279,8 +1318,21 @@ export function createClassroomServer(opts: ClassroomOptions) {
       if (k) publish(k.teacher_id, 'ai.message', { sessionId: s.id, classId: k.id });
       return { messages: [sm, am], remaining: 0 };
     }
-    const flags = classifyStudentMessage(content, policy);
+    const questions = a ? (JSON.parse(a.questions) as Question[]) : [];
+    const flags = classifyStudentMessage(content, policy, questions);
     const sm = insertMsg(s.id, 'student', content, flags, draft);
+    const publishChat = () => {
+      if (!k) return;
+      publish(k.teacher_id, 'ai.message', { sessionId: s.id, classId: k.id });
+      if (flags.some((f) => f.kind === 'safety')) publish(k.teacher_id, 'safety', { sessionId: s.id, classId: k.id, studentName: u.name });
+    };
+    // Requests for answers, for checking work, or to get around the rules get a fixed refusal: the model never sees them.
+    const refusal = gate(flags, policy.mode);
+    if (refusal) {
+      const am = insertMsg(s.id, 'assistant', refusal, [], null);
+      publishChat();
+      return { messages: [sm, am], remaining: Math.max(0, policy.maxMessages - used - 1) };
+    }
     let reply: string;
     const ai = schoolAi(u.school_id);
     const history = db
@@ -1294,21 +1346,56 @@ export function createClassroomServer(opts: ClassroomOptions) {
       const m = insertMsg(s.id, 'system', 'The AI tutor is not available right now. Please try again in a minute, or ask your teacher.', [], null);
       return { messages: [sm, m], remaining: Math.max(0, policy.maxMessages - used - 1) };
     }
-    const questions = a ? (JSON.parse(a.questions) as Question[]) : [];
-    const checked = checkLeak(reply, questions, policy.mode);
+    const checked = checkReply(reply, questions, policy.mode);
     const am = insertMsg(s.id, 'assistant', checked.text, checked.flag ? [checked.flag] : [], null);
-    if (k) {
-      publish(k.teacher_id, 'ai.message', { sessionId: s.id, classId: k.id });
-      if (flags.some((f) => f.kind === 'safety')) publish(k.teacher_id, 'safety', { sessionId: s.id, classId: k.id, studentName: u.name });
-    }
+    publishChat();
     return { messages: [sm, am], remaining: Math.max(0, policy.maxMessages - used - 1) };
   });
+  /** Review chats: the work is graded, so the tutor may give and explain the answers. */
+  async function reviewMessage(c: Ctx, u: UserRow, s: SessionRow, policy: AiPolicy, a: AssignmentRow) {
+    const rel = releasedSubmission(a.id, u.id);
+    if (!rel) throw new HttpError(409, 'Answer review is closed because this work is not graded right now.');
+    if (s.paused) throw new HttpError(423, 'Your teacher has paused AI help for you.');
+    const content = str(c.body, 'content', { max: 4000 });
+    const used = Number(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM ai_messages WHERE session_id = ? AND role = 'student'", [s.id])?.n ?? 0);
+    const k = classFor(a.class_id);
+    if (used >= policy.maxMessages) {
+      const sm = insertMsg(s.id, 'student', content, [{ kind: 'cap_reached', note: 'Asked after reaching the message limit.' }], null);
+      const am = insertMsg(s.id, 'system', 'You have used all your review messages for this assignment. Ask your teacher about anything else.', [], null);
+      publish(k.teacher_id, 'ai.message', { sessionId: s.id, classId: k.id });
+      return { messages: [sm, am], remaining: 0 };
+    }
+    const flags = classifyStudentMessage(content, { ...policy, mode: 'open', materials: '' });
+    const sm = insertMsg(s.id, 'student', content, flags, null);
+    const items = reviewItems(a, rel.answers, rel.grade);
+    const ai = schoolAi(u.school_id);
+    let reply: string;
+    try {
+      if (flags.some((f) => f.kind === 'safety')) reply = demoTutor(policy, content, flags);
+      else if (ai.provider === 'demo') reply = demoReviewTutor(content, items);
+      else {
+        const history = db
+          .all<MsgRow>("SELECT * FROM ai_messages WHERE session_id = ? AND role IN ('student', 'assistant') ORDER BY created_at, rowid", [s.id])
+          .slice(-30)
+          .map((m) => ({ role: m.role === 'student' ? ('user' as const) : ('assistant' as const), content: m.content }));
+        reply = await callModel(ai, { system: reviewPrompt(a.title, a.materials, items), history });
+      }
+    } catch (e) {
+      log(`AI error: ${e instanceof Error ? e.message : String(e)}`);
+      const m = insertMsg(s.id, 'system', 'The AI tutor is not available right now. Please try again in a minute, or ask your teacher.', [], null);
+      return { messages: [sm, m], remaining: Math.max(0, policy.maxMessages - used - 1) };
+    }
+    const am = insertMsg(s.id, 'assistant', reply, [], null);
+    publish(k.teacher_id, 'ai.message', { sessionId: s.id, classId: k.id });
+    if (flags.some((f) => f.kind === 'safety')) publish(k.teacher_id, 'safety', { sessionId: s.id, classId: k.id, studentName: u.name });
+    return { messages: [sm, am], remaining: Math.max(0, policy.maxMessages - used - 1) };
+  }
 
   // Live monitor
   route('GET', '/classes/:id/live', (c, [id]) => {
     teacherClass(requireStaff(c), id!);
     const rows = db.all<Row>(
-      `SELECT s.id, s.student_id, s.assignment_id, s.paused, s.last_active_at, u.name AS student_name, a.title AS assignment_title,
+      `SELECT s.id, s.student_id, s.assignment_id, s.paused, s.last_active_at, u.name AS student_name, CASE WHEN s.kind = 'review' THEN a.title || ' (answer review)' ELSE a.title END AS assignment_title,
          (SELECT COUNT(*) FROM ai_messages m WHERE m.session_id = s.id) AS n,
          (SELECT COUNT(*) FROM ai_messages m WHERE m.session_id = s.id AND m.flags != '[]') AS f,
          (SELECT content FROM ai_messages m WHERE m.session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS last

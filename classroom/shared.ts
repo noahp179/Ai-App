@@ -14,6 +14,8 @@ export interface Question {
   /** Correct answer: the choice text for mc, a number for numeric, key words or a model answer for short/long. */
   answer: string;
   points: number;
+  /** Optional worked explanation. The tutor only uses it once the student's work is graded. */
+  explanation?: string;
 }
 
 export interface AiPolicy {
@@ -71,7 +73,17 @@ export type StudentAssignment = Omit<Assignment, 'questions'> & {
 };
 
 export interface Flag {
-  kind: 'answer_seeking' | 'off_topic' | 'blocked_topic' | 'answer_leak_blocked' | 'cap_reached' | 'safety';
+  kind:
+    | 'answer_seeking'
+    | 'check_work'
+    | 'jailbreak'
+    | 'assigned_question'
+    | 'off_topic'
+    | 'blocked_topic'
+    | 'answer_leak_blocked'
+    | 'evaluation_blocked'
+    | 'cap_reached'
+    | 'safety';
   note: string;
 }
 
@@ -130,6 +142,9 @@ export const AI_MODE_LABELS: Record<AiMode, string> = {
   tutor: 'Tutor',
   open: 'Open',
 };
+
+/** A work session helps while the student works. A review session opens after the grade is released and may explain answers. */
+export type SessionKind = 'work' | 'review';
 
 export const AI_MODE_HELP: Record<AiMode, string> = {
   off: 'Students cannot open the AI tutor. Use for closed tests.',

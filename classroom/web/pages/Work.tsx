@@ -12,6 +12,7 @@ interface WorkView {
   submission: { id: string; startedAt: string; submittedAt: string | null; answers: Record<string, string>; reflection: string; pasteCount: number } | null;
   grade: GradeView | null;
   chat: ChatMessage[];
+  reviewChat: ChatMessage[];
   sessionId: string | null;
   edits: { action: string; createdAt: string; teacherName: string }[];
   prev: string | null;
@@ -305,6 +306,13 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
           </div>
           {data.chat.length ? <ChatLog messages={data.chat} viewer="teacher" /> : <p className="muted small">{x.aiMode === 'off' ? 'AI was off for this assignment.' : 'The student did not use the AI tutor.'}</p>}
         </div>
+        {data.reviewChat.length > 0 && (
+          <div className="card">
+            <strong>Answer review chat</strong>
+            <p className="muted small">After grading, the student asked the tutor to explain answers. This chat does not count toward the AI-use score.</p>
+            <ChatLog messages={data.reviewChat} viewer="teacher" />
+          </div>
+        )}
       </div>
     </div>
   );

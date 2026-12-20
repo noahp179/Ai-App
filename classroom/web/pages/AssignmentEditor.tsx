@@ -185,6 +185,9 @@ export function AssignmentEditor({ assignmentId, classId }: { assignmentId?: str
                 </Field>
               )}
               {q.type === 'mc' && <div className="muted small">{ANSWER_HINT.mc}</div>}
+              <Field label="Explanation (optional)" hint="Shown only after grading, when the student reviews answers with the tutor.">
+                <textarea rows={2} value={q.explanation ?? ''} onChange={(e) => setQ(i, { explanation: e.target.value })} />
+              </Field>
             </div>
           ))}
           <button onClick={() => setQuestions([...questions, blank()])}>Add question</button>
