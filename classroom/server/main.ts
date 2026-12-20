@@ -16,10 +16,13 @@ const host = arg('host', process.env.HOST ?? '127.0.0.1');
 const dbPath = path.resolve(arg('db', process.env.TEACHAID_DB ?? 'classroom.db'));
 const staticDir = path.resolve(__dirname, '../classroom-web');
 const { server, db, close } = createClassroomServer({ dbPath, staticDir, log: (l) => console.log(`${new Date().toISOString()} ${l}`) });
-if (process.argv.includes('--seed-demo')) {
-  const r = seedDemo(db);
-  if (r) console.log(`Demo school created. Teacher: ${r.teacher} / ${r.password}. Students: ${r.students.join(', ')} / ${r.password}.`);
-  else console.log('Demo school already exists.');
+async function start() {
+  if (process.argv.includes('--seed-demo')) {
+    const r = await seedDemo(db);
+    if (r) console.log(`Demo school created. Teacher: ${r.teacher} / ${r.password}. Students include ${r.students.join(', ')} / ${r.password}.`);
+    else console.log('Demo school already exists.');
+  }
+  server.listen(port, host, () => console.log(`TeachAID on http://${host}:${port} (database ${dbPath})`));
 }
-server.listen(port, host, () => console.log(`TeachAID on http://${host}:${port} (database ${dbPath})`));
+void start();
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => void close().then(() => process.exit(0)));

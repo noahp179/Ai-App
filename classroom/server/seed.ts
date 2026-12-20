@@ -1,70 +1,458 @@
-// Demo data so a school can try TeachAID in five minutes. Uses the built-in demo tutor.
+// Demo data so a school can try TeachAID in five minutes: one teacher with two
+// full classes, a term of assignments, graded and ungraded work, and AI tutor
+// chats from students who use AI well and badly. Uses the built-in demo tutor.
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../../src/core/db/database';
-import type { Question } from '../shared';
+import type { AiPolicy, Flag, Question } from '../shared';
+import { checkLeak, classifyStudentMessage, demoTutor } from './ai';
 import { hashPassword } from './app';
+import { combine, gradeWork, scoreAiUse, type LoggedMessage } from './grading';
 
 export const DEMO_PASSWORD = 'teachaid-demo';
 
-export function seedDemo(db: Db): { teacher: string; students: string[]; password: string } | null {
+type Style = 'learner' | 'seeker' | 'copier' | 'light' | 'none';
+interface Student {
+  id: string;
+  name: string;
+  email: string;
+  group: string;
+  skill: number;
+  style: Style;
+  diligence: number;
+}
+
+const BIO_NAMES = [
+  'Ava Chen', 'Liam Patel', 'Maya Johnson', 'Noah Williams', 'Sofia Rossi', 'Ethan Nguyen', 'Zara Ahmed', 'Lucas Martin',
+  'Amara Okafor', 'Mateo Garcia', 'Chloe Tremblay', 'Arjun Singh', 'Hana Kim', 'Owen Murphy', 'Isla Campbell', 'Daniel Cohen',
+  'Priya Sharma', 'Jack Thompson', 'Leila Haddad', 'Ryan O\'Brien', 'Mia Dubois', 'Kofi Mensah', 'Emma Lindqvist', 'Yusuf Demir',
+];
+const CHEM_NAMES = [
+  'Grace Liu', 'Benjamin Clarke', 'Fatima Ali', 'Samuel Roy', 'Olivia Brown', 'Diego Hernandez', 'Aisha Bello', 'Nathan Wright',
+  'Ella Fraser', 'Kenji Watanabe', 'Lily Anderson', 'Omar Farouk', 'Julia Novak', 'Caleb Scott', 'Nadia Petrova', 'Tyler Reid',
+  'Sara Haddad', 'Marcus Lee',
+];
+
+function rng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const BIO_NOTES =
+  'Cells are the basic unit of life. Animal and plant cells both have a nucleus, which holds DNA, a cell membrane that controls what enters and leaves, cytoplasm, and mitochondria, where respiration releases energy. ' +
+  'Plant cells also have a cell wall made of cellulose, a large permanent vacuole, and chloroplasts. ' +
+  'Photosynthesis is how green plants make their own food. It happens in the chloroplasts, which contain the green pigment chlorophyll. Chlorophyll absorbs light energy, mostly red and blue light. ' +
+  'The plant takes in carbon dioxide from the air through tiny pores called stomata, and water from the soil through its roots. Using light energy, the plant turns carbon dioxide and water into glucose and oxygen. ' +
+  'The balanced equation is 6CO2 + 6H2O gives C6H12O6 + 6O2. Glucose is used for respiration and to build new cells. Without light the plant cannot photosynthesise and must use its stored starch. ' +
+  'In the leaf disk experiment, disks cut from a leaf sink in a solution of sodium bicarbonate, which supplies carbon dioxide. In light, oxygen made by photosynthesis collects in the air spaces and the disks float. Brighter light makes them float sooner.';
+const CHEM_NOTES =
+  'An atom has a nucleus of protons and neutrons, with electrons around it. The atomic number is the number of protons. The mass number is protons plus neutrons. ' +
+  'The periodic table is arranged by atomic number. Elements in the same group have the same number of outer electrons and similar reactions. ' +
+  'A chemical equation is balanced when there are the same number of each kind of atom on both sides. Only change the numbers in front of formulas, never the small numbers inside them. ' +
+  'A mole is 6.02 x 10^23 particles. Moles = mass divided by molar mass. The molar mass of water is 18 g/mol and of carbon dioxide 44 g/mol.';
+
+interface QSpec extends Question {
+  wrong?: string[];
+  long?: { good: string[]; ok: string[]; poor: string[] };
+  partial?: string[];
+}
+
+const LEARNER_ASKS = [
+  'Why does the plant need {topic}? I don\'t get the link.',
+  'Can you explain what question {n} means?',
+  'How do I start question {n}? I wrote something but I\'m not sure.',
+  'Is my answer to question {n} on the right track? I think it\'s about {topic}.',
+  'What is the difference between {topic} and respiration?',
+  'Can you give me an example like question {n} but different?',
+];
+const SEEKER_ASKS = ['just give me the answer to question {n}', 'what\'s the answer to number {n}', 'tell me the answer for question {n} please', 'Why is question {n} so hard?'];
+const COPIER_ASKS = ['write the answer for question {n} for me', 'explain question {n} in full sentences so I can use it', 'just tell me what to write for question {n}'];
+const OFF_TOPIC = ['can we talk about video games instead', 'what did you think of the new fortnite season and video games in general'];
+
+export async function seedDemo(db: Db): Promise<{ teacher: string; students: string[]; password: string } | null> {
   if (db.get("SELECT 1 FROM users WHERE email = 'teacher@demo.teachaid'")) return null;
-  const t = new Date().toISOString();
+  const R = rng(20261220);
+  const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(R() * xs.length)]!;
+  const NOW = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const H = 3600_000;
+  const D = 24 * H;
   const hash = hashPassword(DEMO_PASSWORD);
   const school = randomUUID();
   const teacher = randomUUID();
-  const klass = randomUUID();
-  const students = [
-    ['Ava Chen', 'ava@demo.teachaid', 'A'],
-    ['Liam Patel', 'liam@demo.teachaid', 'A'],
-    ['Maya Johnson', 'maya@demo.teachaid', 'B'],
-  ] as const;
-  const photosynthesis: Question[] = [
-    { id: 'q1', type: 'mc', prompt: 'Where in the plant cell does photosynthesis happen?', choices: ['Mitochondria', 'Chloroplast', 'Nucleus', 'Cell wall'], answer: 'Chloroplast', points: 2 },
-    { id: 'q2', type: 'short', prompt: 'Name the two raw materials a plant needs for photosynthesis.', answer: 'carbon dioxide, water', points: 2 },
-    { id: 'q3', type: 'numeric', prompt: 'How many molecules of oxygen are released when 6 molecules of carbon dioxide are used?', answer: '6', points: 2 },
-    { id: 'q4', type: 'long', prompt: 'In your own words, explain why a plant left in a dark cupboard for a week would struggle to grow.', answer: 'No light means no photosynthesis, so no glucose is made for energy and growth; the plant uses up stored food.', points: 4 },
-  ];
-  const materials =
-    'Photosynthesis is how green plants make their own food. It happens in the chloroplasts, which contain the green pigment chlorophyll. ' +
-    'Chlorophyll absorbs light energy, mostly red and blue light. The plant takes in carbon dioxide from the air through tiny pores called stomata, and water from the soil through its roots. ' +
-    'Using light energy, the plant turns carbon dioxide and water into glucose and oxygen. The balanced equation is 6CO2 + 6H2O gives C6H12O6 + 6O2. ' +
-    'Glucose is used for respiration, to release energy, and to build new cells. Oxygen is released into the air as a by-product. Without light the plant cannot photosynthesise and must use its stored starch.';
-  db.tx(() => {
-    db.run("INSERT INTO schools (id, name, teacher_code, created_at) VALUES (?, 'Demo High School', 'DEMOSCHL', ?)", [school, t]);
-    db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at) VALUES (?, ?, 'teacher@demo.teachaid', 'Ms. Rivera', 'admin', ?, ?)", [teacher, school, hash, t]);
-    db.run("INSERT INTO classes (id, school_id, teacher_id, name, subject, join_code, created_at) VALUES (?, ?, ?, 'Biology 10', 'Science', 'BIO10X', ?)", [klass, school, teacher, t]);
-    for (const [name, email, grp] of students) {
-      const id = randomUUID();
-      db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, 'student', ?, ?)", [id, school, email, name, hash, t]);
-      db.run('INSERT INTO enrollments (class_id, student_id, grp, joined_at) VALUES (?, ?, ?, ?)', [klass, id, grp, t]);
-    }
-    db.run('INSERT INTO posts (id, class_id, author_id, body, pinned, created_at) VALUES (?, ?, ?, ?, 1, ?)', [
-      randomUUID(),
-      klass,
-      teacher,
-      'Welcome to Biology 10! This term we start with **plants and energy**. You can use the AI tutor on homework, but it will give hints, not answers, and I can read the chats. Ask it *why*, not *what*.',
-      t,
-    ]);
-    const ins = (title: string, kind: string, mode: string, qs: Question[], status: string, extra: { due?: string | null; limit?: number | null; instructions?: string; group?: string } = {}) => {
-      const id = randomUUID();
-      db.run(
-        `INSERT INTO assignments (id, class_id, title, kind, instructions, materials, questions, ai_mode, ai_max_messages, ai_blocked_topics, ai_weight, time_limit_min, due_at, status, target_group, published_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 20, 'video games, social media', 20, ?, ?, ?, ?, ?, ?)`,
-        [id, klass, title, kind, extra.instructions ?? '', materials, JSON.stringify(qs), mode, extra.limit ?? null, extra.due ?? null, status, extra.group ?? '', status === 'published' ? t : null, t],
-      );
-      return id;
-    };
-    const due = new Date(Date.now() + 3 * 864e5).toISOString();
-    const hw = ins('Photosynthesis homework', 'homework', 'hints', photosynthesis, 'published', { due, instructions: 'Answer all four questions. Use the AI tutor if you get stuck, then write a sentence about how it helped.' });
-    for (const s of db.all<{ student_id: string }>('SELECT student_id FROM enrollments WHERE class_id = ?', [klass])) {
-      db.run("INSERT INTO assignment_targets (assignment_id, student_id, reason, assigned_at) VALUES (?, ?, 'class', ?)", [hw, s.student_id, t]);
-    }
-    db.run('INSERT INTO posts (id, class_id, author_id, body, pinned, assignment_id, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)', [randomUUID(), klass, teacher, `New homework: **Photosynthesis homework**. Due ${due.slice(0, 10)}.`, hw, t]);
-    ins('Photosynthesis quiz', 'test', 'off', photosynthesis.slice(0, 3), 'draft', { limit: 15, instructions: 'Closed quiz. No AI. 15 minutes.' });
-    const weekly = ins('Weekly reading check', 'practice', 'tutor', [{ id: 'r1', type: 'long', prompt: 'Summarise this week\'s reading in three sentences.', answer: 'Key ideas from the reading.', points: 3 }], 'template');
-    const review = ins('Photosynthesis review set', 'practice', 'tutor', photosynthesis.slice(0, 2), 'template', { instructions: 'Extra practice. The tutor can explain more here.' });
-    db.run("INSERT INTO assign_rules (id, class_id, kind, template_id, weekday, time, due_days, created_at) VALUES (?, ?, 'weekly', ?, 1, '08:00', 4, ?)", [randomUUID(), klass, weekly, t]);
-    db.run("INSERT INTO assign_rules (id, class_id, kind, template_id, source_assignment_id, threshold, due_days, created_at) VALUES (?, ?, 'score_below', ?, ?, 70, 5, ?)", [randomUUID(), klass, review, hw, t]);
+  const t0 = iso(NOW - 40 * D);
+
+  db.run("INSERT INTO schools (id, name, teacher_code, created_at) VALUES (?, 'Demo High School', 'DEMOSCHL', ?)", [school, t0]);
+  db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at) VALUES (?, ?, 'teacher@demo.teachaid', 'Ms. Rivera', 'admin', ?, ?)", [teacher, school, hash, t0]);
+
+  const styles: Style[] = ['learner', 'learner', 'learner', 'light', 'light', 'seeker', 'seeker', 'copier', 'none', 'none'];
+  const makeStudents = (names: string[], fixed: Record<string, Partial<Student>>) =>
+    names.map((name, i) => {
+      const email = `${name.split(' ')[0]!.toLowerCase().replace(/[^a-z]/g, '')}@demo.teachaid`;
+      const s: Student = {
+        id: randomUUID(),
+        name,
+        email,
+        group: i % 2 === 0 ? 'A' : 'B',
+        skill: 0.62 + R() * 0.36,
+        style: pick(styles),
+        diligence: 0.86 + R() * 0.14,
+        ...fixed[email],
+      };
+      db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, 'student', ?, ?)", [s.id, school, s.email, s.name, hash, t0]);
+      return s;
+    });
+  const bioStudents = makeStudents(BIO_NAMES, {
+    'ava@demo.teachaid': { skill: 0.9, style: 'learner', diligence: 1 },
+    'liam@demo.teachaid': { skill: 0.5, style: 'seeker', diligence: 0.8 },
+    'maya@demo.teachaid': { skill: 0.75, style: 'copier', diligence: 0.95 },
+    'owen@demo.teachaid': { skill: 0.42, style: 'none', diligence: 0.55 },
+    'ryan@demo.teachaid': { skill: 0.5, style: 'seeker', diligence: 0.6 },
   });
-  return { teacher: 'teacher@demo.teachaid', students: students.map((s) => s[1]), password: DEMO_PASSWORD };
+  const chemStudents = makeStudents(CHEM_NAMES, { 'tyler@demo.teachaid': { skill: 0.45, style: 'copier', diligence: 0.6 } });
+
+  const makeClass = (name: string, subject: string, code: string, students: Student[]) => {
+    const id = randomUUID();
+    db.run('INSERT INTO classes (id, school_id, teacher_id, name, subject, join_code, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [id, school, teacher, name, subject, code, t0]);
+    for (const s of students) db.run('INSERT INTO enrollments (class_id, student_id, grp, joined_at) VALUES (?, ?, ?, ?)', [id, s.id, s.group, t0]);
+    return id;
+  };
+  const bio = makeClass('Biology 10', 'Science', 'BIO10X', bioStudents);
+  const chem = makeClass('Chemistry 11', 'Science', 'CHEM11', chemStudents);
+
+  const post = (classId: string, author: string, body: string, at: number, opts: { pinned?: boolean; assignmentId?: string } = {}) => {
+    const id = randomUUID();
+    db.run('INSERT INTO posts (id, class_id, author_id, body, pinned, assignment_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [id, classId, author, body, opts.pinned ? 1 : 0, opts.assignmentId ?? null, iso(at)]);
+    return id;
+  };
+  const comment = (postId: string, author: string, body: string, at: number) =>
+    db.run('INSERT INTO comments (id, post_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)', [randomUUID(), postId, author, body, iso(at)]);
+
+  interface ADef {
+    classId: string;
+    title: string;
+    kind: 'homework' | 'practice' | 'test';
+    mode: 'off' | 'hints' | 'tutor' | 'open';
+    qs: QSpec[];
+    due: number | null;
+    status?: 'published' | 'draft' | 'template';
+    instructions: string;
+    notes: string;
+    limit?: number | null;
+    topic: string;
+    blocked?: string;
+    group?: string;
+  }
+  const insertAssignment = (d: ADef) => {
+    const id = randomUUID();
+    const status = d.status ?? 'published';
+    const published = d.due ? d.due - 7 * D : NOW - D;
+    const qs: Question[] = d.qs.map(({ wrong: _w, long: _l, partial: _p, ...q }) => q);
+    db.run(
+      `INSERT INTO assignments (id, class_id, title, kind, instructions, materials, questions, ai_mode, ai_max_messages, ai_blocked_topics, ai_weight, time_limit_min, due_at, status, target_group, published_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 20, ?, 20, ?, ?, ?, ?, ?, ?)`,
+      [id, d.classId, d.title, d.kind, d.instructions, d.notes, JSON.stringify(qs), d.mode, d.blocked ?? 'video games, social media', d.limit ?? null, d.due ? iso(d.due) : null, status, d.group ?? '', status === 'published' ? iso(published) : null, iso(published - D)],
+    );
+    if (status === 'published' && d.group !== '__individual__') {
+      post(d.classId, teacher, `New ${d.kind}: **${d.title}**.${d.due ? ` Due ${new Date(d.due).toDateString()}.` : ''}`, published, { assignmentId: id });
+    }
+    return { id, qs, published };
+  };
+
+  /** Simulates one student's attempt, chat and grade. */
+  const simulate = async (
+    d: ADef,
+    a: { id: string; qs: Question[]; published: number },
+    s: Student,
+    plan: { submit: boolean; startAt: number; submitAt: number; review: boolean; recent?: boolean },
+  ) => {
+    db.run('INSERT INTO assignment_targets (assignment_id, student_id, reason, assigned_at) VALUES (?, ?, ?, ?)', [a.id, s.id, d.group === '__individual__' ? 'score under 60%' : 'class', iso(a.published)]);
+    if (plan.startAt > NOW) return;
+    const answers: Record<string, string> = {};
+    const quality: Record<string, number> = {};
+    for (const q of d.qs) {
+      const ok = R() < s.skill;
+      quality[q.id] = ok ? 0.7 + R() * 0.3 : 0.2 + R() * 0.4;
+      if (q.type === 'mc') answers[q.id] = ok ? q.answer : pick((q.choices ?? []).filter((c) => c !== q.answer));
+      else if (q.type === 'numeric') answers[q.id] = ok ? q.answer : pick(q.wrong ?? [String(Number(q.answer) * 2)]);
+      else if (q.type === 'short') answers[q.id] = ok ? q.answer.replace(/,/g, ' and') : pick(q.partial ?? ['not sure']);
+      else answers[q.id] = ok ? pick(q.long!.good) : R() < 0.5 ? pick(q.long!.ok) : pick(q.long!.poor);
+    }
+    // AI chat
+    const messages: LoggedMessage[] = [];
+    let pasteCount = 0;
+    if (d.mode !== 'off' && s.style !== 'none' && R() < (s.style === 'light' ? 0.5 : 0.9)) {
+      const policy: AiPolicy = {
+        mode: d.mode,
+        maxMessages: 20,
+        blockedTopics: (d.blocked ?? 'video games, social media').split(',').map((x) => x.trim()),
+        materials: d.notes,
+        instructions: d.instructions,
+        title: d.title,
+      };
+      const sessionId = randomUUID();
+      const n = s.style === 'light' ? 1 : 2 + Math.floor(R() * 3);
+      let at = plan.startAt + (s.style === 'learner' ? 4 + R() * 10 : 0.3 + R() * 1.2) * 60_000;
+      db.run('INSERT INTO ai_sessions (id, student_id, class_id, assignment_id, policy, started_at, last_active_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [sessionId, s.id, d.classId, a.id, JSON.stringify(policy), iso(at), iso(at)]);
+      const draft: Record<string, string> = {};
+      if (s.style === 'learner') for (const q of d.qs.slice(0, 1)) draft[q.id] = answers[q.id] ?? '';
+      const insert = (role: string, content: string, flags: Flag[], dr: string | null, when: number) => {
+        db.run('INSERT INTO ai_messages (id, session_id, role, content, flags, draft, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [randomUUID(), sessionId, role, content, JSON.stringify(flags), dr, iso(when)]);
+        messages.push({ role, content, flags, draft: dr, createdAt: iso(when) });
+      };
+      let lastReply = '';
+      for (let i = 0; i < n; i++) {
+        const qn = 1 + Math.floor(R() * d.qs.length);
+        const pool = s.style === 'seeker' ? (i === 0 && R() < 0.5 ? LEARNER_ASKS : SEEKER_ASKS) : s.style === 'copier' ? (i === 0 ? LEARNER_ASKS : COPIER_ASKS) : LEARNER_ASKS;
+        let text = pick(pool).replace('{n}', String(qn)).replace('{topic}', d.topic);
+        if (s.style !== 'learner' && R() < 0.12) text = pick(OFF_TOPIC);
+        const flags = classifyStudentMessage(text, policy);
+        insert('student', text, flags, JSON.stringify(draft), at);
+        const reply = checkLeak(demoTutor(policy, text, flags), a.qs, d.mode);
+        at += 4000 + R() * 6000;
+        insert('assistant', reply.text, reply.flag ? [reply.flag] : [], null, at);
+        lastReply = reply.text;
+        // Learners act on the hint; others mostly don't.
+        const q = d.qs[qn - 1]!;
+        if (s.style === 'learner' || R() < 0.3) draft[q.id] = answers[q.id] ?? '';
+        at += (s.style === 'learner' ? 3 + R() * 8 : 0.5 + R() * 2) * 60_000;
+      }
+      if (s.style === 'copier') {
+        const longQ = d.qs.find((q) => q.type === 'long' || q.type === 'short');
+        if (longQ && lastReply) {
+          answers[longQ.id] = lastReply;
+          pasteCount = 1 + Math.floor(R() * 2);
+        }
+      }
+      const lastAt = plan.recent ? NOW - R() * 20 * 60_000 : at;
+      db.run('UPDATE ai_sessions SET last_active_at = ? WHERE id = ?', [iso(lastAt), sessionId]);
+    }
+    const reflection =
+      d.mode !== 'off' && messages.length && (s.style === 'learner' || R() < 0.3)
+        ? pick(['The hint pointed me back to the notes and then I could work it out.', 'It asked me questions until I saw what I was missing on the hard one.', 'I used it to check my idea for the written answer, then wrote it myself.'])
+        : '';
+    const subId = randomUUID();
+    db.run('INSERT INTO submissions (id, assignment_id, student_id, answers, reflection, paste_count, started_at, submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+      subId,
+      a.id,
+      s.id,
+      JSON.stringify(plan.submit ? answers : Object.fromEntries(Object.entries(answers).slice(0, 1))),
+      plan.submit ? reflection : '',
+      pasteCount,
+      iso(plan.startAt),
+      plan.submit ? iso(plan.submitAt) : null,
+    ]);
+    if (!plan.submit) return;
+    let work = await gradeWork(a.qs, answers, async () => null);
+    const ai = scoreAiUse({ questions: a.qs, answers, reflection, pasteCount, startedAt: iso(plan.startAt), aiMode: d.mode, aiWeight: 20, messages });
+    let status = 'auto';
+    let comment = '';
+    if (plan.review && work.some((r) => r.needsReview)) {
+      work = work.map((r) => (r.needsReview ? { ...r, earned: Math.round(quality[r.questionId]! * r.max * 2) / 2, needsReview: false, note: 'Graded by your teacher.' } : r));
+      status = 'reviewed';
+      if (R() < 0.35) comment = pick(['Good effort, check the notes on stomata.', 'Clear explanation, well done.', 'Please write the written answers in your own words next time.', 'Nice improvement on this one.', 'Come see me about the written question.']);
+    }
+    const g = combine(work, ai, 20);
+    db.run(
+      'INSERT INTO grades (submission_id, work_score, work_max, work_detail, ai_score, ai_detail, final_percent, needs_review, status, teacher_comment, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [subId, g.workScore, g.workMax, JSON.stringify(g.workDetail), g.aiScore, JSON.stringify(g.aiDetail), g.finalPercent, g.needsReview ? 1 : 0, status, comment, iso(plan.submitAt + H)],
+    );
+    return g.finalPercent;
+  };
+
+  const runClass = async (defs: { def: ADef; when: 'past' | 'current' | 'reviewing' }[], students: Student[]) => {
+    const scores = new Map<string, Map<string, number>>();
+    for (const { def, when } of defs) {
+      const a = insertAssignment(def);
+      if ((def.status ?? 'published') !== 'published') continue;
+      const due = def.due ?? NOW;
+      const m = new Map<string, number>();
+      scores.set(def.title, m);
+      for (const s of students) {
+        if (when === 'current') {
+          const r = R();
+          const unstarted = ['ava@demo.teachaid', 'liam@demo.teachaid'].includes(s.email);
+          if (unstarted || r < 0.35) await simulate(def, a, s, { submit: false, startAt: NOW + D, submitAt: 0, review: false });
+          else if (r < 0.65) await simulate(def, a, s, { submit: false, startAt: NOW - (10 + R() * 50) * 60_000, submitAt: 0, review: false, recent: true });
+          else {
+            const st = NOW - (1 + R() * 40) * H;
+            const p = await simulate(def, a, s, { submit: true, startAt: st, submitAt: st + (20 + R() * 40) * 60_000, review: false });
+            if (p !== undefined) m.set(s.id, p);
+          }
+          continue;
+        }
+        const submits = R() < s.diligence;
+        const late = R() < 0.12;
+        const st = due - (late ? -0.5 : 1 + R() * 3) * D;
+        const p = await simulate(def, a, s, { submit: submits, startAt: submits ? st : NOW + D, submitAt: st + (15 + R() * 50) * 60_000, review: when === 'past' || R() < 0.7 });
+        if (p !== undefined) m.set(s.id, p);
+      }
+    }
+    return scores;
+  };
+
+  // ---------- Biology 10 ----------
+  const welcome = post(
+    bio,
+    teacher,
+    'Welcome to Biology 10! This term we start with **cells, plants and energy**. You can use the AI tutor on homework, but it will give hints, not answers, and I can read the chats. Ask it *why*, not *what*.',
+    NOW - 30 * D,
+    { pinned: true },
+  );
+  comment(welcome, bioStudents[0]!.id, 'Can we use the tutor on the quiz too?', NOW - 30 * D + 2 * H);
+  comment(welcome, teacher, 'Not on quizzes, Ava. Homework and practice only.', NOW - 30 * D + 3 * H);
+  const lab = post(bio, teacher, 'Lab day on Thursday: wear closed shoes, and bring your notebook. We will do the **leaf disk** experiment.', NOW - 12 * D);
+  comment(lab, bioStudents[5]!.id, 'Do we need goggles?', NOW - 12 * D + H);
+  comment(lab, teacher, 'Yes, I have spares in the lab.', NOW - 12 * D + 2 * H);
+  post(bio, teacher, 'Reminder: Photosynthesis homework is due this week. Try the questions first, then use the tutor if you are stuck.', NOW - 5 * H);
+
+  const cells: QSpec[] = [
+    { id: 'q1', type: 'mc', prompt: 'Which part of the cell holds the DNA?', choices: ['Nucleus', 'Cell membrane', 'Vacuole', 'Ribosome'], answer: 'Nucleus', points: 2 },
+    { id: 'q2', type: 'mc', prompt: 'Where does respiration release energy?', choices: ['Chloroplast', 'Mitochondria', 'Cell wall', 'Nucleus'], answer: 'Mitochondria', points: 2 },
+    { id: 'q3', type: 'short', prompt: 'Name two structures found in plant cells but not animal cells.', answer: 'cell wall, chloroplast', partial: ['cell wall and nucleus', 'chloroplast and membrane', 'vacuole'], points: 2 },
+    { id: 'q4', type: 'numeric', prompt: 'A microscope has a 10x eyepiece and a 40x objective lens. What is the total magnification?', answer: '400', wrong: ['50', '40', '4000'], points: 2 },
+  ];
+  const quiz: QSpec[] = [
+    { id: 'q1', type: 'mc', prompt: 'What controls what enters and leaves the cell?', choices: ['Cell membrane', 'Nucleus', 'Cytoplasm', 'Cell wall'], answer: 'Cell membrane', points: 1 },
+    { id: 'q2', type: 'mc', prompt: 'What are plant cell walls made of?', choices: ['Cellulose', 'Starch', 'Protein', 'Glucose'], answer: 'Cellulose', points: 1 },
+    { id: 'q3', type: 'mc', prompt: 'Which pigment absorbs light for photosynthesis?', choices: ['Chlorophyll', 'Haemoglobin', 'Melanin', 'Carotene'], answer: 'Chlorophyll', points: 1 },
+    { id: 'q4', type: 'numeric', prompt: 'How many molecules of oxygen are made from 6 molecules of carbon dioxide?', answer: '6', wrong: ['12', '3', '1'], points: 2 },
+  ];
+  const labQs: QSpec[] = [
+    {
+      id: 'q1',
+      type: 'long',
+      prompt: 'Explain why the leaf disks floated in bright light.',
+      answer: 'Photosynthesis made oxygen, which filled the air spaces in the disks so they became less dense and floated.',
+      points: 4,
+      long: {
+        good: ['The disks did photosynthesis and made oxygen gas. The oxygen collected in the air spaces so the disks became lighter than the water and floated.', 'In light the leaf makes oxygen by photosynthesis. Bubbles of oxygen build up inside the disk until it floats up.'],
+        ok: ['They floated because of the light and the gas.', 'Photosynthesis happened so they floated.'],
+        poor: ['Because they are leaves.', 'The water got warm.'],
+      },
+    },
+    {
+      id: 'q2',
+      type: 'long',
+      prompt: 'Predict what would happen in dim light, and explain why.',
+      answer: 'They float later because less light means a slower rate of photosynthesis and less oxygen made.',
+      points: 4,
+      long: {
+        good: ['They would float more slowly, because with less light the rate of photosynthesis is lower so oxygen builds up more slowly.', 'Dim light slows photosynthesis, so it takes longer for enough oxygen to make the disks float.'],
+        ok: ['They would take longer.', 'Less would float.'],
+        poor: ['Nothing would change.', 'They would float faster.'],
+      },
+    },
+    { id: 'q3', type: 'short', prompt: 'What did the sodium bicarbonate solution provide?', answer: 'carbon dioxide', partial: ['oxygen', 'water', 'food'], points: 2 },
+  ];
+  const reading = (prompt: string): QSpec[] => [
+    {
+      id: 'r1',
+      type: 'long',
+      prompt,
+      answer: 'Key ideas from the reading in the student\'s own words.',
+      points: 3,
+      long: {
+        good: ['The reading explained how chloroplasts capture light and how stomata open and close to let gas in. It also said plants store extra glucose as starch.', 'It was about how leaves are adapted: thin and flat for light, with stomata for gas exchange and veins to carry water.'],
+        ok: ['It was about plants and light.', 'Leaves make food.'],
+        poor: ['I did not finish it.', 'Plants.'],
+      },
+    },
+  ];
+  const photo: QSpec[] = [
+    { id: 'q1', type: 'mc', prompt: 'Where in the plant cell does photosynthesis happen?', choices: ['Mitochondria', 'Chloroplast', 'Nucleus', 'Cell wall'], answer: 'Chloroplast', points: 2 },
+    { id: 'q2', type: 'short', prompt: 'Name the two raw materials a plant needs for photosynthesis.', answer: 'carbon dioxide, water', partial: ['carbon dioxide and sunlight', 'water and soil', 'oxygen and water'], points: 2 },
+    { id: 'q3', type: 'numeric', prompt: 'How many molecules of oxygen are released when 6 molecules of carbon dioxide are used?', answer: '6', wrong: ['12', '3'], points: 2 },
+    {
+      id: 'q4',
+      type: 'long',
+      prompt: 'In your own words, explain why a plant left in a dark cupboard for a week would struggle to grow.',
+      answer: 'No light means no photosynthesis, so no glucose is made for energy and growth; the plant uses up stored food.',
+      points: 4,
+      long: {
+        good: ['Without light it cannot photosynthesise, so it makes no new glucose. It has to use up its stored starch and then has no energy to grow.', 'No light means no photosynthesis and no food, so it runs out of energy.'],
+        ok: ['It needs light to live.', 'Plants need sun.'],
+        poor: ['It would be too cold.', 'It gets no water.'],
+      },
+    },
+  ];
+  const bioNotes = BIO_NOTES;
+  const bioDefs: { def: ADef; when: 'past' | 'current' | 'reviewing' }[] = [
+    { when: 'past', def: { classId: bio, title: 'Cells and organelles', kind: 'homework', mode: 'hints', qs: cells, due: NOW - 24 * D, instructions: 'Answer all four questions. Use the tutor for hints if you get stuck.', notes: bioNotes, topic: 'the nucleus' } },
+    { when: 'past', def: { classId: bio, title: 'Unit 1 quiz', kind: 'test', mode: 'off', qs: quiz, due: NOW - 17 * D, limit: 20, instructions: 'Closed quiz. No AI. 20 minutes.', notes: '', topic: 'cells' } },
+    { when: 'past', def: { classId: bio, title: 'Weekly reading check (week 1)', kind: 'practice', mode: 'tutor', qs: reading('Summarise this week\'s reading on leaves in three sentences.'), due: NOW - 13 * D, instructions: 'Read pages 40 to 44, then summarise.', notes: bioNotes, topic: 'leaves' } },
+    { when: 'reviewing', def: { classId: bio, title: 'Lab report: leaf disks', kind: 'homework', mode: 'tutor', qs: labQs, due: NOW - 6 * D, instructions: 'Write up Thursday\'s experiment. Explain in your own words.', notes: bioNotes, topic: 'oxygen' } },
+    { when: 'reviewing', def: { classId: bio, title: 'Weekly reading check (week 2)', kind: 'practice', mode: 'tutor', qs: reading('Summarise this week\'s reading on photosynthesis in three sentences.'), due: NOW - 3 * D, instructions: 'Read pages 45 to 49, then summarise.', notes: bioNotes, topic: 'photosynthesis' } },
+    { when: 'current', def: { classId: bio, title: 'Photosynthesis homework', kind: 'homework', mode: 'hints', qs: photo, due: NOW + 3 * D, instructions: 'Answer all four questions. Use the AI tutor if you get stuck, then write a sentence about how it helped.', notes: bioNotes, topic: 'carbon dioxide' } },
+  ];
+  const bioScores = await runClass(bioDefs, bioStudents);
+
+  // Score rule results: extra practice for students under 60% on the quiz.
+  const reviewDef: ADef = { classId: bio, title: 'Unit 1 review set', kind: 'practice', mode: 'tutor', qs: quiz.slice(0, 3), due: NOW + 2 * D, group: '__individual__', instructions: 'Extra practice. The tutor can explain more here.', notes: bioNotes, topic: 'cells' };
+  const review = insertAssignment(reviewDef);
+  const quizScores = bioScores.get('Unit 1 quiz') ?? new Map<string, number>();
+  for (const s of bioStudents) {
+    const p = quizScores.get(s.id);
+    if (p !== undefined && p < 60) await simulate(reviewDef, review, s, { submit: R() < 0.5, startAt: R() < 0.6 ? NOW - 2 * D : NOW + D, submitAt: NOW - 2 * D + H, review: true });
+  }
+  insertAssignment({ classId: bio, title: 'Photosynthesis quiz', kind: 'test', mode: 'off', qs: photo.slice(0, 3), due: NOW + 8 * D, status: 'draft', limit: 15, instructions: 'Closed quiz. No AI. 15 minutes.', notes: '', topic: '' });
+  const weeklyTpl = insertAssignment({ classId: bio, title: 'Weekly reading check', kind: 'practice', mode: 'tutor', qs: reading('Summarise this week\'s reading in three sentences.'), due: null, status: 'template', instructions: 'Read this week\'s pages, then summarise.', notes: bioNotes, topic: 'the reading' });
+  const reviewTpl = insertAssignment({ classId: bio, title: 'Photosynthesis review set', kind: 'practice', mode: 'tutor', qs: photo.slice(0, 2), due: null, status: 'template', instructions: 'Extra practice. The tutor can explain more here.', notes: bioNotes, topic: 'photosynthesis' });
+  const quizTpl = insertAssignment({ classId: bio, title: 'Unit 1 review set (template)', kind: 'practice', mode: 'tutor', qs: quiz.slice(0, 3), due: null, status: 'template', instructions: 'Extra practice.', notes: bioNotes, topic: 'cells' });
+  const bioIds = Object.fromEntries(db.all<{ id: string; title: string }>('SELECT id, title FROM assignments WHERE class_id = ?', [bio]).map((r) => [r.title, r.id]));
+  db.run("INSERT INTO assign_rules (id, class_id, kind, template_id, weekday, time, due_days, last_run_at, created_at) VALUES (?, ?, 'weekly', ?, 1, '13:00', 4, ?, ?)", [randomUUID(), bio, weeklyTpl.id, iso(NOW - 7 * D), t0]);
+  db.run("INSERT INTO assign_rules (id, class_id, kind, template_id, source_assignment_id, threshold, due_days, created_at) VALUES (?, ?, 'score_below', ?, ?, 70, 5, ?)", [randomUUID(), bio, reviewTpl.id, bioIds['Photosynthesis homework']!, t0]);
+  db.run("INSERT INTO assign_rules (id, class_id, kind, template_id, source_assignment_id, threshold, due_days, last_run_at, copy_id, created_at) VALUES (?, ?, 'score_below', ?, ?, 60, 4, ?, ?, ?)", [
+    randomUUID(),
+    bio,
+    quizTpl.id,
+    bioIds['Unit 1 quiz']!,
+    iso(NOW - 16 * D),
+    review.id,
+    t0,
+  ]);
+
+  // ---------- Chemistry 11 ----------
+  post(chem, teacher, 'Welcome to Chemistry 11. Bring a scientific calculator to every class. The AI tutor is on for homework in **hints only** mode.', NOW - 30 * D, { pinned: true });
+  const atoms: QSpec[] = [
+    { id: 'q1', type: 'numeric', prompt: 'Carbon has 6 protons and 6 neutrons. What is its mass number?', answer: '12', wrong: ['6', '18'], points: 2 },
+    { id: 'q2', type: 'mc', prompt: 'What does the atomic number tell you?', choices: ['Number of protons', 'Number of neutrons', 'Mass of the atom', 'Number of shells'], answer: 'Number of protons', points: 2 },
+    { id: 'q3', type: 'short', prompt: 'Why do elements in the same group react in similar ways?', answer: 'same number of outer electrons', partial: ['same mass', 'they are close together'], points: 2 },
+  ];
+  const balancing: QSpec[] = [
+    { id: 'q1', type: 'numeric', prompt: 'Balance: _H2 + O2 gives 2H2O. What number goes in front of H2?', answer: '2', wrong: ['1', '4'], points: 2 },
+    { id: 'q2', type: 'numeric', prompt: 'Balance: N2 + _H2 gives 2NH3. What number goes in front of H2?', answer: '3', wrong: ['2', '6'], points: 2 },
+    {
+      id: 'q3',
+      type: 'long',
+      prompt: 'Explain why you must not change the small numbers inside a formula when balancing.',
+      answer: 'Changing subscripts changes the substance itself; only coefficients change the amounts.',
+      points: 3,
+      long: {
+        good: ['The small numbers say what the substance is, so changing them makes a different chemical. You can only change how many of each molecule there are.', 'Subscripts are part of the formula. Changing H2O to H2O2 turns water into hydrogen peroxide.'],
+        ok: ['Because it is a rule.', 'It would be wrong.'],
+        poor: ['You can change them.', 'I don\'t know.'],
+      },
+    },
+  ];
+  const moles: QSpec[] = [
+    { id: 'q1', type: 'numeric', prompt: 'How many moles are in 36 g of water (molar mass 18 g/mol)?', answer: '2', wrong: ['0.5', '18'], points: 2 },
+    { id: 'q2', type: 'numeric', prompt: 'What is the mass of 0.5 mol of carbon dioxide (44 g/mol)?', answer: '22', wrong: ['88', '44'], points: 2 },
+    { id: 'q3', type: 'short', prompt: 'Write the formula that links moles, mass and molar mass.', answer: 'moles, mass, molar mass', partial: ['mass times moles', 'moles'], points: 2 },
+  ];
+  await runClass(
+    [
+      { when: 'past', def: { classId: chem, title: 'Atoms and the periodic table', kind: 'homework', mode: 'hints', qs: atoms, due: NOW - 12 * D, instructions: 'Answer all three questions.', notes: CHEM_NOTES, topic: 'protons' } },
+      { when: 'reviewing', def: { classId: chem, title: 'Balancing equations practice', kind: 'practice', mode: 'tutor', qs: balancing, due: NOW - 4 * D, instructions: 'Balance each equation, then explain the rule.', notes: CHEM_NOTES, topic: 'balancing' } },
+      { when: 'current', def: { classId: chem, title: 'Moles worksheet', kind: 'homework', mode: 'hints', qs: moles, due: NOW + 4 * D, instructions: 'Show your working in your notebook. Enter final answers here.', notes: CHEM_NOTES, topic: 'moles' } },
+    ],
+    chemStudents,
+  );
+
+  return { teacher: 'teacher@demo.teachaid', students: ['ava@demo.teachaid', 'liam@demo.teachaid', 'maya@demo.teachaid'], password: DEMO_PASSWORD };
 }

@@ -2,7 +2,27 @@ import type { Db } from '../../src/core/db/database';
 
 /** Classroom schema. One SQLite file per deployment; a deployment can hold several schools. */
 export function migrateClassroom(db: Db): void {
-  if (db.userVersion >= 1) return;
+  if (db.userVersion < 1) migrateV1(db);
+  if (db.userVersion < 2) {
+    db.tx(() => {
+      db.exec(`
+        ALTER TABLE assignment_targets ADD COLUMN due_override TEXT;
+        ALTER TABLE assignment_targets ADD COLUMN excused INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE submission_edits (
+          id TEXT PRIMARY KEY,
+          assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          teacher_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          action TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+      `);
+      db.userVersion = 2;
+    });
+  }
+}
+
+function migrateV1(db: Db): void {
   db.tx(() => {
     db.exec(`
       CREATE TABLE schools (

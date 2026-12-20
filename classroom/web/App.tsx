@@ -7,6 +7,9 @@ import { SchoolPage } from './pages/School';
 import { StudentAssignmentPage, StudentClassPage, SelfStudyPage } from './pages/Student';
 import { SubmissionPage, AssignmentResultsPage } from './pages/Review';
 import { TeacherClassPage } from './pages/Teacher';
+import { TeacherDashboard } from './pages/Dashboard';
+import { StudentProfilePage } from './pages/Profile';
+import { WorkPage } from './pages/Work';
 import { Err } from './ui';
 
 export function App() {
@@ -43,9 +46,11 @@ function Shell({ me }: { me: Me }) {
     location.hash = '#/';
     location.reload();
   };
-  const [section, id, sub] = route;
+  const [section, id, sub, extra] = route;
   let page;
-  if (section === 'class' && id) page = staff ? <TeacherClassPage classId={id} tab={sub ?? 'stream'} /> : <StudentClassPage classId={id} tab={sub ?? 'work'} />;
+  if (section === 'class' && id && sub === 'student' && extra && staff) page = <StudentProfilePage classId={id} studentId={extra} />;
+  else if (section === 'work' && id && sub && staff) page = <WorkPage assignmentId={id} studentId={sub} />;
+  else if (section === 'class' && id) page = staff ? <TeacherClassPage classId={id} tab={sub ?? 'stream'} extra={extra} /> : <StudentClassPage classId={id} tab={sub ?? 'work'} />;
   else if (section === 'assignment' && id && sub === 'edit') page = <AssignmentEditor assignmentId={id} />;
   else if (section === 'new-assignment' && id) page = <AssignmentEditor classId={id} />;
   else if (section === 'assignment' && id) page = staff ? <AssignmentResultsPage assignmentId={id} /> : <StudentAssignmentPage assignmentId={id} />;
@@ -131,6 +136,25 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
       setErr((e as Error).message);
     }
   };
+  if (staff && classes && classes.length > 0)
+    return (
+      <>
+        <TeacherDashboard me={me} />
+        <div className="page no-top">
+          <div className="card narrow">
+            <h3>Create another class</h3>
+            <div className="row">
+              <input placeholder="Class name, e.g. Biology 10" value={name} onChange={(e) => setName(e.target.value)} />
+              <input placeholder="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
+              <button className="primary" disabled={!name.trim()} onClick={create}>
+                Create
+              </button>
+            </div>
+            <Err msg={err} />
+          </div>
+        </div>
+      </>
+    );
   return (
     <div className="page">
       <h1>Hi, {me.name.split(' ')[0]}</h1>

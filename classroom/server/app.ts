@@ -662,14 +662,15 @@ export function createClassroomServer(opts: ClassroomOptions) {
       return rows.map((a) => {
         const s = db.get<{ id: string; submitted_at: string | null; started_at: string }>('SELECT id, submitted_at, started_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
         const g = s ? gradeOf(s.id) : null;
+        const t = db.get<{ due_override: string | null; excused: number }>('SELECT due_override, excused FROM assignment_targets WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
         return {
           id: a.id,
           title: a.title,
           kind: a.kind,
-          dueAt: a.due_at,
+          dueAt: t?.due_override ?? a.due_at,
           aiMode: a.ai_mode,
-          state: s?.submitted_at ? 'submitted' : s ? 'started' : 'not_started',
-          finalPercent: g && (g.status === 'reviewed' || !g.needsReview) ? g.finalPercent : null,
+          state: t?.excused ? 'excused' : s?.submitted_at ? 'submitted' : s ? 'started' : 'not_started',
+          finalPercent: g && !t?.excused && (g.status === 'reviewed' || !g.needsReview) ? g.finalPercent : null,
         };
       });
     }
@@ -823,6 +824,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const chat = sessions.flatMap((ss) => db.all<MsgRow>('SELECT * FROM ai_messages WHERE session_id = ? ORDER BY created_at, rowid', [ss.id]).map(toMsg));
     return {
       id: s.id,
+      studentId: s.student_id,
       studentName: s.student_name,
       startedAt: s.started_at,
       submittedAt: s.submitted_at,
@@ -861,6 +863,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       now(opts),
       s.id,
     ]);
+    logEdit(a.id, s.student_id, u.id, `Set the grade to ${combined.finalPercent}%`);
     applyScoreRules(a.id, s.student_id, combined.finalPercent);
     publish(s.student_id, 'graded', { assignmentId: a.id });
     return { ok: true };
@@ -884,29 +887,238 @@ export function createClassroomServer(opts: ClassroomOptions) {
     return { ok: true };
   });
 
-  // Gradebook
-  route('GET', '/classes/:id/gradebook', (c, [id]) => {
-    const u = requireStaff(c);
-    teacherClass(u, id!);
-    const students = db.all<{ id: string; name: string }>('SELECT u.id, u.name FROM enrollments e JOIN users u ON u.id = e.student_id WHERE e.class_id = ? ORDER BY u.name', [id!]);
-    const assignments = db.all<{ id: string; title: string; kind: string; due_at: string | null }>("SELECT id, title, kind, due_at FROM assignments WHERE class_id = ? AND status = 'published' ORDER BY COALESCE(due_at, published_at)", [id!]);
-    const cells: Record<string, Record<string, { state: string; percent: number | null; aiScore: number | null; needsReview: boolean; submissionId: string | null }>> = {};
+  // Gradebook, dashboard and student profiles
+  type Cell = {
+    state: 'assigned' | 'started' | 'submitted' | 'missing' | 'excused';
+    percent: number | null;
+    aiScore: number | null;
+    needsReview: boolean;
+    submissionId: string | null;
+    submittedAt: string | null;
+    dueAt: string | null;
+    late: boolean;
+  };
+  const cellFor = (a: { id: string; due_at: string | null }, studentId: string): Cell | null => {
+    const t = db.get<{ due_override: string | null; excused: number }>('SELECT due_override, excused FROM assignment_targets WHERE assignment_id = ? AND student_id = ?', [a.id, studentId]);
+    if (!t) return null;
+    const due = t.due_override ?? a.due_at;
+    const sub = db.get<{ id: string; submitted_at: string | null }>('SELECT id, submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, studentId]);
+    const g = sub ? gradeOf(sub.id) : null;
+    const nowIso = now(opts);
+    const state: Cell['state'] = t.excused ? 'excused' : sub?.submitted_at ? 'submitted' : due && due < nowIso ? 'missing' : sub ? 'started' : 'assigned';
+    return {
+      state,
+      percent: g && !t.excused ? g.finalPercent : null,
+      aiScore: g && !t.excused ? g.aiScore : null,
+      needsReview: !!g && g.needsReview && g.status !== 'reviewed',
+      submissionId: sub?.id ?? null,
+      submittedAt: sub?.submitted_at ?? null,
+      dueAt: due,
+      late: !!(sub?.submitted_at && due && sub.submitted_at > due),
+    };
+  };
+  const publishedIn = (classId: string) =>
+    db.all<{ id: string; title: string; kind: string; due_at: string | null; ai_mode: string }>(
+      "SELECT id, title, kind, due_at, ai_mode FROM assignments WHERE class_id = ? AND status = 'published' ORDER BY COALESCE(due_at, published_at), created_at",
+      [classId],
+    );
+  const studentsIn = (classId: string) =>
+    db.all<{ id: string; name: string; email: string; grp: string }>('SELECT u.id, u.name, u.email, e.grp FROM enrollments e JOIN users u ON u.id = e.student_id WHERE e.class_id = ? ORDER BY u.name', [classId]);
+  const avg = (xs: number[]) => (xs.length ? Math.round((xs.reduce((x, y) => x + y, 0) / xs.length) * 10) / 10 : null);
+  /** Counts a graded mark (not waiting for review); missing work counts as 0 once due. */
+  const statsOf = (cells: Cell[]) => {
+    const graded = cells.filter((c) => c.state === 'submitted' && c.percent !== null && !c.needsReview).map((c) => c.percent!);
+    const missing = cells.filter((c) => c.state === 'missing').length;
+    return {
+      average: avg([...graded, ...Array(missing).fill(0)]),
+      aiAverage: avg(cells.filter((c) => c.aiScore !== null && !c.needsReview).map((c) => c.aiScore!)),
+      missing,
+      toReview: cells.filter((c) => c.needsReview).length,
+      submitted: cells.filter((c) => c.state === 'submitted').length,
+      assigned: cells.filter((c) => c.state !== 'excused').length,
+      late: cells.filter((c) => c.late).length,
+    };
+  };
+  const classMatrix = (classId: string) => {
+    const students = studentsIn(classId);
+    const assignments = publishedIn(classId);
+    const cells: Record<string, Record<string, Cell>> = {};
     for (const s of students) {
       cells[s.id] = {};
       for (const a of assignments) {
-        if (!isAssigned(a.id, s.id)) continue;
-        const sub = db.get<{ id: string; submitted_at: string | null }>('SELECT id, submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, s.id]);
-        const g = sub ? gradeOf(sub.id) : null;
-        cells[s.id]![a.id] = {
-          state: sub?.submitted_at ? 'submitted' : sub ? 'started' : a.due_at && Date.parse(a.due_at) < Date.now() ? 'missing' : 'assigned',
-          percent: g?.finalPercent ?? null,
-          aiScore: g?.aiScore ?? null,
-          needsReview: g?.needsReview ?? false,
-          submissionId: sub?.id ?? null,
-        };
+        const c = cellFor(a, s.id);
+        if (c) cells[s.id]![a.id] = c;
       }
     }
-    return { students, assignments: assignments.map((a) => ({ id: a.id, title: a.title, kind: a.kind, dueAt: a.due_at })), cells };
+    return { students, assignments, cells };
+  };
+  route('GET', '/classes/:id/gradebook', (c, [id]) => {
+    teacherClass(requireStaff(c), id!);
+    const m = classMatrix(id!);
+    const studentStats = Object.fromEntries(m.students.map((s) => [s.id, statsOf(Object.values(m.cells[s.id] ?? {}))]));
+    const assignmentStats = Object.fromEntries(m.assignments.map((a) => [a.id, statsOf(m.students.map((s) => m.cells[s.id]?.[a.id]).filter((x): x is Cell => !!x))]));
+    const all = m.students.flatMap((s) => Object.values(m.cells[s.id] ?? {}));
+    return {
+      students: m.students.map((s) => ({ id: s.id, name: s.name, group: s.grp })),
+      assignments: m.assignments.map((a) => ({ id: a.id, title: a.title, kind: a.kind, dueAt: a.due_at, aiMode: a.ai_mode })),
+      cells: m.cells,
+      studentStats,
+      assignmentStats,
+      classStats: statsOf(all),
+    };
+  });
+  route('GET', '/dashboard', (c) => {
+    const u = requireStaff(c);
+    const classes = db.all<ClassRow>('SELECT * FROM classes WHERE teacher_id = ? ORDER BY name', [u.id]);
+    const out = {
+      classes: [] as Row[],
+      toReview: [] as Row[],
+      flagged: [] as Row[],
+      atRisk: [] as Row[],
+      recent: [] as Row[],
+    };
+    const weekAgo = new Date(Date.parse(now(opts)) - 7 * 864e5).toISOString();
+    for (const k of classes) {
+      const m = classMatrix(k.id);
+      const all = m.students.flatMap((s) => Object.values(m.cells[s.id] ?? {}));
+      out.classes.push({ id: k.id, name: k.name, subject: k.subject, joinCode: k.join_code, studentCount: m.students.length, ...statsOf(all) });
+      for (const s of m.students) {
+        const st = statsOf(Object.values(m.cells[s.id] ?? {}));
+        if ((st.average !== null && st.average < 60) || st.missing >= 2) out.atRisk.push({ studentId: s.id, name: s.name, classId: k.id, className: k.name, ...st });
+        for (const a of m.assignments) {
+          const cell = m.cells[s.id]?.[a.id];
+          if (!cell) continue;
+          if (cell.needsReview) out.toReview.push({ assignmentId: a.id, title: a.title, classId: k.id, className: k.name, studentId: s.id, studentName: s.name, submittedAt: cell.submittedAt });
+          if (cell.submittedAt) out.recent.push({ assignmentId: a.id, title: a.title, className: k.name, studentId: s.id, studentName: s.name, submittedAt: cell.submittedAt, percent: cell.needsReview ? null : cell.percent, late: cell.late });
+        }
+      }
+      for (const r of db.all<Row>(
+        `SELECT s.id AS sessionId, s.student_id AS studentId, u.name AS studentName, a.title AS assignmentTitle, s.last_active_at AS lastAt,
+           (SELECT GROUP_CONCAT(m.flags, '|') FROM ai_messages m WHERE m.session_id = s.id AND m.flags != '[]') AS flags
+         FROM ai_sessions s JOIN users u ON u.id = s.student_id LEFT JOIN assignments a ON a.id = s.assignment_id
+         WHERE s.class_id = ? AND s.last_active_at >= ? ORDER BY s.last_active_at DESC`,
+        [k.id, weekAgo],
+      )) {
+        if (!r.flags) continue;
+        const kinds = (r.flags as string).split('|').flatMap((f) => (JSON.parse(f) as Flag[]).map((x) => x.kind));
+        out.flagged.push({ ...r, flags: undefined, classId: k.id, className: k.name, kinds: [...new Set(kinds)], count: kinds.length });
+      }
+    }
+    out.recent.sort((x, y) => String(y.submittedAt).localeCompare(String(x.submittedAt)));
+    out.recent = out.recent.slice(0, 12);
+    out.toReview.sort((x, y) => String(x.submittedAt).localeCompare(String(y.submittedAt)));
+    out.atRisk.sort((x, y) => Number(x.average ?? 0) - Number(y.average ?? 0));
+    out.flagged.sort((x, y) => (x.kinds as string[]).includes('safety') === (y.kinds as string[]).includes('safety') ? String(y.lastAt).localeCompare(String(x.lastAt)) : (x.kinds as string[]).includes('safety') ? -1 : 1);
+    return out;
+  });
+  route('GET', '/classes/:id/students/:sid', (c, [id, sid]) => {
+    const k = teacherClass(requireStaff(c), id!);
+    const s = studentsIn(k.id).find((x) => x.id === sid);
+    if (!s) throw new HttpError(404, 'Student not found in this class.');
+    const rows = publishedIn(k.id)
+      .map((a) => ({ a, cell: cellFor(a, s.id) }))
+      .filter((r): r is { a: (typeof r)['a']; cell: Cell } => !!r.cell);
+    const sessions = db.all<Row>(
+      `SELECT s.id AS sessionId, a.title AS assignmentTitle, s.paused, s.last_active_at AS lastAt,
+         (SELECT COUNT(*) FROM ai_messages m WHERE m.session_id = s.id AND m.role = 'student') AS messageCount,
+         (SELECT COUNT(*) FROM ai_messages m WHERE m.session_id = s.id AND m.flags != '[]') AS flagCount
+       FROM ai_sessions s LEFT JOIN assignments a ON a.id = s.assignment_id WHERE s.class_id = ? AND s.student_id = ? ORDER BY s.last_active_at DESC`,
+      [k.id, s.id],
+    );
+    const classStudents = studentsIn(k.id);
+    const i = classStudents.findIndex((x) => x.id === s.id);
+    return {
+      student: { id: s.id, name: s.name, email: s.email, group: s.grp },
+      className: k.name,
+      stats: statsOf(rows.map((r) => r.cell)),
+      rows: rows.map((r) => ({ assignmentId: r.a.id, title: r.a.title, kind: r.a.kind, aiMode: r.a.ai_mode, ...r.cell })),
+      sessions,
+      prev: i > 0 ? classStudents[i - 1]!.id : null,
+      next: i >= 0 && i + 1 < classStudents.length ? classStudents[i + 1]!.id : null,
+    };
+  });
+
+  // Teacher view and edits of one student's work on one assignment
+  const logEdit = (assignmentId: string, studentId: string, teacherId: string, action: string) =>
+    db.run('INSERT INTO submission_edits (id, assignment_id, student_id, teacher_id, action, created_at) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), assignmentId, studentId, teacherId, action, now(opts)]);
+  const workTarget = (c: Ctx, aid: string, sid: string) => {
+    const u = requireStaff(c);
+    const a = assignmentRow(aid);
+    const k = teacherClass(u, a.class_id);
+    if (!isAssigned(a.id, sid)) throw new HttpError(404, 'This student does not have this assignment.');
+    return { u, a, k };
+  };
+  route('GET', '/assignments/:id/students/:sid/work', (c, [id, sid]) => {
+    const { a, k } = workTarget(c, id!, sid!);
+    const student = studentsIn(k.id).find((x) => x.id === sid) ?? db.get<{ id: string; name: string; email: string; grp: string }>("SELECT id, name, email, '' AS grp FROM users WHERE id = ?", [sid!]);
+    const t = db.get<{ due_override: string | null; excused: number; reason: string; assigned_at: string }>('SELECT * FROM assignment_targets WHERE assignment_id = ? AND student_id = ?', [a.id, sid!])!;
+    const sub = db.get<{ id: string; started_at: string; submitted_at: string | null; answers: string; reflection: string; paste_count: number }>('SELECT * FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, sid!]);
+    const sessions = db.all<SessionRow>('SELECT * FROM ai_sessions WHERE assignment_id = ? AND student_id = ?', [a.id, sid!]);
+    const chat = sessions.flatMap((ss) => db.all<MsgRow>('SELECT * FROM ai_messages WHERE session_id = ? ORDER BY created_at, rowid', [ss.id]).map(toMsg));
+    const order = db
+      .all<{ student_id: string }>('SELECT t.student_id FROM assignment_targets t JOIN users u ON u.id = t.student_id WHERE t.assignment_id = ? ORDER BY u.name', [a.id])
+      .map((r) => r.student_id);
+    const i = order.indexOf(sid!);
+    return {
+      student: { id: student!.id, name: student!.name, email: student!.email, group: student!.grp },
+      classId: k.id,
+      assignment: toAssignment(a),
+      target: { dueAt: t.due_override ?? a.due_at, dueOverride: t.due_override, excused: !!t.excused, reason: t.reason, assignedAt: t.assigned_at },
+      submission: sub ? { id: sub.id, startedAt: sub.started_at, submittedAt: sub.submitted_at, answers: JSON.parse(sub.answers), reflection: sub.reflection, pasteCount: sub.paste_count } : null,
+      grade: sub ? gradeOf(sub.id) : null,
+      chat,
+      sessionId: sessions[0]?.id ?? null,
+      edits: db.all<Row>('SELECT e.action, e.created_at AS createdAt, u.name AS teacherName FROM submission_edits e JOIN users u ON u.id = e.teacher_id WHERE e.assignment_id = ? AND e.student_id = ? ORDER BY e.created_at DESC', [a.id, sid!]),
+      prev: i > 0 ? order[i - 1] : null,
+      next: i >= 0 && i + 1 < order.length ? order[i + 1] : null,
+    };
+  });
+  route('PUT', '/assignments/:id/students/:sid', (c, [id, sid]) => {
+    const { u, a } = workTarget(c, id!, sid!);
+    if (c.body.dueOverride !== undefined) {
+      const d = c.body.dueOverride;
+      if (d !== null && (typeof d !== 'string' || Number.isNaN(Date.parse(d)))) throw new HttpError(400, 'dueOverride must be a date or null.');
+      const iso = d ? new Date(d as string).toISOString() : null;
+      db.run('UPDATE assignment_targets SET due_override = ? WHERE assignment_id = ? AND student_id = ?', [iso, a.id, sid!]);
+      logEdit(a.id, sid!, u.id, iso ? `Extended the due date to ${iso.slice(0, 16).replace('T', ' ')} UTC` : 'Removed the extension');
+    }
+    if (c.body.excused !== undefined) {
+      db.run('UPDATE assignment_targets SET excused = ? WHERE assignment_id = ? AND student_id = ?', [c.body.excused === true ? 1 : 0, a.id, sid!]);
+      logEdit(a.id, sid!, u.id, c.body.excused === true ? 'Excused the student from this assignment' : 'Removed the excuse');
+    }
+    publish(sid!, 'graded', { assignmentId: a.id });
+    return { ok: true };
+  });
+  route('PUT', '/assignments/:id/students/:sid/submission', async (c, [id, sid]) => {
+    const { u, a, k } = workTarget(c, id!, sid!);
+    const answers = c.body.answers && typeof c.body.answers === 'object' ? (c.body.answers as Record<string, unknown>) : {};
+    const clean: Record<string, string> = {};
+    for (const [key, v] of Object.entries(answers)) clean[key.slice(0, 40)] = String(v ?? '').slice(0, 20000);
+    let sub = db.get<{ id: string; submitted_at: string | null }>('SELECT id, submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, sid!]);
+    const created = !sub;
+    if (!sub) {
+      db.run("INSERT INTO submissions (id, assignment_id, student_id, answers, started_at) VALUES (?, ?, ?, '{}', ?)", [randomUUID(), a.id, sid!, now(opts)]);
+      sub = db.get<{ id: string; submitted_at: string | null }>('SELECT id, submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, sid!])!;
+    }
+    const prevComment = db.get<{ teacher_comment: string }>('SELECT teacher_comment FROM grades WHERE submission_id = ?', [sub.id])?.teacher_comment ?? '';
+    db.run('UPDATE submissions SET answers = ?, reflection = ?, submitted_at = COALESCE(submitted_at, ?) WHERE id = ?', [
+      JSON.stringify(clean),
+      str(c.body, 'reflection', { optional: true, max: 4000 }),
+      c.body.markSubmitted === false && created ? null : now(opts),
+      sub.id,
+    ]);
+    await gradeSubmission(sub.id, k.school_id);
+    if (prevComment) db.run('UPDATE grades SET teacher_comment = ? WHERE submission_id = ?', [prevComment, sub.id]);
+    logEdit(a.id, sid!, u.id, created ? 'Entered the submission for the student' : 'Edited the student\'s answers and re-graded');
+    publish(sid!, 'graded', { assignmentId: a.id });
+    return { ok: true, submissionId: sub.id };
+  });
+  route('DELETE', '/assignments/:id/students/:sid/submission', (c, [id, sid]) => {
+    const { u, a } = workTarget(c, id!, sid!);
+    db.run('DELETE FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, sid!]);
+    logEdit(a.id, sid!, u.id, 'Cleared the attempt so the student can start again');
+    publish(sid!, 'reopened', { assignmentId: a.id });
+    return { ok: true };
   });
 
   // Auto-assign rules

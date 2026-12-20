@@ -14,7 +14,7 @@ interface ClassDetail {
   students: { id: string; name: string; email: string; group: string }[];
 }
 
-export function TeacherClassPage({ classId, tab }: { classId: string; tab: string }) {
+export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab: string; extra?: string }) {
   const k = useLoad<ClassDetail>(`/classes/${classId}`);
   const [safety, setSafety] = useState<string | null>(null);
   useEvents((ev, d) => {
@@ -48,16 +48,16 @@ export function TeacherClassPage({ classId, tab }: { classId: string; tab: strin
         tabs={[
           { id: 'stream', label: 'Stream' },
           { id: 'assignments', label: 'Assignments' },
-          { id: 'auto', label: 'Auto-assign' },
-          { id: 'live', label: 'Live monitor' },
           { id: 'grades', label: 'Gradebook' },
           { id: 'students', label: 'Students' },
+          { id: 'live', label: 'Live monitor' },
+          { id: 'auto', label: 'Auto-assign' },
         ]}
       />
       {tab === 'stream' && <Stream classId={classId} canPost />}
       {tab === 'assignments' && <AssignmentsTab classId={classId} />}
       {tab === 'auto' && <RulesTab classId={classId} />}
-      {tab === 'live' && <LiveTab classId={classId} />}
+      {tab === 'live' && <LiveTab classId={classId} initial={extra ?? null} />}
       {tab === 'grades' && <Gradebook classId={classId} />}
       {tab === 'students' && <StudentsTab k={k.data} reload={k.reload} />}
     </div>
@@ -255,9 +255,9 @@ function RulesTab({ classId }: { classId: string }) {
   );
 }
 
-function LiveTab({ classId }: { classId: string }) {
+function LiveTab({ classId, initial }: { classId: string; initial: string | null }) {
   const live = useLoad<LiveSession[]>(`/classes/${classId}/live`);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(initial);
   const [n, setN] = useState(0);
   useEvents((ev, d) => {
     if ((ev === 'ai.message' || ev === 'safety') && d.classId === classId) {
@@ -339,79 +339,142 @@ function LiveChat({ s, refresh, onChanged }: { s: LiveSession; refresh: number; 
   );
 }
 
+type Stats = { average: number | null; aiAverage: number | null; missing: number; toReview: number; submitted: number; assigned: number; late: number };
 interface Book {
-  students: { id: string; name: string }[];
-  assignments: { id: string; title: string; kind: string; dueAt: string | null }[];
-  cells: Record<string, Record<string, { state: string; percent: number | null; aiScore: number | null; needsReview: boolean; submissionId: string | null }>>;
+  students: { id: string; name: string; group: string }[];
+  assignments: { id: string; title: string; kind: string; dueAt: string | null; aiMode: string }[];
+  cells: Record<string, Record<string, { state: string; percent: number | null; aiScore: number | null; needsReview: boolean; submissionId: string | null; late: boolean }>>;
+  studentStats: Record<string, Stats>;
+  assignmentStats: Record<string, Stats>;
+  classStats: Stats;
 }
 
 function Gradebook({ classId }: { classId: string }) {
   const { data, error, reload } = useLoad<Book>(`/classes/${classId}/gradebook`);
+  const [q, setQ] = useState('');
+  const [group, setGroup] = useState('');
+  const [show, setShow] = useState<'final' | 'ai'>('final');
   useEvents((ev) => ev === 'submitted' && reload());
   if (!data) return <Err msg={error} />;
   if (!data.assignments.length) return <Empty>Post an assignment to start the gradebook.</Empty>;
+  const groups = [...new Set(data.students.map((s) => s.group).filter(Boolean))].sort();
+  const students = data.students.filter((s) => (!group || s.group === group) && s.name.toLowerCase().includes(q.toLowerCase()));
+  const cs = data.classStats;
   return (
-    <div className="table-wrap">
-      <p className="muted small">Each cell shows the final grade, and the AI-use score in brackets. Click a grade to review it.</p>
-      <table className="gradebook">
-        <thead>
-          <tr>
-            <th>Student</th>
-            {data.assignments.map((a) => (
-              <th key={a.id}>
-                <a href={`#/assignment/${a.id}`}>{a.title}</a>
-              </th>
+    <div>
+      <div className="stats four">
+        <div className="card stat">
+          <div className="muted small">Class average</div>
+          <div className="mid-num">{pct(cs.average)}</div>
+        </div>
+        <div className="card stat">
+          <div className="muted small">Average AI-use score</div>
+          <div className="mid-num">{cs.aiAverage === null ? '–' : Math.round(cs.aiAverage)}</div>
+        </div>
+        <div className="card stat">
+          <div className="muted small">Missing</div>
+          <div className="mid-num">{cs.missing}</div>
+        </div>
+        <div className="card stat">
+          <div className="muted small">Waiting to grade</div>
+          <div className="mid-num">{cs.toReview}</div>
+        </div>
+      </div>
+      <div className="row wrap toolbar">
+        <input className="search" placeholder="Find a student" value={q} onChange={(e) => setQ(e.target.value)} />
+        {groups.length > 0 && (
+          <select className="auto" value={group} onChange={(e) => setGroup(e.target.value)}>
+            <option value="">All groups</option>
+            {groups.map((g) => (
+              <option key={g} value={g}>
+                Group {g}
+              </option>
             ))}
-            <th>Average</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.students.map((s) => {
-            const row = data.cells[s.id] ?? {};
-            const vals = Object.values(row)
-              .filter((c) => !c.needsReview)
-              .map((c) => c.percent)
-              .filter((p): p is number => p !== null);
-            const avg = vals.length ? vals.reduce((x, y) => x + y, 0) / vals.length : null;
-            return (
-              <tr key={s.id}>
-                <td>{s.name}</td>
-                {data.assignments.map((a) => {
-                  const c = row[a.id];
-                  if (!c) return <td key={a.id} className="muted">·</td>;
-                  if (c.submissionId && c.state === 'submitted')
+          </select>
+        )}
+        <select className="auto" value={show} onChange={(e) => setShow(e.target.value as 'final' | 'ai')}>
+          <option value="final">Show final grades</option>
+          <option value="ai">Show AI-use scores</option>
+        </select>
+        <span className="muted small">Click any cell to open, grade or edit that student's work.</span>
+      </div>
+      <div className="table-wrap">
+        <table className="gradebook">
+          <thead>
+            <tr>
+              <th className="sticky-col">Student</th>
+              <th>Average</th>
+              {data.assignments.map((a) => (
+                <th key={a.id} title={a.title}>
+                  <a href={`#/assignment/${a.id}`}>{a.title}</a>
+                  <div className="muted small normal">{a.dueAt ? new Date(a.dueAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''}</div>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {students.map((s) => {
+              const st = data.studentStats[s.id]!;
+              return (
+                <tr key={s.id}>
+                  <td className="sticky-col">
+                    <a href={`#/class/${classId}/student/${s.id}`}>{s.name}</a>
+                    {s.group && <span className="muted small"> · {s.group}</span>}
+                  </td>
+                  <td>
+                    <strong>{show === 'ai' ? (st.aiAverage === null ? '–' : Math.round(st.aiAverage)) : pct(st.average)}</strong>
+                    {st.missing > 0 && <span className="muted small"> · {st.missing} missing</span>}
+                  </td>
+                  {data.assignments.map((a) => {
+                    const c = data.cells[s.id]?.[a.id];
+                    if (!c) return <td key={a.id} className="muted">·</td>;
+                    const v = show === 'ai' ? c.aiScore : c.percent;
+                    let label: React.ReactNode;
+                    if (c.state === 'excused') label = <Badge tone="info">Excused</Badge>;
+                    else if (c.state === 'submitted') label = c.needsReview ? <Badge tone="warn">Grade</Badge> : <Badge tone={show === 'ai' ? 'plain' : tone(v)}>{show === 'ai' ? (v === null ? 'No AI' : Math.round(v)) : pct(v)}</Badge>;
+                    else label = <Badge tone={c.state === 'missing' ? 'bad' : 'plain'}>{c.state === 'started' ? 'Working' : c.state === 'missing' ? 'Missing' : 'Assigned'}</Badge>;
                     return (
-                      <td key={a.id}>
-                        <a href={`#/submission/${c.submissionId}`}>
-                          <Badge tone={c.needsReview ? 'warn' : tone(c.percent)}>{c.needsReview ? 'Review' : pct(c.percent)}</Badge>
-                        </a>
-                        {c.aiScore !== null && <span className="muted small"> ({Math.round(c.aiScore)})</span>}
+                      <td key={a.id} className="cell-link" onClick={() => go(`work/${a.id}/${s.id}`)}>
+                        {label}
+                        {c.late && <span className="late-dot" title="Turned in late" />}
                       </td>
                     );
-                  return (
-                    <td key={a.id}>
-                      <Badge tone={c.state === 'missing' ? 'bad' : 'plain'}>{c.state === 'started' ? 'Working' : c.state === 'missing' ? 'Missing' : 'Assigned'}</Badge>
-                    </td>
-                  );
-                })}
-                <td>
-                  <strong>{pct(avg)}</strong>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+                  })}
+                </tr>
+              );
+            })}
+            <tr className="avg-row">
+              <td className="sticky-col">
+                <strong>Assignment average</strong>
+              </td>
+              <td />
+              {data.assignments.map((a) => {
+                const st = data.assignmentStats[a.id]!;
+                return (
+                  <td key={a.id}>
+                    <strong>{show === 'ai' ? (st.aiAverage === null ? '–' : Math.round(st.aiAverage)) : pct(st.average)}</strong>
+                    <div className="muted small">
+                      {st.submitted}/{st.assigned} in
+                    </div>
+                  </td>
+                );
+              })}
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
 
 function StudentsTab({ k, reload }: { k: ClassDetail; reload: () => void }) {
+  const book = useLoad<Book>(`/classes/${k.id}/gradebook`);
+  const [confirm, setConfirm] = useState<string | null>(null);
   const a = useAction();
   return (
     <div>
       <p className="muted">
-        Students join with the class code <code className="code">{k.joinCode}</code>. Groups let you post work to part of the class.
+        Students join with the class code <code className="code">{k.joinCode}</code>. Groups let you post work to part of the class. Click a name to see everything for that student.
       </p>
       <Err msg={a.error} />
       {k.students.length === 0 ? (
@@ -421,26 +484,49 @@ function StudentsTab({ k, reload }: { k: ClassDetail; reload: () => void }) {
           <thead>
             <tr>
               <th>Name</th>
-              <th>Email</th>
+              <th>Average</th>
+              <th>AI use</th>
+              <th>Turned in</th>
+              <th>Missing</th>
               <th>Group</th>
               <th />
             </tr>
           </thead>
           <tbody>
-            {k.students.map((s) => (
-              <tr key={s.id}>
-                <td>{s.name}</td>
-                <td>{s.email}</td>
-                <td>
-                  <input className="small-input" defaultValue={s.group} onBlur={(e) => e.target.value !== s.group && a.run(async () => (await api('PUT', `/classes/${k.id}/students/${s.id}`, { group: e.target.value }), reload()))} />
-                </td>
-                <td>
-                  <button className="link danger" onClick={() => a.run(async () => (await api('DELETE', `/classes/${k.id}/students/${s.id}`), reload()))}>
-                    Remove
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {k.students.map((s) => {
+              const st = book.data?.studentStats[s.id];
+              return (
+                <tr key={s.id}>
+                  <td>
+                    <a href={`#/class/${k.id}/student/${s.id}`}>
+                      <strong>{s.name}</strong>
+                    </a>
+                    <div className="muted small">{s.email}</div>
+                  </td>
+                  <td>{st ? <Badge tone={tone(st.average)}>{pct(st.average)}</Badge> : '–'}</td>
+                  <td>{st?.aiAverage === null || !st ? '–' : Math.round(st.aiAverage)}</td>
+                  <td>{st ? `${st.submitted} / ${st.assigned}` : '–'}</td>
+                  <td>{st?.missing ? <Badge tone="bad">{st.missing}</Badge> : '0'}</td>
+                  <td>
+                    <input className="small-input" defaultValue={s.group} onBlur={(e) => e.target.value !== s.group && a.run(async () => (await api('PUT', `/classes/${k.id}/students/${s.id}`, { group: e.target.value }), reload()))} />
+                  </td>
+                  <td>
+                    {confirm === s.id ? (
+                      <span className="row">
+                        <button className="danger" onClick={() => a.run(async () => (await api('DELETE', `/classes/${k.id}/students/${s.id}`), setConfirm(null), reload()))}>
+                          Remove
+                        </button>
+                        <button onClick={() => setConfirm(null)}>Keep</button>
+                      </span>
+                    ) : (
+                      <button className="link danger" onClick={() => setConfirm(s.id)}>
+                        Remove
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}

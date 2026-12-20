@@ -4,8 +4,10 @@ A web classroom for schools, for students aged 13 and over. Teachers post to a c
 
 "TeachAID" is a working name.
 
-| Student working with the hints-only tutor | Teacher's live monitor |
+| Teacher dashboard | Gradebook |
 | --- | --- |
+| ![Teacher dashboard](../docs/images/classroom/teacher-dashboard.png) | ![Gradebook](../docs/images/classroom/gradebook.png) |
+| **Student working with the hints-only tutor** | **Teacher's live monitor** |
 | ![Student assignment](../docs/images/classroom/student-assignment.png) | ![Live monitor](../docs/images/classroom/teacher-live.png) |
 
 ## Run it
@@ -17,7 +19,7 @@ npm ci
 npm run classroom:demo     # builds, seeds a demo school, serves http://127.0.0.1:8080
 ```
 
-Demo logins (password `teachaid-demo`): teacher `teacher@demo.teachaid`, students `ava@demo.teachaid`, `liam@demo.teachaid`, `maya@demo.teachaid`. The demo school uses the built-in scripted tutor, so no AI key is needed.
+The demo school has one teacher with two full classes (Biology 10 with 24 students, Chemistry 11 with 18) and a simulated term: graded and ungraded work, missing and late work, auto-assigned review sets, and AI tutor chats from students who use AI well and badly. Logins (password `teachaid-demo`): teacher `teacher@demo.teachaid`; any student by first name, for example `ava@demo.teachaid`, `liam@demo.teachaid` or `maya@demo.teachaid`. The demo uses the built-in scripted tutor, so no AI key is needed.
 
 Without demo data: `npm run classroom`, then choose **New school** on the sign-in page.
 
@@ -40,6 +42,10 @@ Options: `node dist/classroom/main.js --port 8080 --host 0.0.0.0 --db ./classroo
 | AI tutor | Per-assignment mode (Off, Hints only, Tutor, Open), only the class materials as its source, blocked topics, message caps, a self-study tutor outside assignments |
 | Guardrails | Every message goes through the server gateway; replies that contain an answer from the key are blocked; answer-seeking, off-topic, blocked-topic and safety messages are flagged |
 | Live monitor | Every assignment chat in the class, flagged ones first, updated live; pause AI for a student; send a note into their chat; safety alerts |
+| Teacher dashboard | Each class's average and AI-use score, work waiting to be graded, flagged AI chats, students who may need help, recent submissions |
+| Gradebook | Every student and assignment, class and assignment averages, missing and late work, search, group filter, switch to AI-use scores; any cell opens that student's work |
+| Student profiles | Every grade, status and AI chat for one student, with previous and next student |
+| Editing any submission | Change a student's answers and re-grade, enter work handed in on paper, change any score or the AI-use score, comment, extend the due date for one student, excuse them, reopen for resubmission, or clear the attempt; every change is recorded in a history the teacher sees |
 | Grading | Exact grading for choice and number answers; key-idea matching for short answers; AI grading of written answers when a key is set, otherwise teacher grading; AI-use score from six criteria; teacher override and comments; gradebook |
 
 ### The AI-use score

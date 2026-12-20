@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkLeak, classifyStudentMessage } from '../../classroom/server/ai';
 import { createClassroomServer } from '../../classroom/server/app';
 import { scoreAiUse } from '../../classroom/server/grading';
+import { seedDemo } from '../../classroom/server/seed';
 import type { AiPolicy, Question } from '../../classroom/shared';
 
 let srv: ReturnType<typeof createClassroomServer>;
@@ -166,5 +167,45 @@ describe('gateway checks', () => {
     const copied = scoreAiUse({ ...base, answers: { l: reply }, pasteCount: 1 }).score!;
     const own = scoreAiUse({ ...base, answers: { l: 'Without light there is no energy for making food, so the plant uses up its stores.' } }).score!;
     expect(own).toBeGreaterThan(copied);
+  });
+});
+
+describe('teacher edits and class overview', () => {
+  it('lets a teacher extend, excuse, enter, edit and clear any student\'s work', async () => {
+    const { t, classId, s1 } = await setup();
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'HW', questions: QUESTIONS, dueAt: '2026-12-20T09:00:00Z', publish: true })) as { id: string };
+    const me = (await call('GET', '/me', s1)) as { id: string };
+    let book = (await call('GET', `/classes/${classId}/gradebook`, t)) as { cells: Record<string, Record<string, { state: string }>>; classStats: { missing: number } };
+    expect(book.cells[me.id]![aid]!.state).toBe('missing');
+    await call('PUT', `/assignments/${aid}/students/${me.id}`, t, { dueOverride: '2026-12-28T09:00:00Z' });
+    book = (await call('GET', `/classes/${classId}/gradebook`, t)) as typeof book;
+    expect(book.cells[me.id]![aid]!.state).toBe('assigned');
+    // Paper submission entered by the teacher.
+    await call('PUT', `/assignments/${aid}/students/${me.id}/submission`, t, { answers: { q1: 'Chloroplast', q2: '5', q3: 'water' } });
+    let work = (await call('GET', `/assignments/${aid}/students/${me.id}/work`, t)) as { grade: { workScore: number }; edits: { action: string }[]; submission: { submittedAt: string } };
+    expect(work.grade.workScore).toBe(3);
+    expect(work.submission.submittedAt).toBeTruthy();
+    // Fix an answer and re-grade.
+    await call('PUT', `/assignments/${aid}/students/${me.id}/submission`, t, { answers: { q1: 'Chloroplast', q2: '6', q3: 'carbon dioxide and water' } });
+    work = (await call('GET', `/assignments/${aid}/students/${me.id}/work`, t)) as typeof work;
+    expect(work.grade.workScore).toBe(6);
+    expect(work.edits.length).toBeGreaterThanOrEqual(3);
+    await expect(call('PUT', `/assignments/${aid}/students/${me.id}/submission`, s1, { answers: {} })).rejects.toThrow(/teachers/);
+    await call('PUT', `/assignments/${aid}/students/${me.id}`, t, { excused: true });
+    book = (await call('GET', `/classes/${classId}/gradebook`, t)) as typeof book;
+    expect(book.cells[me.id]![aid]!.state).toBe('excused');
+    await call('DELETE', `/assignments/${aid}/students/${me.id}/submission`, t);
+    const profile = (await call('GET', `/classes/${classId}/students/${me.id}`, t)) as { rows: { state: string }[] };
+    expect(profile.rows[0]!.state).toBe('excused');
+  });
+
+  it('seeds a full demo school the dashboard can summarise', async () => {
+    const r = await seedDemo(srv.db);
+    expect(r).not.toBeNull();
+    const login = (await call('POST', '/login', null, { email: 'teacher@demo.teachaid', password: 'teachaid-demo' })) as { token: string };
+    const dash = (await call('GET', '/dashboard', login.token)) as { classes: { studentCount: number }[]; toReview: unknown[]; flagged: unknown[] };
+    expect(dash.classes.map((k) => k.studentCount)).toEqual([24, 18]);
+    expect(dash.toReview.length).toBeGreaterThan(0);
+    expect(dash.flagged.length).toBeGreaterThan(0);
   });
 });
