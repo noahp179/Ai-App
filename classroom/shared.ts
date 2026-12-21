@@ -78,6 +78,8 @@ export type StudentAssignment = Omit<Assignment, 'questions'> & {
   grade: GradeView | null;
   /** Answer review opens after this time (the last due date, extensions included). Null: no due date. */
   reviewOpensAt: string | null;
+  /** Photos of the student's working, by question. */
+  photos?: WorkPhoto[];
 };
 
 export interface Flag {
@@ -284,3 +286,84 @@ export interface IntegrityView {
 }
 /** Key in a submission's answers that holds the student's working for a question (show-your-thinking mode). */
 export const thinkingKey = (questionId: string) => `${questionId}::thinking`;
+
+// ---------- students: daily plan, spaced review, study groups, photos ----------
+
+export interface StudyPlanItem {
+  key: string;
+  kind: 'overdue' | 'due' | 'test_prep' | 'review' | 'practice' | 'study';
+  title: string;
+  detail: string;
+  className: string;
+  classId: string;
+  link: string;
+  minutes: number;
+  done: boolean;
+}
+
+export interface StudyPlan {
+  date: string;
+  items: StudyPlanItem[];
+  /** Minutes left in today's plan. */
+  minutesLeft: number;
+  doneCount: number;
+}
+
+export interface ReviewDue {
+  classId: string;
+  className: string;
+  code: string;
+  description: string;
+  mastery: number;
+  dueOn: string;
+  /** Days between reviews at the current step. */
+  interval: number;
+  overdueDays: number;
+}
+
+export interface ReviewQuizView {
+  id: string;
+  classId: string;
+  code: string;
+  description: string;
+  questions: Question[];
+  /** After submitting: each answer checked, with the correct answer. */
+  results: { questionId: string; correct: boolean; expected: string; given: string }[] | null;
+  score: number | null;
+  nextDueOn: string | null;
+  interval: number | null;
+}
+
+export interface StudyGroupSummary {
+  id: string;
+  classId: string;
+  name: string;
+  members: { id: string; name: string }[];
+  lastMessage: string;
+  lastAt: string | null;
+  messageCount: number;
+  flagCount: number;
+}
+
+export interface GroupMessage {
+  id: string;
+  role: 'student' | 'facilitator' | 'teacher' | 'system';
+  authorId: string | null;
+  authorName: string;
+  content: string;
+  flags: Flag[];
+  createdAt: string;
+}
+
+export interface StudyGroupView extends StudyGroupSummary {
+  className: string;
+  messages: GroupMessage[];
+  classmates: { id: string; name: string }[];
+}
+
+export interface WorkPhoto {
+  id: string;
+  questionId: string;
+  dataUrl: string;
+  createdAt: string;
+}

@@ -24,6 +24,13 @@ import type {
   StudentAssignment,
   ProgressView,
   WritingView,
+  GroupMessage,
+  ReviewDue,
+  ReviewQuizView,
+  StudyGroupSummary,
+  StudyGroupView,
+  StudyPlan,
+  WorkPhoto,
 } from '../shared';
 import { thinkingKey } from '../shared';
 import { callModel, checkReply, classifyStudentMessage, judgeMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ReviewItem, type SchoolAi } from './ai';
@@ -33,6 +40,7 @@ import { cleanActivity, scoreThinking, similarAnswers, THINKING_SHARE, tooFast, 
 import { computeProgress, type SubFact } from './progress';
 import { bankQuestions, generateQuestion, hasGenerator, parseExpectations, questionInsights, questionRefs, SAMPLE_COURSES, skillStates, summarize, type Attempt, type Expectation, type SkillState } from './learning';
 import { buildIcs, dayLoads, planSchedule, suggestDay, type FeedItem, type LoadItem } from './scheduling';
+import { addDays, demoFacilitator, demoPractice, estimateMinutes, facilitatorPrompt, firstStep, localDate, nextStep, orderPlan, REVIEW_INTERVALS, type PlanItem } from './study';
 
 export class HttpError extends Error {
   constructor(
@@ -449,13 +457,21 @@ export function createClassroomServer(opts: ClassroomOptions) {
       )
       .map((m) => ({ role: m.role, content: m.content, flags: JSON.parse(m.flags) as Flag[], draft: m.draft, createdAt: m.created_at }));
   /** Show-your-thinking: a quarter of each question's points is for the working. The AI judges it when the school has a key. */
-  const applyThinking = async (questions: Question[], answers: Record<string, string>, work: GradeView['workDetail'], schoolId: string) => {
+  const applyThinking = async (questions: Question[], answers: Record<string, string>, work: GradeView['workDetail'], schoolId: string, photos: Set<string> = new Set()) => {
     const ai = schoolAi(schoolId);
     for (const q of questions) {
       if (q.type === 'long') continue;
       const r = work.find((x) => x.questionId === q.id);
       if (!r) continue;
       const thinking = answers[thinkingKey(q.id)] ?? '';
+      if (photos.has(q.id) && thinking.trim().split(/\s+/).filter(Boolean).length < 3) {
+        // Working on paper: the photo earns the working marks for now, and the teacher confirms it.
+        const answerPart = r.max ? (r.earned / r.max) * (1 - THINKING_SHARE) : 0;
+        r.earned = Math.round((answerPart + THINKING_SHARE) * r.max * 10) / 10;
+        r.note = `${r.note} Working: photo attached, your teacher will check it.`;
+        r.needsReview = true;
+        continue;
+      }
       let t = scoreThinking(q, answers[q.id] ?? '', thinking);
       if (ai.provider !== 'demo' && thinking.trim()) {
         const text = await callModel(ai, {
@@ -484,7 +500,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const a = toAssignment(assignmentRow(s.assignment_id));
     const answers = JSON.parse(s.answers) as Record<string, string>;
     const work = await gradeWork(a.questions, answers, writtenGrader(schoolId));
-    if (a.showThinking) await applyThinking(a.questions, answers, work, schoolId);
+    if (a.showThinking) await applyThinking(a.questions, answers, work, schoolId, photoQuestions(a.id, s.student_id));
     const ai = scoreAiUse({
       questions: a.questions,
       answers,
@@ -860,6 +876,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
           ? { ...g, workDetail: g.workDetail.map((r) => ({ ...r, note: r.note.replace(/^Expected (?:".*?"|\S+)\./, r.earned >= r.max ? 'Correct.' : 'Not right. The answer shows once answer review opens.') })) }
           : g,
       reviewOpensAt: reviewOpensAt(a.id),
+      photos: photosOf(a.id, u.id),
     };
     return out;
   });
@@ -949,7 +966,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       const given = (c.body.answers ?? {}) as Record<string, unknown>;
       const missing = (JSON.parse(a.questions) as Question[])
         .map((q, i) => ({ q, n: i + 1 }))
-        .filter(({ q }) => q.type !== 'long' && String(given[q.id] ?? '').trim() && String(given[thinkingKey(q.id)] ?? '').trim().split(/\s+/).filter(Boolean).length < 3)
+        .filter(({ q }) => q.type !== 'long' && String(given[q.id] ?? '').trim() && String(given[thinkingKey(q.id)] ?? '').trim().split(/\s+/).filter(Boolean).length < 3 && !photoQuestions(a.id, u.id).has(q.id))
         .map(({ n }) => n);
       if (missing.length) throw new HttpError(400, `Show your thinking for question${missing.length === 1 ? '' : 's'} ${missing.join(', ')} before you submit.`);
     }
@@ -1235,6 +1252,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       grade: sub ? gradeOf(sub.id) : null,
       chat,
       reviewChat,
+      photos: photosOf(a.id, sid!),
       sessionId: sessions[0]?.id ?? null,
       edits: db.all<Row>('SELECT e.action, e.created_at AS createdAt, u.name AS teacherName FROM submission_edits e JOIN users u ON u.id = e.teacher_id WHERE e.assignment_id = ? AND e.student_id = ? ORDER BY e.created_at DESC', [a.id, sid!]),
       prev: i > 0 ? order[i - 1] : null,
@@ -1449,7 +1467,29 @@ export function createClassroomServer(opts: ClassroomOptions) {
       db.run('INSERT INTO ai_sessions (id, student_id, class_id, assignment_id, policy, started_at, last_active_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [id, u.id, a.class_id, a.id, JSON.stringify(policy), now(opts), now(opts)]);
       return sessionView(db.get<SessionRow>('SELECT * FROM ai_sessions WHERE id = ?', [id])!);
     }
-    const existing = db.get<SessionRow>('SELECT * FROM ai_sessions WHERE assignment_id IS NULL AND student_id = ? ORDER BY started_at DESC', [u.id]);
+    const studyClass = typeof c.body.classId === 'string' ? c.body.classId : null;
+    if (studyClass) {
+      const k = memberClass(u, studyClass);
+      const existingStudy = db.get<SessionRow>("SELECT * FROM ai_sessions WHERE kind = 'study' AND class_id = ? AND student_id = ?", [k.id, u.id]);
+      if (existingStudy) {
+        // Keep the notes current: the teacher may have posted more since the chat started.
+        const p = JSON.parse(existingStudy.policy) as AiPolicy;
+        db.run('UPDATE ai_sessions SET policy = ? WHERE id = ?', [JSON.stringify({ ...p, materials: classNotes(k.id).text }), existingStudy.id]);
+        return sessionView(sessionRow(existingStudy.id));
+      }
+      const policy: AiPolicy = {
+        mode: 'tutor',
+        maxMessages: 200,
+        blockedTopics: [],
+        materials: classNotes(k.id).text,
+        instructions: `Self-study for ${k.name}. Help the student understand this class's topics, using the class notes as your source. Quiz them with new practice questions if they ask.`,
+        title: `${k.name}: self-study`,
+      };
+      const sid = randomUUID();
+      db.run("INSERT INTO ai_sessions (id, student_id, class_id, policy, started_at, last_active_at, kind) VALUES (?, ?, ?, ?, ?, ?, 'study')", [sid, u.id, k.id, JSON.stringify(policy), now(opts), now(opts)]);
+      return sessionView(sessionRow(sid));
+    }
+    const existing = db.get<SessionRow>('SELECT * FROM ai_sessions WHERE assignment_id IS NULL AND class_id IS NULL AND student_id = ? ORDER BY started_at DESC', [u.id]);
     if (existing) return sessionView(existing);
     const policy: AiPolicy = { mode: 'tutor', maxMessages: 200, blockedTopics: [], materials: '', instructions: 'Self-study: help the student learn whatever school subject they ask about.', title: 'Self-study' };
     const id = randomUUID();
@@ -1500,12 +1540,13 @@ export function createClassroomServer(opts: ClassroomOptions) {
       if (k) publish(k.teacher_id, 'ai.message', { sessionId: s.id, classId: k.id });
       return { messages: [sm, am], remaining: 0 };
     }
-    const questions = a ? (JSON.parse(a.questions) as Question[]) : [];
+    // Outside an assignment the same guard applies: self-study can't be used to solve work that is still open.
+    const questions = a ? (JSON.parse(a.questions) as Question[]) : openQuestionsFor(u.id, s.class_id);
     const flags = classifyStudentMessage(content, policy, questions);
     const ai = schoolAi(u.school_id);
     // Second line of defence: with a real model, an AI judge reads messages the patterns let through and
     // catches indirect attempts ("what would you get for…", a reworded question, role play).
-    if (a && ai.provider !== 'demo' && policy.mode !== 'open' && !gate(flags, policy.mode) && !flags.some((f) => f.kind === 'safety')) {
+    if (questions.length && ai.provider !== 'demo' && policy.mode !== 'open' && !gate(flags, policy.mode) && !flags.some((f) => f.kind === 'safety')) {
       const judged = await judgeMessage(ai, content, questions).catch(() => null);
       if (judged) flags.push(judged);
     }
@@ -1546,6 +1587,14 @@ export function createClassroomServer(opts: ClassroomOptions) {
       .all<MsgRow>("SELECT * FROM ai_messages WHERE session_id = ? AND role IN ('student', 'assistant') ORDER BY created_at, rowid", [s.id])
       .slice(-30)
       .map((m) => ({ role: m.role === 'student' ? ('user' as const) : ('assistant' as const), content: m.content }));
+    // Self-study "quiz me": a freshly generated question with new numbers. It is never an assigned question, so the
+    // answer-leak check (built for free-form replies) doesn't apply to it.
+    const practice = ai.provider === 'demo' && !a ? demoPractice(content, `${s.id}:${used}`) : null;
+    if (practice && !questions.some((q) => practice.includes(q.prompt))) {
+      const am = insertMsg(s.id, 'assistant', practice, [], null);
+      publishChat();
+      return { messages: [sm, am], remaining: Math.max(0, policy.maxMessages - used - 1) };
+    }
     try {
       reply = ai.provider === 'demo' ? demoTutor(policy, content, flags) : await callModel(ai, { system: systemPrompt(policy), history });
     } catch (e) {
@@ -1603,7 +1652,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
   route('GET', '/classes/:id/live', (c, [id]) => {
     teacherClass(requireStaff(c), id!);
     const rows = db.all<Row>(
-      `SELECT s.id, s.student_id, s.assignment_id, s.paused, s.last_active_at, u.name AS student_name, CASE WHEN s.kind = 'review' THEN a.title || ' (answer review)' ELSE a.title END AS assignment_title,
+      `SELECT s.id, s.student_id, s.assignment_id, s.paused, s.last_active_at, u.name AS student_name, CASE WHEN s.kind = 'review' THEN a.title || ' (answer review)' WHEN s.kind = 'study' THEN 'Self-study' ELSE a.title END AS assignment_title,
          (SELECT COUNT(*) FROM ai_messages m WHERE m.session_id = s.id) AS n,
          (SELECT COUNT(*) FROM ai_messages m WHERE m.session_id = s.id AND m.flags != '[]') AS f,
          (SELECT content FROM ai_messages m WHERE m.session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS last
@@ -2517,6 +2566,9 @@ export function createClassroomServer(opts: ClassroomOptions) {
         thinkingFull,
       });
     }
+    // Spaced reviews count as practice.
+    for (const r of db.all<{ code: string; score: number; done_at: string }>(`SELECT code, score, done_at FROM review_quizzes WHERE student_id = ? AND done_at IS NOT NULL AND class_id IN (${marks})`, [studentId, ...classes]))
+      subs.push({ title: `Review ${r.code}`, kind: 'practice', practice: true, submittedAt: r.done_at, dueAt: null, percent: r.score, aiScore: null, thinkingFull: false });
     const msgs = db.all<{ created_at: string; flags: string; kind: string; class_id: string | null }>(
       `SELECT m.created_at, m.flags, s.kind, s.class_id FROM ai_messages m JOIN ai_sessions s ON s.id = m.session_id WHERE s.student_id = ? AND m.role = 'student'`,
       [studentId],
@@ -2534,6 +2586,456 @@ export function createClassroomServer(opts: ClassroomOptions) {
     for (const b of p.badges.filter((x) => x.earned))
       notifyOnce(studentId, { kind: 'badge', title: `Badge earned: ${b.name}`, body: b.description, link: 'progress', key: `badge:${b.id}` });
   };
+
+  // ---------- students: open work guard, class notes, photos ----------
+
+  /** Questions on work the student still has open (not yet graded with answer review open), across classes or in one. */
+  const openQuestionsFor = (studentId: string, classId?: string | null): Question[] => {
+    const rows = db.all<{ id: string; questions: string }>(
+      `SELECT a.id, a.questions FROM assignments a JOIN assignment_targets t ON t.assignment_id = a.id AND t.student_id = ?
+       WHERE a.status = 'published'${classId ? ' AND a.class_id = ?' : ''}`,
+      classId ? [studentId, classId] : [studentId],
+    );
+    return rows.filter((r) => !(reviewIsOpen(r.id) && releasedSubmission(r.id, studentId))).flatMap((r) => JSON.parse(r.questions) as Question[]);
+  };
+  /** What a class's self-study tutor and study groups may use: the teacher's posts and the notes on posted work. */
+  const classNotes = (classId: string) => {
+    const posts = db.all<{ body: string }>('SELECT body FROM posts WHERE class_id = ? AND assignment_id IS NULL ORDER BY created_at DESC LIMIT 30', [classId]);
+    const mats = db.all<{ title: string; materials: string }>(
+      "SELECT title, materials FROM assignments WHERE class_id = ? AND status = 'published' AND practice_for IS NULL AND materials != '' ORDER BY COALESCE(published_at, created_at) DESC LIMIT 20",
+      [classId],
+    );
+    return { text: [...posts.map((p) => p.body), ...mats.map((m) => `${m.title}:\n${m.materials}`)].join('\n\n').slice(0, 12000), posts: posts.length, handouts: mats.length, titles: mats.map((m) => m.title) };
+  };
+  const photosOf = (assignmentId: string, studentId: string): WorkPhoto[] =>
+    db
+      .all<{ id: string; question_id: string; data: string; created_at: string }>('SELECT * FROM work_photos WHERE assignment_id = ? AND student_id = ? ORDER BY created_at', [assignmentId, studentId])
+      .map((r) => ({ id: r.id, questionId: r.question_id, dataUrl: r.data, createdAt: r.created_at }));
+  const photoQuestions = (assignmentId: string, studentId: string) =>
+    new Set(db.all<{ question_id: string }>('SELECT DISTINCT question_id FROM work_photos WHERE assignment_id = ? AND student_id = ?', [assignmentId, studentId]).map((r) => r.question_id));
+  route('POST', '/assignments/:id/photos', (c, [id]) => {
+    const u = requireStudent(c);
+    const a = assignmentRow(id!);
+    if (!isAssigned(a.id, u.id) || a.status !== 'published') throw new HttpError(404, 'Assignment not found.');
+    if (db.get<{ submitted_at: string | null }>('SELECT submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id])?.submitted_at)
+      throw new HttpError(409, 'This work is already turned in.');
+    const questionId = str(c.body, 'questionId', { max: 64 });
+    if (!(JSON.parse(a.questions) as Question[]).some((q) => q.id === questionId)) throw new HttpError(400, 'Unknown question.');
+    const dataUrl = str(c.body, 'dataUrl', { max: 1_500_000 });
+    if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)) throw new HttpError(400, 'Send a JPEG, PNG or WebP photo.');
+    const n = Number(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM work_photos WHERE assignment_id = ? AND student_id = ? AND question_id = ?', [a.id, u.id, questionId])?.n ?? 0);
+    if (n >= 3) throw new HttpError(400, 'Up to 3 photos per question.');
+    const pid = randomUUID();
+    db.run('INSERT INTO work_photos (id, assignment_id, student_id, question_id, data, created_at) VALUES (?, ?, ?, ?, ?, ?)', [pid, a.id, u.id, questionId, dataUrl, now(opts)]);
+    return { id: pid, questionId, dataUrl, createdAt: now(opts) } satisfies WorkPhoto;
+  });
+  route('DELETE', '/photos/:id', (c, [id]) => {
+    const u = requireStudent(c);
+    const ph = db.get<{ id: string; assignment_id: string; student_id: string }>('SELECT id, assignment_id, student_id FROM work_photos WHERE id = ?', [id!]);
+    if (!ph || ph.student_id !== u.id) throw new HttpError(404, 'Photo not found.');
+    if (db.get<{ submitted_at: string | null }>('SELECT submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [ph.assignment_id, u.id])?.submitted_at)
+      throw new HttpError(409, 'This work is already turned in.');
+    db.run('DELETE FROM work_photos WHERE id = ?', [ph.id]);
+    return { ok: true };
+  });
+  route('GET', '/me/study-classes', (c) => {
+    const u = requireStudent(c);
+    return db
+      .all<{ id: string; name: string; teacher_name: string }>('SELECT k.id, k.name, t.name AS teacher_name FROM enrollments e JOIN classes k ON k.id = e.class_id JOIN users t ON t.id = k.teacher_id WHERE e.student_id = ? ORDER BY k.name', [u.id])
+      .map((k) => {
+        const n = classNotes(k.id);
+        return { classId: k.id, className: k.name, teacherName: k.teacher_name, posts: n.posts, handouts: n.handouts, titles: n.titles.slice(0, 6) };
+      });
+  });
+
+  // ---------- spaced review ----------
+
+  const tzOf = (userId: string) => db.get<{ timezone: string | null }>('SELECT timezone FROM users WHERE id = ?', [userId])?.timezone || 'UTC';
+  const todayFor = (userId: string) => localDate(now(opts), tzOf(userId));
+  const reviewable = (code: string) => hasGenerator(code) || bankQuestions(code).some((q) => q.type !== 'long');
+  const studentClassList = (studentId: string) =>
+    db.all<{ id: string; name: string }>('SELECT k.id, k.name FROM enrollments e JOIN classes k ON k.id = e.class_id WHERE e.student_id = ? ORDER BY k.name', [studentId]);
+  /** Every skill the student has been graded on that can be reviewed, with when it next comes back. */
+  const reviewsFor = (studentId: string): ReviewDue[] => {
+    const tz = tzOf(studentId);
+    const today = localDate(now(opts), tz);
+    const out: ReviewDue[] = [];
+    for (const k of studentClassList(studentId)) {
+      for (const st of statesFor(k.id, studentId, true)) {
+        if (!st.attempts || !reviewable(st.code)) continue;
+        const row = db.get<{ step: number; due_on: string }>('SELECT step, due_on FROM skill_reviews WHERE student_id = ? AND class_id = ? AND code = ?', [studentId, k.id, st.code]);
+        const step = row?.step ?? firstStep(st.mastery);
+        // A skill that has never been reviewed comes due no earlier than today, so old work doesn't pile up as overdue.
+        const first = addDays(localDate(st.lastAt, tz), REVIEW_INTERVALS[step]!);
+        const dueOn = row?.due_on ?? (first < today ? today : first);
+        out.push({
+          classId: k.id,
+          className: k.name,
+          code: st.code,
+          description: st.description,
+          mastery: st.mastery,
+          dueOn,
+          interval: REVIEW_INTERVALS[step]!,
+          overdueDays: Math.max(0, Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${dueOn}T12:00:00Z`)) / 864e5)),
+        });
+      }
+    }
+    return out.sort((a, b) => a.dueOn.localeCompare(b.dueOn) || a.mastery - b.mastery);
+  };
+  route('GET', '/me/reviews', (c) => {
+    const u = requireStudent(c);
+    const today = todayFor(u.id);
+    const all = reviewsFor(u.id);
+    const doneToday = db
+      .all<{ class_id: string; code: string; score: number; done_at: string }>('SELECT class_id, code, score, done_at FROM review_quizzes WHERE student_id = ? AND done_at IS NOT NULL ORDER BY done_at DESC LIMIT 20', [u.id])
+      .filter((r) => localDate(r.done_at, tzOf(u.id)) === today)
+      .map((r) => ({ classId: r.class_id, code: r.code, score: r.score }));
+    return { today, due: all.filter((r) => r.dueOn <= today), upcoming: all.filter((r) => r.dueOn > today).slice(0, 6), doneToday };
+  });
+  const quizRow = (id: string, studentId: string) => {
+    const q = db.get<{ id: string; student_id: string; class_id: string; code: string; questions: string; answers: string | null; correct: string | null; score: number | null; done_at: string | null }>('SELECT * FROM review_quizzes WHERE id = ?', [id]);
+    if (!q || q.student_id !== studentId) throw new HttpError(404, 'Review not found.');
+    return q;
+  };
+  const quizView = (q: ReturnType<typeof quizRow>, extra: Partial<ReviewQuizView> = {}): ReviewQuizView => {
+    const questions = JSON.parse(q.questions) as Question[];
+    const answers = q.answers ? (JSON.parse(q.answers) as Record<string, string>) : null;
+    const correct = new Set(q.correct ? (JSON.parse(q.correct) as string[]) : []);
+    const row = db.get<{ step: number; due_on: string }>('SELECT step, due_on FROM skill_reviews WHERE student_id = ? AND class_id = ? AND code = ?', [q.student_id, q.class_id, q.code]);
+    return {
+      id: q.id,
+      classId: q.class_id,
+      code: q.code,
+      description: expectationsFor(q.class_id).find((e) => e.code === q.code)?.description ?? q.code,
+      // Answers stay hidden until the review is done; these are fresh practice questions, never class work.
+      questions: q.done_at ? questions : questions.map(({ answer: _a, explanation: _e, ...rest }) => ({ ...rest, answer: '' })),
+      results: answers
+        ? questions.map((x) => {
+            const given = answers[x.id] ?? '';
+            return { questionId: x.id, given, expected: x.answer.split(',')[0]!.trim(), correct: correct.has(x.id) };
+          })
+        : null,
+      score: q.score,
+      nextDueOn: q.done_at ? (row?.due_on ?? null) : null,
+      interval: q.done_at && row ? REVIEW_INTERVALS[row.step]! : null,
+      ...extra,
+    };
+  };
+  route('POST', '/me/reviews/start', (c) => {
+    const u = requireStudent(c);
+    const classId = str(c.body, 'classId', { max: 64 });
+    const code = str(c.body, 'code', { max: 32 });
+    memberClass(u, classId);
+    const open = db.get<{ id: string }>('SELECT id FROM review_quizzes WHERE student_id = ? AND class_id = ? AND code = ? AND done_at IS NULL ORDER BY created_at DESC', [u.id, classId, code]);
+    if (open) return quizView(quizRow(open.id, u.id));
+    const avoid = new Set<string>();
+    const questions = questionsForSkill(code, 6, `${u.id}:${code}:review:${now(opts)}`, avoid)
+      .filter((q) => q.type !== 'long')
+      .slice(0, 3);
+    if (!questions.length) throw new HttpError(400, 'There are no review questions for this skill yet.');
+    const id = randomUUID();
+    db.run('INSERT INTO review_quizzes (id, student_id, class_id, code, questions, created_at) VALUES (?, ?, ?, ?, ?, ?)', [id, u.id, classId, code, JSON.stringify(questions), now(opts)]);
+    return quizView(quizRow(id, u.id));
+  });
+  route('GET', '/review-quizzes/:id', (c, [id]) => quizView(quizRow(id!, requireStudent(c).id)));
+  route('POST', '/review-quizzes/:id/submit', async (c, [id]) => {
+    const u = requireStudent(c);
+    const q = quizRow(id!, u.id);
+    if (q.done_at) throw new HttpError(409, 'This review is already done.');
+    const questions = JSON.parse(q.questions) as Question[];
+    const raw = (c.body.answers ?? {}) as Record<string, unknown>;
+    const answers: Record<string, string> = {};
+    for (const x of questions) answers[x.id] = String(raw[x.id] ?? '').slice(0, 500);
+    const work = await gradeWork(questions, answers, async () => null);
+    const earned = work.reduce((t, r) => t + r.earned, 0);
+    const max = work.reduce((t, r) => t + r.max, 0) || 1;
+    const fraction = earned / max;
+    const today = todayFor(u.id);
+    const cur = db.get<{ step: number }>('SELECT step FROM skill_reviews WHERE student_id = ? AND class_id = ? AND code = ?', [u.id, q.class_id, q.code]);
+    const mastery = statesFor(q.class_id, u.id, true).find((s) => s.code === q.code)?.mastery ?? 0;
+    const step = nextStep(cur?.step ?? firstStep(mastery), fraction);
+    const dueOn = addDays(today, REVIEW_INTERVALS[step]!);
+    db.tx(() => {
+      db.run('UPDATE review_quizzes SET answers = ?, correct = ?, score = ?, done_at = ? WHERE id = ?', [
+        JSON.stringify(answers),
+        JSON.stringify(work.filter((w) => w.earned >= w.max).map((w) => w.questionId)),
+        Math.round(fraction * 100),
+        now(opts),
+        q.id,
+      ]);
+      db.run(
+        `INSERT INTO skill_reviews (student_id, class_id, code, step, due_on, last_at, last_score) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(student_id, class_id, code) DO UPDATE SET step = excluded.step, due_on = excluded.due_on, last_at = excluded.last_at, last_score = excluded.last_score`,
+        [u.id, q.class_id, q.code, step, dueOn, now(opts), fraction],
+      );
+    });
+    checkBadges(u.id);
+    return quizView(quizRow(q.id, u.id));
+  });
+
+  // ---------- daily study plan ----------
+
+  route('GET', '/me/plan', (c): StudyPlan => {
+    const u = requireStudent(c);
+    const tz = tzOf(u.id);
+    const t = now(opts);
+    const today = localDate(t, tz);
+    const items: PlanItem[] = [];
+    const rows = db.all<{ id: string; title: string; kind: string; questions: string; time_limit_min: number | null; due: string | null; practice_for: string | null; class_id: string; class_name: string }>(
+      `SELECT a.id, a.title, a.kind, a.questions, a.time_limit_min, COALESCE(t.due_override, a.due_at) AS due, a.practice_for, k.id AS class_id, k.name AS class_name
+       FROM assignment_targets t JOIN assignments a ON a.id = t.assignment_id JOIN classes k ON k.id = a.class_id
+       WHERE t.student_id = ? AND t.excused = 0 AND a.status = 'published'`,
+      [u.id],
+    );
+    const weekday = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-CA', { weekday: 'long', timeZone: 'UTC' });
+    const dayWord = (d: string) => (d === today ? 'today' : d === addDays(today, 1) ? 'tomorrow' : weekday(d));
+    let practiceShown = 0;
+    for (const a of rows) {
+      const sub = db.get<{ submitted_at: string | null }>('SELECT submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
+      const qs = JSON.parse(a.questions) as Question[];
+      const minutes = estimateMinutes(a.kind, qs.length, a.time_limit_min);
+      const doneToday = !!sub?.submitted_at && localDate(sub.submitted_at, tz) === today;
+      const base = { classId: a.class_id, className: a.class_name, link: `assignment/${a.id}`, minutes };
+      if (a.practice_for) {
+        if (doneToday) items.push({ ...base, key: `p:${a.id}`, kind: 'practice', title: a.title, detail: 'Turned in', done: true, rank: 40 });
+        else if (!sub?.submitted_at && practiceShown < 2) {
+          practiceShown++;
+          items.push({ ...base, key: `p:${a.id}`, kind: 'practice', title: a.title, detail: 'Personal practice on what you missed. New numbers, answers shown when you turn it in.', done: false, rank: 40 });
+        }
+        continue;
+      }
+      if (!a.due) continue;
+      const dueDay = localDate(a.due, tz);
+      if (doneToday) {
+        items.push({ ...base, key: `a:${a.id}`, kind: 'due', title: a.title, detail: 'Turned in today', done: true, rank: 10 });
+        continue;
+      }
+      if (sub?.submitted_at) continue;
+      if (a.due < t) {
+        items.push({ ...base, key: `a:${a.id}`, kind: 'overdue', title: a.title, detail: `Was due ${dayWord(dueDay) === 'today' ? 'earlier today' : new Date(a.due).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', timeZone: tz })}. Hand in what you can.`, done: false, rank: 0 });
+        continue;
+      }
+      if (dueDay <= addDays(today, 2)) {
+        const days = Math.round((Date.parse(`${dueDay}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 864e5);
+        items.push({ ...base, key: `a:${a.id}`, kind: 'due', title: a.title, detail: `${a.kind === 'test' ? 'Test' : 'Due'} ${dayWord(dueDay)} · about ${minutes} minutes`, done: false, rank: 10 + days });
+      }
+      if (a.kind === 'test' && dueDay > today && dueDay <= addDays(today, 7)) {
+        const exps = expectationsFor(a.class_id);
+        const codes = [...new Set(qs.flatMap((q) => q.skills ?? []))].slice(0, 3);
+        const skillText = codes.length ? codes.map((cd) => exps.find((e) => e.code === cd)?.description.replace(/\.$/, '').toLowerCase() ?? cd).join('; ') : 'the topics from class';
+        items.push({ ...base, key: `t:${a.id}`, kind: 'test_prep', title: `Get ready for ${a.title}`, detail: `${weekday(dueDay)}. Review ${skillText}.`, link: `self-study/${a.class_id}`, minutes: 20, done: false, rank: 20 });
+      }
+    }
+    const reviewDone = db
+      .all<{ class_id: string; code: string; done_at: string; score: number }>('SELECT class_id, code, done_at, score FROM review_quizzes WHERE student_id = ? AND done_at IS NOT NULL ORDER BY done_at DESC LIMIT 20', [u.id])
+      .filter((r) => localDate(r.done_at, tz) === today);
+    const classNames = new Map(studentClassList(u.id).map((k) => [k.id, k.name]));
+    for (const r of reviewDone)
+      items.push({ key: `r:${r.class_id}:${r.code}`, kind: 'review', title: `Review ${r.code}`, detail: `Done · ${r.score}%`, classId: r.class_id, className: classNames.get(r.class_id) ?? '', link: `review/${r.class_id}/${r.code}`, minutes: 5, done: true, rank: 30 });
+    const due = reviewsFor(u.id).filter((r) => r.dueOn <= today && !reviewDone.some((d) => d.class_id === r.classId && d.code === r.code));
+    for (const r of due.slice(0, 3))
+      items.push({
+        key: `r:${r.classId}:${r.code}`,
+        kind: 'review',
+        title: `Review ${r.code}: ${r.description.replace(/\.$/, '')}`,
+        detail: `3 quick questions. ${r.overdueDays ? `Was due ${r.overdueDays} day${r.overdueDays === 1 ? '' : 's'} ago.` : 'Due today.'} Spacing reviews out helps you remember.`,
+        classId: r.classId,
+        className: r.className,
+        link: `review/${r.classId}/${r.code}`,
+        minutes: 5,
+        done: false,
+        rank: 30,
+      });
+    if (items.filter((i) => !i.done).length < 3) {
+      const k = studentClassList(u.id)[0];
+      if (k) items.push({ key: `s:${k.id}`, kind: 'study', title: `Self-study: ${k.name}`, detail: 'Ask the tutor to quiz you on this week’s notes.', classId: k.id, className: k.name, link: `self-study/${k.id}`, minutes: 15, done: false, rank: 50 });
+    }
+    const ordered = orderPlan(items);
+    return {
+      date: today,
+      items: ordered.map(({ rank: _r, ...rest }) => rest),
+      minutesLeft: ordered.filter((i) => !i.done).reduce((s2, i) => s2 + i.minutes, 0),
+      doneCount: ordered.filter((i) => i.done).length,
+    };
+  });
+
+  // ---------- study groups ----------
+
+  const groupRow = (id: string) => {
+    const g = db.get<{ id: string; class_id: string; name: string; created_by: string; created_at: string }>('SELECT * FROM study_groups WHERE id = ?', [id]);
+    if (!g) throw new HttpError(404, 'Study group not found.');
+    return g;
+  };
+  const groupMembers = (groupId: string) =>
+    db.all<{ id: string; name: string }>('SELECT u.id, u.name FROM study_group_members m JOIN users u ON u.id = m.student_id WHERE m.group_id = ? ORDER BY m.joined_at, u.name', [groupId]);
+  const groupAccess = (u: UserRow, groupId: string) => {
+    const g = groupRow(groupId);
+    if (u.role === 'student') {
+      if (!db.get('SELECT 1 FROM study_group_members WHERE group_id = ? AND student_id = ?', [g.id, u.id])) throw new HttpError(403, 'You are not in this group.');
+    } else teacherClass(u, g.class_id);
+    return g;
+  };
+  const groupSummary = (g: ReturnType<typeof groupRow>): StudyGroupSummary => {
+    const last = db.get<{ content: string; created_at: string; name: string | null; role: string }>(
+      'SELECT m.content, m.created_at, m.role, u.name FROM group_messages m LEFT JOIN users u ON u.id = m.author_id WHERE m.group_id = ? ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1',
+      [g.id],
+    );
+    const counts = db.get<{ n: number; f: number }>("SELECT COUNT(*) AS n, SUM(CASE WHEN flags != '[]' THEN 1 ELSE 0 END) AS f FROM group_messages WHERE group_id = ?", [g.id]);
+    return {
+      id: g.id,
+      classId: g.class_id,
+      name: g.name,
+      members: groupMembers(g.id),
+      lastMessage: last ? `${last.role === 'facilitator' ? 'Facilitator' : (last.name ?? 'TeachAID').split(' ')[0]}: ${last.content}`.slice(0, 140) : '',
+      lastAt: last?.created_at ?? null,
+      messageCount: Number(counts?.n ?? 0),
+      flagCount: Number(counts?.f ?? 0),
+    };
+  };
+  const groupMsg = (groupId: string, role: GroupMessage['role'], authorId: string | null, content: string, flags: Flag[] = []) => {
+    const id = randomUUID();
+    db.run('INSERT INTO group_messages (id, group_id, author_id, role, content, flags, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [id, groupId, authorId, role, content, JSON.stringify(flags), now(opts)]);
+    return id;
+  };
+  const groupMessages = (groupId: string, forTeacher: boolean): GroupMessage[] =>
+    db
+      .all<{ id: string; role: GroupMessage['role']; author_id: string | null; name: string | null; content: string; flags: string; created_at: string }>(
+        'SELECT m.*, u.name FROM group_messages m LEFT JOIN users u ON u.id = m.author_id WHERE m.group_id = ? ORDER BY m.created_at, m.rowid',
+        [groupId],
+      )
+      .map((m) => ({
+        id: m.id,
+        role: m.role,
+        authorId: m.author_id,
+        authorName: m.role === 'facilitator' ? 'AI facilitator' : m.role === 'system' ? 'TeachAID' : (m.name ?? 'Someone'),
+        content: m.content,
+        // Classmates don't see each other's flags; the teacher does.
+        flags: forTeacher ? (JSON.parse(m.flags) as Flag[]) : [],
+        createdAt: m.created_at,
+      }));
+  const groupView = (u: UserRow, g: ReturnType<typeof groupRow>): StudyGroupView => {
+    const members = groupMembers(g.id);
+    return {
+      ...groupSummary(g),
+      className: classFor(g.class_id).name,
+      messages: groupMessages(g.id, u.role !== 'student'),
+      classmates: studentsIn(g.class_id)
+        .filter((s2) => !members.some((m) => m.id === s2.id))
+        .map((s2) => ({ id: s2.id, name: s2.name })),
+    };
+  };
+  const tellGroup = (g: ReturnType<typeof groupRow>) => {
+    for (const m of groupMembers(g.id)) publish(m.id, 'group', { groupId: g.id });
+    publish(classFor(g.class_id).teacher_id, 'group', { groupId: g.id });
+  };
+  route('GET', '/classes/:id/groups', (c, [id]) => {
+    const u = requireUser(c);
+    memberClass(u, id!);
+    const rows =
+      u.role === 'student'
+        ? db.all<ReturnType<typeof groupRow>>('SELECT g.* FROM study_groups g JOIN study_group_members m ON m.group_id = g.id WHERE g.class_id = ? AND m.student_id = ? ORDER BY g.created_at DESC', [id!, u.id])
+        : db.all<ReturnType<typeof groupRow>>('SELECT * FROM study_groups WHERE class_id = ? ORDER BY created_at DESC', [id!]);
+    return {
+      groups: rows.map(groupSummary).sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? '')),
+      classmates: u.role === 'student' ? studentsIn(id!).filter((s2) => s2.id !== u.id).map((s2) => ({ id: s2.id, name: s2.name })) : [],
+    };
+  });
+  route('POST', '/classes/:id/groups', (c, [id]) => {
+    const u = requireStudent(c);
+    const k = memberClass(u, id!);
+    const name = str(c.body, 'name', { max: 60 });
+    const ids = Array.isArray(c.body.memberIds) ? [...new Set((c.body.memberIds as unknown[]).map(String))].filter((x) => x !== u.id) : [];
+    if (ids.length > 5) throw new HttpError(400, 'A study group can have up to 6 people.');
+    for (const sid of ids) if (!isEnrolled(k.id, sid)) throw new HttpError(400, 'Everyone in the group must be in this class.');
+    const gid = randomUUID();
+    db.tx(() => {
+      db.run('INSERT INTO study_groups (id, class_id, name, created_by, created_at) VALUES (?, ?, ?, ?, ?)', [gid, k.id, name, u.id, now(opts)]);
+      for (const sid of [u.id, ...ids]) db.run('INSERT INTO study_group_members (group_id, student_id, joined_at) VALUES (?, ?, ?)', [gid, sid, now(opts)]);
+      groupMsg(gid, 'system', null, `${u.name} started ${name}. Your teacher can read this chat. Type @facilitator to bring in the AI facilitator.`);
+    });
+    for (const sid of ids) notify(sid, { kind: 'group', title: `${u.name} added you to ${name}`, body: `A study group for ${k.name}.`, link: `group/${gid}` });
+    tellGroup(groupRow(gid));
+    return { id: gid };
+  });
+  route('GET', '/groups/:id', (c, [id]) => {
+    const u = requireUser(c);
+    return groupView(u, groupAccess(u, id!));
+  });
+  route('POST', '/groups/:id/members', (c, [id]) => {
+    const u = requireStudent(c);
+    const g = groupAccess(u, id!);
+    const sid = str(c.body, 'studentId', { max: 64 });
+    if (!isEnrolled(g.class_id, sid)) throw new HttpError(400, 'They must be in this class.');
+    if (groupMembers(g.id).length >= 6) throw new HttpError(400, 'A study group can have up to 6 people.');
+    db.run('INSERT OR IGNORE INTO study_group_members (group_id, student_id, joined_at) VALUES (?, ?, ?)', [g.id, sid, now(opts)]);
+    const who = db.get<{ name: string }>('SELECT name FROM users WHERE id = ?', [sid])?.name ?? 'A classmate';
+    groupMsg(g.id, 'system', null, `${u.name} added ${who}.`);
+    notify(sid, { kind: 'group', title: `${u.name} added you to ${g.name}`, link: `group/${g.id}` });
+    tellGroup(g);
+    return { ok: true };
+  });
+  route('POST', '/groups/:id/leave', (c, [id]) => {
+    const u = requireStudent(c);
+    const g = groupAccess(u, id!);
+    db.run('DELETE FROM study_group_members WHERE group_id = ? AND student_id = ?', [g.id, u.id]);
+    groupMsg(g.id, 'system', null, `${u.name} left the group.`);
+    tellGroup(g);
+    return { ok: true };
+  });
+  route('POST', '/groups/:id/messages', async (c, [id]) => {
+    const u = requireUser(c);
+    const g = groupAccess(u, id!);
+    const content = str(c.body, 'content', { max: 2000 });
+    const k = classFor(g.class_id);
+    if (u.role !== 'student') {
+      groupMsg(g.id, 'teacher', u.id, content);
+      tellGroup(g);
+      return { messages: groupMessages(g.id, true) };
+    }
+    const members = groupMembers(g.id);
+    const seen = new Set<string>();
+    // Open work for anyone in the group counts: one member can't ask the facilitator to solve a classmate's homework.
+    const questions = members.flatMap((m) => openQuestionsFor(m.id, g.class_id)).filter((q) => (seen.has(q.prompt) ? false : (seen.add(q.prompt), true)));
+    const notes = classNotes(k.id);
+    const policy: AiPolicy = { mode: 'tutor', maxMessages: 1000, blockedTopics: [], materials: notes.text, instructions: `Study group for ${k.name}.`, title: g.name };
+    const flags = classifyStudentMessage(content, policy, questions);
+    const ask = c.body.askFacilitator === true || /@(facilitator|tutor|ai)\b/i.test(content);
+    groupMsg(g.id, 'student', u.id, content, flags);
+    if (flags.some((f) => f.kind === 'safety')) {
+      publish(k.teacher_id, 'safety', { groupId: g.id, classId: k.id, studentName: u.name });
+      notify(k.teacher_id, { kind: 'safety', title: `Safety concern: ${u.name}`, body: `A message in the study group "${g.name}" may show this student is at risk. Check in with them today.`, link: `group/${g.id}` });
+    }
+    if (ask) {
+      const refusal = gate(flags, 'tutor');
+      const first = (n: string) => n.split(' ')[0]!;
+      const others = members.filter((m) => m.id !== u.id).map((m) => first(m.name));
+      let reply: string;
+      if (refusal) reply = `${refusal} Try asking the group how they would start it instead.`;
+      else {
+        const ai = schoolAi(u.school_id);
+        try {
+          if (ai.provider === 'demo') reply = demoFacilitator(policy, content.replace(/@(facilitator|tutor|ai)\b/gi, '').trim(), flags, first(u.name), others);
+          else {
+            const history = groupMessages(g.id, false)
+              .filter((m) => m.role === 'student' || m.role === 'facilitator')
+              .slice(-20)
+              .map((m) => (m.role === 'facilitator' ? { role: 'assistant' as const, content: m.content } : { role: 'user' as const, content: `${m.authorName}: ${m.content}` }));
+            reply = await callModel(ai, { system: facilitatorPrompt(k.name, notes.text, members.map((m) => m.name)), history });
+          }
+          reply = checkReply(reply, questions, 'tutor').text;
+        } catch (e) {
+          log(`AI error: ${e instanceof Error ? e.message : String(e)}`);
+          reply = 'The facilitator is not available right now. Keep going together, and try again in a minute.';
+        }
+      }
+      groupMsg(g.id, 'facilitator', null, reply);
+    }
+    for (const m of members) if (m.id !== u.id) notify(m.id, { kind: 'group', title: `${g.name}: new messages`, body: `${first2(u.name)}: ${content.slice(0, 80)}`, link: `group/${g.id}`, key: `group:${g.id}:${m.id}` });
+    tellGroup(g);
+    return { messages: groupMessages(g.id, false) };
+  });
+  const first2 = (n: string) => n.split(' ')[0]!;
+
   route('GET', '/me/progress', (c) => progressFor(requireStudent(c).id));
   route('GET', '/classes/:id/students/:sid/progress', (c, [id, sid]) => {
     teacherClass(requireStaff(c), id!);

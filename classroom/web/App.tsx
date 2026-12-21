@@ -4,7 +4,8 @@ import { api, go, setToken, getToken, useLoad, useRoute } from './api';
 import { AssignmentEditor } from './pages/AssignmentEditor';
 import { AuthPage } from './pages/Auth';
 import { SchoolPage } from './pages/School';
-import { StudentAssignmentPage, StudentClassPage, SelfStudyPage } from './pages/Student';
+import { StudentAssignmentPage, StudentClassPage } from './pages/Student';
+import { GroupPage, ReviewQuizPage, ReviewsCard, SelfStudyPage, TodayPlan } from './pages/Study';
 import { SubmissionPage, AssignmentResultsPage } from './pages/Review';
 import { TeacherClassPage } from './pages/Teacher';
 import { TeacherDashboard } from './pages/Dashboard';
@@ -65,7 +66,9 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'new-assignment' && id) page = <AssignmentEditor classId={id} initialCodes={sub ? sub.split(',') : undefined} />;
   else if (section === 'assignment' && id) page = staff ? <AssignmentResultsPage assignmentId={id} /> : <StudentAssignmentPage assignmentId={id} />;
   else if (section === 'submission' && id) page = <SubmissionPage submissionId={id} />;
-  else if (section === 'self-study') page = <SelfStudyPage />;
+  else if (section === 'self-study') page = <SelfStudyPage classId={id} />;
+  else if (section === 'review' && id && sub && !staff) page = <ReviewQuizPage classId={id} code={sub} />;
+  else if (section === 'group' && id) page = <GroupPage groupId={id} meId={me.id} staff={staff} />;
   else if (section === 'progress' && !staff) page = <ProgressPage />;
   else if (section === 'library' && staff) page = <LibraryPage meId={me.id} isAdmin={me.role === 'admin'} />;
   else if (section === 'calendar') page = <CalendarPage me={me} />;
@@ -188,6 +191,13 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
     <div className="page">
       <h1>Hi, {me.name.split(' ')[0]}</h1>
       <Err msg={error} />
+      {!staff && (
+        <div className="home-study">
+          <TodayPlan />
+          <ReviewsCard />
+        </div>
+      )}
+      {!staff && <h2 className="section-title">Your classes</h2>}
       <div className="grid cards">
         {(classes ?? []).map((k) => (
           <a key={k.id} className="card class-card" href={`#/class/${k.id}`}>

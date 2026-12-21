@@ -45,7 +45,7 @@ export function ChatLog({ messages, viewer }: { messages: ChatMessage[]; viewer:
 
 interface SessionView {
   id: string;
-  kind: 'work' | 'review';
+  kind: 'work' | 'review' | 'study';
   mode: AiMode;
   paused: boolean;
   remaining: number;
@@ -54,19 +54,19 @@ interface SessionView {
 }
 
 /** The student's AI tutor. `getDraft` returns the current answers so grading can see how hints were used. */
-export function TutorPanel({ assignmentId, getDraft, closed, review }: { assignmentId: string | null; getDraft?: () => Record<string, string>; closed?: boolean; review?: boolean }) {
+export function TutorPanel({ assignmentId, getDraft, closed, review, classId }: { assignmentId: string | null; getDraft?: () => Record<string, string>; closed?: boolean; review?: boolean; classId?: string | null }) {
   const [s, setS] = useState<SessionView | null>(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const load = () =>
-    api<SessionView>('POST', '/ai/sessions', { assignmentId, review: review === true })
+    api<SessionView>('POST', '/ai/sessions', { assignmentId, review: review === true, classId: classId ?? undefined })
       .then(setS)
       .catch((e: Error) => setErr(e.message));
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assignmentId, review]);
+  }, [assignmentId, review, classId]);
   useEvents((ev, d) => {
     if (ev === 'session' && s && d.sessionId === s.id) void load();
   });

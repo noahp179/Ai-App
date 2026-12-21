@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { AI_MODE_LABELS, thinkingKey, type Assignment, type ChatMessage, type GradeView, type WritingView } from '../../shared';
+import { AI_MODE_LABELS, thinkingKey, type Assignment, type ChatMessage, type GradeView, type WorkPhoto, type WritingView } from '../../shared';
 import { api, ago, fmtDate, go, useLoad } from '../api';
 import { Badge, Err, Md, pct, useAction } from '../ui';
 import { ChatLog } from './Chat';
+import { PhotoWork } from './StudyTools';
 
 interface WorkView {
   student: { id: string; name: string; email: string; group: string };
@@ -12,6 +13,7 @@ interface WorkView {
   submission: { id: string; startedAt: string; submittedAt: string | null; answers: Record<string, string>; reflection: string; pasteCount: number } | null;
   grade: GradeView | null;
   chat: ChatMessage[];
+  photos?: WorkPhoto[];
   reviewChat: ChatMessage[];
   sessionId: string | null;
   edits: { action: string; createdAt: string; teacherName: string }[];
@@ -181,6 +183,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
                   <div>{sub?.answers[thinkingKey(q.id)] || <span className="muted">No working shown</span>}</div>
                 </div>
               )}
+              {!editing && <PhotoWork assignmentId={x.id} questionId={q.id} photos={data.photos ?? []} editable={false} onChange={() => {}} />}
               {!editing && <WritingLine w={writing.data?.find((y) => y.questionId === q.id)} />}
               <div className="muted small">
                 Answer key: {q.answer} {r && `· ${r.note}`}

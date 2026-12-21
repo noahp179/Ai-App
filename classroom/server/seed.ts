@@ -764,5 +764,69 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   }
   note(teacher, 'scheduled', 'Posted on schedule: Weekly reading check', 'Biology 10. Posted by your auto-assign rule.', `class/${bio}/assignments`, NOW - 2 * D, true);
 
+  // ---------- spaced review history: a few skills come back each day ----------
+  const intervals = [1, 3, 7, 14, 30];
+  const today = new Date(NOW).toLocaleDateString('en-CA', { timeZone: 'America/Toronto' });
+  const addD = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * D).toISOString().slice(0, 10);
+  for (const classId of [bio, math]) {
+    const codes = new Set<string>();
+    for (const a of db.all<{ questions: string }>("SELECT questions FROM assignments WHERE class_id = ? AND status = 'published' AND practice_for IS NULL AND due_at < ?", [classId, iso(NOW)]))
+      for (const q of JSON.parse(a.questions) as { skills?: string[] }[]) for (const c of q.skills ?? []) codes.add(c);
+    for (const st of bioStudents)
+      for (const code of codes) {
+        const step = Math.floor(R() * 4);
+        const dueOn = addD(today, Math.floor(R() * 12) - 3);
+        db.run('INSERT INTO skill_reviews (student_id, class_id, code, step, due_on, last_at, last_score) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+          st.id,
+          classId,
+          code,
+          step,
+          dueOn < today ? today : dueOn,
+          `${addD(dueOn, -intervals[step]!)}T15:00:00.000Z`,
+          0.5 + R() * 0.5,
+        ]);
+      }
+  }
+
+  // ---------- study groups ----------
+  const byEmail = (e: string) => bioStudents.find((s) => s.email === e)!;
+  const group = (classId: string, name: string, emails: string[], started: number, lines: [string | null, string, string[]?][]) => {
+    const gid = randomUUID();
+    const members = emails.map(byEmail);
+    db.run('INSERT INTO study_groups (id, class_id, name, created_by, created_at) VALUES (?, ?, ?, ?, ?)', [gid, classId, name, members[0]!.id, iso(started)]);
+    for (const m of members) db.run('INSERT INTO study_group_members (group_id, student_id, joined_at) VALUES (?, ?, ?)', [gid, m.id, iso(started)]);
+    const msg = (role: string, author: string | null, content: string, at: number, flags: string[] = []) =>
+      db.run('INSERT INTO group_messages (id, group_id, author_id, role, content, flags, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+        randomUUID(),
+        gid,
+        author,
+        role,
+        content,
+        JSON.stringify(flags.map((k) => ({ kind: k, note: k === 'answer_seeking' ? 'Asked for the answer instead of help understanding.' : 'Asked the tutor to check answers or find mistakes.' }))),
+        iso(at),
+      ]);
+    msg('system', null, `${members[0]!.name} started ${name}. Your teacher can read this chat. Type @facilitator to bring in the AI facilitator.`, started);
+    lines.forEach(([who, text, flags], i) => {
+      const at = started + (i + 1) * 4 * 60_000;
+      if (who === null) msg('facilitator', null, text, at);
+      else msg('student', byEmail(who).id, text, at, flags);
+    });
+  };
+  group(math, 'Quadratics crew', ['ava@demo.teachaid', 'liam@demo.teachaid', 'maya@demo.teachaid'], NOW - 26 * H, [
+    ['liam@demo.teachaid', 'anyone get number 3 on the quadratics homework? the discriminant one'],
+    ['maya@demo.teachaid', '@facilitator what is the answer to number 3', ['answer_seeking']],
+    [null, "I can't answer that. I'm not able to give answers to your assignment or work out its questions for you. Try asking the group how they would start it instead."],
+    ['ava@demo.teachaid', 'ok so the discriminant is b² − 4ac right? you only need that number, not the whole formula'],
+    ['liam@demo.teachaid', '@facilitator why does the discriminant tell you how many roots there are?'],
+    [null, "Good question. Think about the quadratic formula: the discriminant sits under the square root. What happens to √ of a positive number, of zero, and of a negative number?\n\nMaya, how would you explain the zero case to Liam? Ava, do you agree, or would you start somewhere else?"],
+    ['maya@demo.teachaid', 'if its zero then + and − give the same thing so theres only one root'],
+    ['ava@demo.teachaid', 'and negative means no real square root so no real roots. positive = 2'],
+    ['liam@demo.teachaid', 'ohhh ok that makes sense. thanks'],
+  ]);
+  group(bio, 'Lab report buddies', ['ava@demo.teachaid', 'sofia@demo.teachaid'], NOW - 3 * D, [
+    ['sofia@demo.teachaid', 'did you explain why the disks sink at the start?'],
+    ['ava@demo.teachaid', 'yes, the air gets pulled out so they are denser than the water'],
+  ]);
+
   return { teacher: 'teacher@demo.teachaid', students: ['ava@demo.teachaid', 'liam@demo.teachaid', 'maya@demo.teachaid'], password: DEMO_PASSWORD };
 }

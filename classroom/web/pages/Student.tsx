@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { AI_MODE_LABELS, thinkingKey, type GradeView, type StudentAssignment } from '../../shared';
+import { AI_MODE_LABELS, thinkingKey, type GradeView, type StudentAssignment, type WorkPhoto } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
 import { Badge, Empty, Err, Md, Tabs, pct, tone, useAction } from '../ui';
 import { TutorPanel } from './Chat';
 import { StudentMap } from './Learning';
 import { Stream } from './Stream';
+import { insertAt, MathKeys, PhotoWork } from './StudyTools';
+import { GroupsTab } from './Study';
 
 interface WorkItem {
   id: string;
@@ -32,6 +34,7 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
         tabs={[
           { id: 'work', label: 'My work' },
           { id: 'skills', label: 'My skills' },
+          { id: 'groups', label: 'Study groups' },
           { id: 'stream', label: 'Stream' },
         ]}
       />
@@ -39,6 +42,8 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
         <Stream classId={classId} canPost={false} />
       ) : tab === 'skills' ? (
         <StudentMap classId={classId} />
+      ) : tab === 'groups' ? (
+        <GroupsTab classId={classId} staff={false} />
       ) : (
         <div>
           <Err msg={work.error} />
@@ -84,7 +89,20 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   const a = useAction();
   const answersRef = useRef(answers);
   answersRef.current = answers;
+  const [photos, setPhotos] = useState<WorkPhoto[]>([]);
+  // The answer box the student was last in, so the math keys type into it.
+  const [focus, setFocus] = useState<{ key: string; qid: string } | null>(null);
+  const focusEl = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const track = (key: string, qid: string) => ({
+    onFocus: (e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      focusEl.current = e.currentTarget;
+      setFocus({ key, qid });
+    },
+  });
 
+  useEffect(() => {
+    setPhotos(data?.photos ?? []);
+  }, [data?.photos]);
   useEffect(() => {
     if (data?.submission) {
       setAnswers(data.submission.answers);
@@ -119,6 +137,17 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   const edit = (id: string, v: string) => {
     dirty.current = true;
     setAnswers({ ...answers, [id]: v });
+  };
+  const typeSymbol = (sym: string) => {
+    const el = focusEl.current;
+    if (!el || !focus) return;
+    const { value, cursor } = insertAt(el, sym);
+    edit(focus.key, value);
+    act(focus.key).typed += 1;
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(cursor, cursor);
+    });
   };
   const onPaste = (qid: string) => (e: React.ClipboardEvent) => {
     const text = e.clipboardData.getData('text');
@@ -188,7 +217,7 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
                   ) : q.type === 'long' ? (
                     <textarea rows={6} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste(q.id)} onKeyDown={onKey(q.id)} onChange={(e) => edit(q.id, e.target.value)} />
                   ) : (
-                    <input inputMode={q.type === 'numeric' ? 'decimal' : 'text'} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste(q.id)} onKeyDown={onKey(q.id)} onChange={(e) => edit(q.id, e.target.value)} />
+                    <input inputMode={q.type === 'numeric' ? 'decimal' : 'text'} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste(q.id)} onKeyDown={onKey(q.id)} onChange={(e) => edit(q.id, e.target.value)} {...track(q.id, q.id)} />
                   )}
                   {data.showThinking && q.type !== 'long' && (
                     <div className="thinking">
@@ -204,9 +233,12 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
                         onPaste={onPaste(thinkingKey(q.id))}
                         onKeyDown={onKey(thinkingKey(q.id))}
                         onChange={(e) => edit(thinkingKey(q.id), e.target.value)}
+                        {...track(thinkingKey(q.id), q.id)}
                       />
                     </div>
                   )}
+                  {!submitted && focus?.qid === q.id && q.type !== 'mc' && <MathKeys onKey={typeSymbol} />}
+                  {q.type !== 'mc' && <PhotoWork assignmentId={assignmentId} questionId={q.id} photos={photos} editable={!submitted} onChange={setPhotos} />}
                   {result && submitted && <div className="muted small">{result.note}</div>}
                 </div>
               );
@@ -301,18 +333,6 @@ function GradeCard({ grade, questions }: { grade: GradeView | null; questions: {
           <strong>Teacher:</strong> {grade.teacherComment}
         </div>
       )}
-    </div>
-  );
-}
-
-export function SelfStudyPage() {
-  return (
-    <div className="page">
-      <h1>Self-study tutor</h1>
-      <p className="muted">Ask about anything you are learning at school. This chat is for your own practice and is not part of an assignment.</p>
-      <div className="narrow">
-        <TutorPanel assignmentId={null} />
-      </div>
     </div>
   );
 }

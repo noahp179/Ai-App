@@ -1,3 +1,4 @@
+import { GroupsTab } from './Study';
 import { useState } from 'react';
 import { AI_MODE_LABELS, type Assignment, type ChatMessage, type LiveSession } from '../../shared';
 import { ago, api, fmtDate, go, useEvents, useLoad } from '../api';
@@ -55,6 +56,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
           { id: 'planner', label: 'Unit planner' },
           { id: 'students', label: 'Students' },
           { id: 'live', label: 'Live monitor' },
+          { id: 'groups', label: 'Study groups' },
           { id: 'auto', label: 'Auto-assign' },
         ]}
       />
@@ -65,6 +67,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
       {tab === 'grades' && <Gradebook classId={classId} />}
       {tab === 'skills' && <ClassSkillsTab classId={classId} />}
       {tab === 'planner' && <UnitPlannerTab classId={classId} />}
+      {tab === 'groups' && <GroupsTab classId={classId} staff />}
       {tab === 'students' && <StudentsTab k={k.data} reload={k.reload} />}
     </div>
   );

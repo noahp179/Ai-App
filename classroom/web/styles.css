@@ -419,3 +419,51 @@ label.check { display: inline-flex; gap: 8px; align-items: center; font-weight: 
 .planner-opts { grid-template-columns: 2fr 1fr 1fr; margin: var(--space-4) 0 var(--space-3); }
 .planner-actions { margin-top: var(--space-4); }
 .bulk-done { margin: var(--space-3) 0 0; }
+
+/* ---------- round 4: students ---------- */
+.home-study { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-4); align-items: start; margin-bottom: var(--space-5); }
+.home-study > .card { margin: 0; }
+.section-title { font-size: 18px; margin: 0 0 var(--space-3); }
+.plan h2 { margin: 0 0 2px; font-size: 20px; }
+.plan-list { list-style: none; padding: 0; margin: var(--space-3) 0 0; display: flex; flex-direction: column; gap: 6px; }
+.plan-list a { display: flex; align-items: center; gap: var(--space-3); padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; color: inherit; text-decoration: none; background: #fff; }
+.plan-list a:hover { border-color: var(--accent); }
+.plan-list .done a { background: #f6f7f9; }
+.plan-list .done strong { text-decoration: line-through; color: var(--muted); }
+.plan-check { width: 22px; height: 22px; flex: none; border: 2px solid var(--line); border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; color: #fff; }
+.done .plan-check { background: var(--good, #16a34a); border-color: var(--good, #16a34a); }
+.plan-body { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.nowrap { white-space: nowrap; }
+.review-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; color: inherit; text-decoration: none; }
+.review-row:hover { border-color: var(--accent); }
+.upcoming { margin-top: var(--space-3); }
+.narrow-page { max-width: 760px; }
+.question.right { border-left: 4px solid var(--good, #16a34a); }
+.question.wrong { border-left: 4px solid var(--bad, #dc2626); }
+.alert.good { background: #e8f7ee; border-color: #b7e4c7; }
+.study-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-4); align-items: start; margin-top: var(--space-4); }
+.study-layout .narrow { max-width: none; margin: 0; }
+.study-notes { margin: 0; }
+.study-notes ul { padding-left: 18px; margin: 8px 0; }
+.group-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-4); }
+.group-card { margin: 0; display: flex; flex-direction: column; gap: 6px; color: inherit; text-decoration: none; }
+.group-card:hover { border-color: var(--accent); }
+.last-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px 16px; margin: 8px 0 var(--space-4); }
+.group-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: var(--space-4); align-items: start; margin-top: var(--space-4); }
+.group-layout > .card { margin: 0; }
+.group-layout aside { display: flex; flex-direction: column; gap: var(--space-3); }
+.chat-log.tall { max-height: 520px; min-height: 360px; }
+.msg.peer { background: #f1f5f9; margin-right: 20%; }
+.msg.facilitator { margin-right: 20%; }
+.math-keys { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.math-keys button { min-width: 36px; padding: 4px 8px; font-size: 15px; line-height: 1.2; }
+.photo-work { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; align-items: flex-start; }
+.photo-thumb { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.photo-thumb img { width: 140px; height: 105px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); cursor: zoom-in; }
+.small-btn { padding: 6px 12px; font-size: 13px; }
+.lightbox { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.8); display: grid; place-items: center; z-index: 50; cursor: zoom-out; }
+.lightbox img { max-width: 92vw; max-height: 90vh; border-radius: 10px; }
+@media (max-width: 900px) {
+  .home-study, .study-layout, .group-layout { grid-template-columns: 1fr; }
+}

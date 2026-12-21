@@ -125,6 +125,72 @@ export function migrateClassroom(db: Db): void {
       db.userVersion = 7;
     });
   }
+  if (db.userVersion < 8) {
+    db.tx(() => {
+      db.exec(`
+        -- Spaced review: when each skill comes back for a student, and how far apart reviews have grown.
+        CREATE TABLE skill_reviews (
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+          code TEXT NOT NULL,
+          step INTEGER NOT NULL DEFAULT 0,
+          due_on TEXT NOT NULL,
+          last_at TEXT,
+          last_score REAL,
+          PRIMARY KEY (student_id, class_id, code)
+        );
+        -- One short review quiz: fresh questions on one skill, checked straight away.
+        CREATE TABLE review_quizzes (
+          id TEXT PRIMARY KEY,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+          code TEXT NOT NULL,
+          questions TEXT NOT NULL,
+          answers TEXT,
+          -- Question ids answered correctly, as a JSON array.
+          correct TEXT,
+          score REAL,
+          created_at TEXT NOT NULL,
+          done_at TEXT
+        );
+        CREATE INDEX review_quizzes_student ON review_quizzes(student_id, done_at);
+        CREATE TABLE study_groups (
+          id TEXT PRIMARY KEY,
+          class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE study_group_members (
+          group_id TEXT NOT NULL REFERENCES study_groups(id) ON DELETE CASCADE,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          joined_at TEXT NOT NULL,
+          PRIMARY KEY (group_id, student_id)
+        );
+        CREATE TABLE group_messages (
+          id TEXT PRIMARY KEY,
+          group_id TEXT NOT NULL REFERENCES study_groups(id) ON DELETE CASCADE,
+          author_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+          role TEXT NOT NULL CHECK (role IN ('student', 'facilitator', 'teacher', 'system')),
+          content TEXT NOT NULL,
+          flags TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX group_messages_group ON group_messages(group_id, created_at);
+        -- Photos of a student's working on one question.
+        CREATE TABLE work_photos (
+          id TEXT PRIMARY KEY,
+          assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          question_id TEXT NOT NULL,
+          data TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX work_photos_owner ON work_photos(assignment_id, student_id);
+      `);
+      db.userVersion = 8;
+    });
+  }
 }
 
 function migrateV1(db: Db): void {

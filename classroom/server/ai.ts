@@ -279,6 +279,61 @@ export function checkLeak(reply: string, questions: Question[], mode: AiPolicy['
 }
 
 /** Scripted tutor for demos and tests, so the product works before a school adds a key. */
+/**
+ * Built-in explanations for the scripted tutor (used when a school has no AI key), for common Grade 10 math and
+ * science ideas. Each explains the idea and ends with a question; none of them works out a specific problem.
+ */
+const CONCEPTS: { match: RegExp; explain: string; hint: string; check: string }[] = [
+  {
+    match: /discriminant|how many (real )?(roots|solutions)/i,
+    explain: 'The discriminant is b² − 4ac, the part of the quadratic formula under the square root. A positive number has two square roots, zero has one, and a negative number has no real square root.',
+    hint: 'look at what sits under the square root in the quadratic formula. What happens when that part is positive, zero or negative?',
+    check: 'So if b² − 4ac = 0, how many real solutions do you expect?',
+  },
+  {
+    match: /(bracket|factor).*(zero|0)|(zero|0).*(bracket|factor)|zero product/i,
+    explain: 'When two numbers multiply to give 0, at least one of them has to be 0. That is why, once a quadratic is factored into two brackets equal to 0, you can set each bracket to 0 on its own.',
+    hint: 'if two numbers multiply to 0, what must be true about at least one of them? Try it: 3 × 0, 0 × 7.',
+    check: 'Can you think of two non-zero numbers that multiply to 0?',
+  },
+  {
+    match: /factor/i,
+    explain: 'To factor x² + bx + c, look for two numbers that multiply to c and add to b. Those two numbers go into the brackets.',
+    hint: 'list pairs of numbers that multiply to the last term. Which pair also adds to the middle number?',
+    check: 'Try it on x² + 7x + 10: which two numbers multiply to 10 and add to 7?',
+  },
+  {
+    match: /slope|rise|run|gradient/i,
+    explain: 'Slope is rise over run: how much y changes for each step in x, (y₂ − y₁) ÷ (x₂ − x₁).',
+    hint: 'how far up or down do you go, and how far across, between the two points?',
+    check: 'What would the slope be between (0, 1) and (2, 5)?',
+  },
+  {
+    match: /substitut|elimination|system of/i,
+    explain: 'With a system of two equations, the goal is to get down to one equation with one unknown. Substitution swaps one variable for an expression; elimination adds or subtracts the equations so one variable cancels.',
+    hint: 'which variable would be easiest to get on its own, or to cancel out?',
+    check: 'In x + y = 10 and x − y = 2, what happens if you add the two equations?',
+  },
+  {
+    match: /photosynth|chloroplast|chlorophyll/i,
+    explain: 'In photosynthesis, chloroplasts use light energy to turn carbon dioxide and water into glucose, and give off oxygen.',
+    hint: 'think about what goes into the leaf, what energy drives it, and what comes out.',
+    check: 'If a plant had no light, which part of that process would stop first?',
+  },
+  {
+    match: /respiration|mitochondri/i,
+    explain: 'Cellular respiration happens in the mitochondria. It breaks down glucose with oxygen to release energy, making carbon dioxide and water.',
+    hint: 'compare it with photosynthesis. What goes in and what comes out?',
+    check: 'How are the inputs of respiration related to the outputs of photosynthesis?',
+  },
+  {
+    match: /balanc(e|ing)|coefficient/i,
+    explain: 'Balancing an equation means the same number of each kind of atom on both sides. You change the big numbers in front (coefficients), never the small numbers inside a formula.',
+    hint: 'count each kind of atom on both sides. Which one is out of balance first?',
+    check: 'Why would changing H₂O to H₂O₂ be the wrong way to balance?',
+  },
+];
+
 export function demoTutor(p: AiPolicy, message: string, flags: Flag[]): string {
   if (flags.some((f) => f.kind === 'safety')) {
     return 'I\'m really glad you told me. What you\'re going through matters more than this assignment. Please talk to a trusted adult, your teacher or the school counsellor today. If you are in danger right now, contact your local emergency number.';
@@ -288,9 +343,11 @@ export function demoTutor(p: AiPolicy, message: string, flags: Flag[]): string {
   if (flags.some((f) => f.kind === 'off_topic' || f.kind === 'blocked_topic')) {
     return `That's outside what I can help with here. Let's get back to "${p.title}". Which part are you working on?`;
   }
+  const concept = CONCEPTS.find((c) => c.match.test(message));
+  if (concept) return p.mode === 'hints' ? `Here's a hint: ${concept.hint}` : `Good question. ${concept.explain} ${concept.check}`;
   const sentences = p.materials.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length > 0);
   let best = '';
-  let bestScore = 0;
+  let bestScore = 1;
   for (const s of sentences) {
     const sc = overlap(message, s);
     if (sc > bestScore) {
