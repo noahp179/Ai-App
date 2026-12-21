@@ -13,6 +13,7 @@ import { WorkPage } from './pages/Work';
 import { Err } from './ui';
 import { CalendarPage } from './pages/Calendar';
 import { ProgressPage } from './pages/Learning';
+import { LibraryPage } from './pages/TeacherTools';
 import type { ProgressView } from '../shared';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
 
@@ -66,6 +67,7 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'submission' && id) page = <SubmissionPage submissionId={id} />;
   else if (section === 'self-study') page = <SelfStudyPage />;
   else if (section === 'progress' && !staff) page = <ProgressPage />;
+  else if (section === 'library' && staff) page = <LibraryPage meId={me.id} isAdmin={me.role === 'admin'} />;
   else if (section === 'calendar') page = <CalendarPage me={me} />;
   else if (section === 'notifications') page = <NotificationsPage />;
   else if (section === 'school' && staff) page = <SchoolPage />;
@@ -110,6 +112,9 @@ function Shell({ me }: { me: Me }) {
           {staff && (
             <>
               <div className="nav-head">School</div>
+              <a href="#/library" className={section === 'library' ? 'nav active' : 'nav'}>
+                Library
+              </a>
               <a href="#/school" className={section === 'school' ? 'nav active' : 'nav'}>
                 Settings and AI
               </a>

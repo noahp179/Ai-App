@@ -1830,28 +1830,19 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const loads = classLoads(id!, from, days, tz, exclude);
     return { days: loads, suggested: suggestDay(loads.filter((d) => d.date >= today), c.url.searchParams.get('kind') === 'test') };
   });
-  route('POST', '/classes/:id/auto-schedule', (c, [id]) => {
-    const u = requireStaff(c);
-    const k = teacherClass(u, id!);
-    const ids = Array.isArray(c.body.assignmentIds) ? (c.body.assignmentIds as unknown[]).map(String) : [];
-    if (!ids.length) throw new HttpError(400, 'Pick at least one draft to schedule.');
-    const drafts = ids.map((aid) => {
-      const a = assignmentRow(aid);
-      if (a.class_id !== k.id) throw new HttpError(400, 'All drafts must be in this class.');
-      if (a.status !== 'draft') throw new HttpError(400, `"${a.title}" is already posted.`);
-      return a;
-    });
-    const tz = tzParam(c.body.tz);
+  /** Spreads drafts over school days around busy days, then (with apply) sets their due and posting times. */
+  const scheduleDrafts = (u: UserRow, k: ClassRow, drafts: AssignmentRow[], body: Row) => {
+    const tz = tzParam(body.tz);
     const today = new Date(Date.parse(now(opts)) - tz * 60_000).toISOString().slice(0, 10);
-    const from = dateParam(c.body.from, today);
-    const days = Math.min(90, Math.max(1, Number(c.body.days ?? 14) || 14));
-    const postDaysBefore = Math.min(14, Math.max(0, Number(c.body.postDaysBefore ?? 3) || 0));
-    const dueTime = typeof c.body.dueTime === 'string' && /^\d{2}:\d{2}$/.test(c.body.dueTime) ? c.body.dueTime : '23:59';
-    const postTime = typeof c.body.postTime === 'string' && /^\d{2}:\d{2}$/.test(c.body.postTime) ? c.body.postTime : '07:00';
+    const from = dateParam(body.from, today);
+    const days = Math.min(90, Math.max(1, Number(body.days ?? 14) || 14));
+    const postDaysBefore = Math.min(14, Math.max(0, Number(body.postDaysBefore ?? 3) || 0));
+    const dueTime = typeof body.dueTime === 'string' && /^\d{2}:\d{2}$/.test(body.dueTime) ? body.dueTime : '23:59';
+    const postTime = typeof body.postTime === 'string' && /^\d{2}:\d{2}$/.test(body.postTime) ? body.postTime : '07:00';
     // Look back far enough to place posting dates before the window.
     const lead = postDaysBefore + 4;
     const fromLead = new Date(Date.parse(`${from}T00:00:00Z`) - lead * 864e5).toISOString().slice(0, 10);
-    const loads = classLoads(k.id, fromLead, days + lead, tz, ids);
+    const loads = classLoads(k.id, fromLead, days + lead, tz, drafts.map((d) => d.id));
     const window = loads.slice(lead);
     const plan = planSchedule(drafts.map((a) => ({ id: a.id, title: a.title, kind: a.kind })), window, postDaysBefore);
     const toIso = (date: string, time: string) => new Date(Date.parse(`${date}T${time}:00Z`) + tz * 60_000).toISOString();
@@ -1872,7 +1863,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       const day = loads[idx];
       return { id: a.id, title: a.title, kind: a.kind, dueAt, publishAt, load: day ? day.due : 0, others: day ? day.titles : [] };
     });
-    if (c.body.apply === true) {
+    if (body.apply === true) {
       for (const p of out) {
         db.run('UPDATE assignments SET due_at = ?, publish_at = ? WHERE id = ?', [p.dueAt, p.publishAt, p.id]);
         if (p.publishAt <= nowIso) {
@@ -1881,7 +1872,20 @@ export function createClassroomServer(opts: ClassroomOptions) {
         }
       }
     }
-    return { plan: out };
+    return out;
+  };
+  route('POST', '/classes/:id/auto-schedule', (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    const ids = Array.isArray(c.body.assignmentIds) ? (c.body.assignmentIds as unknown[]).map(String) : [];
+    if (!ids.length) throw new HttpError(400, 'Pick at least one draft to schedule.');
+    const drafts = ids.map((aid) => {
+      const a = assignmentRow(aid);
+      if (a.class_id !== k.id) throw new HttpError(400, 'All drafts must be in this class.');
+      if (a.status !== 'draft') throw new HttpError(400, `"${a.title}" is already posted.`);
+      return a;
+    });
+    return { plan: scheduleDrafts(u, k, drafts, c.body) };
   });
 
   // ---------- calendar feed (iCal) ----------
@@ -2239,14 +2243,9 @@ export function createClassroomServer(opts: ClassroomOptions) {
 
   // The co-pilot drafts an assignment from curriculum expectations. Fresh-number generators and ready-made questions
   // work without AI; with a school AI key, the model writes questions for the expectations that have neither.
-  route('POST', '/classes/:id/copilot', async (c, [id]) => {
-    const u = requireStaff(c);
-    const k = teacherClass(u, id!);
+  /** Drafts an assignment for curriculum expectations (used by the co-pilot and the unit planner). */
+  const draftFromCodes = async (k: ClassRow, codes: string[], kind: 'homework' | 'practice' | 'test', per: number, titleIn = '') => {
     const exps = expectationsFor(k.id);
-    const codes = Array.isArray(c.body.codes) ? c.body.codes.map(String).filter((x) => exps.some((e) => e.code === x)).slice(0, 8) : [];
-    if (!codes.length) throw new HttpError(400, 'Pick at least one curriculum expectation.');
-    const kind = c.body.kind === 'test' || c.body.kind === 'practice' ? c.body.kind : 'homework';
-    const per = num(c.body, 'perSkill', 2, 1, 5)!;
     const avoid = new Set<string>();
     const questions: Question[] = [];
     const missing: string[] = [];
@@ -2281,7 +2280,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       throw new HttpError(400, `The co-pilot needs the school's AI key to write questions for ${missing.join(', ')}. Add one under School settings, or pick other expectations.`);
     const covered = [...new Set(questions.flatMap((q) => q.skills ?? []))];
     const strands = [...new Set(covered.map((cd) => exps.find((e) => e.code === cd)?.strand).filter(Boolean))];
-    const title = str(c.body, 'title', { max: 200, optional: true }) || `${strands.join(' and ') || 'Skills'} ${kind === 'test' ? 'test' : kind === 'practice' ? 'practice' : 'homework'}`;
+    const title = titleIn || `${strands.join(' and ') || 'Skills'} ${kind === 'test' ? 'test' : kind === 'practice' ? 'practice' : 'homework'}`;
     const row = insertAssignment({
       id: randomUUID(),
       class_id: k.id,
@@ -2300,8 +2299,16 @@ export function createClassroomServer(opts: ClassroomOptions) {
       target_group: '',
     });
     return { id: row.id, questions: questions.length, missing: missing.filter((m) => !covered.includes(m)) };
+  };
+  route('POST', '/classes/:id/copilot', async (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    const exps = expectationsFor(k.id);
+    const codes = Array.isArray(c.body.codes) ? c.body.codes.map(String).filter((x) => exps.some((e) => e.code === x)).slice(0, 8) : [];
+    if (!codes.length) throw new HttpError(400, 'Pick at least one curriculum expectation.');
+    const kind = c.body.kind === 'test' || c.body.kind === 'practice' ? c.body.kind : 'homework';
+    return draftFromCodes(k, codes, kind, num(c.body, 'perSkill', 2, 1, 5)!, str(c.body, 'title', { max: 200, optional: true }));
   });
-
   route('GET', '/assignments/:id/insights', (c, [id]) => {
     const u = requireStaff(c);
     const a = assignmentRow(id!);
@@ -2532,6 +2539,278 @@ export function createClassroomServer(opts: ClassroomOptions) {
     teacherClass(requireStaff(c), id!);
     if (!isEnrolled(id!, sid!)) throw new HttpError(404, 'Student not in this class.');
     return progressFor(sid!);
+  });
+
+  // ---------- teacher time savers: grading assistant, bulk actions, shared library, unit planner ----------
+  /** Suggests points and feedback for a written answer. Uses the school's model, or compares against the rubric's key ideas. */
+  const suggestGrade = async (schoolId: string, q: Question, answer: string): Promise<{ earned: number; note: string; feedback: string }> => {
+    const ai = schoolAi(schoolId);
+    if (ai.provider !== 'demo') {
+      const text = await callModel(ai, {
+        system:
+          'You help a secondary-school teacher grade a written answer against their model answer or rubric. Be fair and specific. Reply with JSON only: {"fraction": 0 to 1, "note": "why, for the teacher, one sentence", "feedback": "two short sentences for the student: what was good, and one thing to improve"}.',
+        history: [{ role: 'user', content: `Question (${q.points} points): ${q.prompt}\nModel answer or rubric: ${q.answer}\nStudent answer: ${answer}` }],
+      }).catch(() => '');
+      const m = text.match(/\{[\s\S]*\}/);
+      try {
+        const j = m ? (JSON.parse(m[0]) as { fraction?: number; note?: string; feedback?: string }) : null;
+        if (j && typeof j.fraction === 'number')
+          return { earned: Math.round(Math.max(0, Math.min(1, j.fraction)) * q.points * 2) / 2, note: String(j.note ?? '').slice(0, 300), feedback: String(j.feedback ?? '').slice(0, 600) };
+      } catch {
+        // fall back below
+      }
+    }
+    const keys = q.answer
+      .split(/[,;\n]/)
+      .map((k) => k.trim().replace(/[.!?]+$/, '').toLowerCase())
+      .filter((k) => k.length > 2);
+    const lower = answer.toLowerCase();
+    const hit = keys.filter((k) => k.split(/\s+/).every((w) => w.length < 4 || lower.includes(w.replace(/[^a-z0-9]/g, ''))));
+    const miss = keys.filter((k) => !hit.includes(k));
+    const words = answer.trim().split(/\s+/).filter(Boolean).length;
+    let fraction = keys.length ? hit.length / keys.length : Math.min(1, words / 40);
+    if (words < 8) fraction = Math.min(fraction, 0.5);
+    const earned = Math.round(fraction * q.points * 2) / 2;
+    return {
+      earned,
+      note: keys.length ? `Covers ${hit.length} of ${keys.length} key ideas${miss.length ? `; missing: ${miss.slice(0, 3).join(', ')}` : ''}.` : `${words} words; no rubric key ideas to compare against.`,
+      feedback:
+        fraction >= 0.9
+          ? 'Clear and complete answer. Well explained.'
+          : fraction >= 0.5
+            ? `Good start${hit.length ? `. You covered ${quoteList(hit)}` : ''}. For full marks, also cover ${miss.length ? quoteList(miss) : 'each step in more detail'}.`
+            : `This needs more detail. Go back to your notes and explain ${miss.length ? quoteList(miss) : 'the main idea'} in your own words.`,
+    };
+  };
+  /** "a", "a" and "b": rubric key points quoted so they read naturally whatever their grammar. */
+  const quoteList = (xs: string[]): string => xs.slice(0, 2).map((x) => `"${x}"`).join(' and ');
+  route('GET', '/assignments/:id/suggestions', async (c, [id]) => {
+    const u = requireStaff(c);
+    const a = assignmentRow(id!);
+    teacherClass(u, a.class_id);
+    const questions = JSON.parse(a.questions) as Question[];
+    const out: { studentId: string; name: string; submissionId: string; questionId: string; n: number; prompt: string; answer: string; max: number; earned: number; note: string; feedback: string }[] = [];
+    for (const s of submittedIn(a.id)) {
+      const g = gradeOf(s.id);
+      if (!g || g.status === 'reviewed') continue;
+      const answers = JSON.parse(s.answers) as Record<string, string>;
+      for (const r of g.workDetail.filter((x) => x.needsReview)) {
+        const qi = questions.findIndex((q) => q.id === r.questionId);
+        if (qi < 0) continue;
+        const sug = await suggestGrade(u.school_id, questions[qi]!, answers[r.questionId] ?? '');
+        out.push({ studentId: s.student_id, name: s.name, submissionId: s.id, questionId: r.questionId, n: qi + 1, prompt: questions[qi]!.prompt, answer: answers[r.questionId] ?? '', max: r.max, ...sug });
+      }
+    }
+    return out;
+  });
+  route('POST', '/assignments/:id/suggestions/accept', (c, [id]) => {
+    const u = requireStaff(c);
+    const a = assignmentRow(id!);
+    teacherClass(u, a.class_id);
+    const items = Array.isArray(c.body.items) ? (c.body.items as Row[]).slice(0, 2000) : [];
+    const bySub = new Map<string, Row[]>();
+    for (const it of items) bySub.set(String(it.submissionId), [...(bySub.get(String(it.submissionId)) ?? []), it]);
+    let graded = 0;
+    for (const [subId, list] of bySub) {
+      const s = db.get<{ id: string; assignment_id: string; student_id: string }>('SELECT id, assignment_id, student_id FROM submissions WHERE id = ?', [subId]);
+      if (!s || s.assignment_id !== a.id) throw new HttpError(400, 'A submission is not part of this assignment.');
+      const g = gradeOf(s.id);
+      if (!g) continue;
+      const feedback: string[] = [];
+      const work = g.workDetail.map((r) => {
+        const it = list.find((x) => String(x.questionId) === r.questionId);
+        if (!it) return r;
+        const n = Number(it.earned);
+        if (!Number.isFinite(n) || n < 0 || n > r.max) throw new HttpError(400, `Points must be between 0 and ${r.max}.`);
+        const fb = typeof it.feedback === 'string' ? it.feedback.trim().slice(0, 600) : '';
+        if (fb) feedback.push(fb);
+        return { ...r, earned: n, needsReview: false, note: fb || 'Graded by your teacher.' };
+      });
+      const left = work.some((r) => r.needsReview);
+      const combined = combine(work, { score: g.aiScore, criteria: g.aiDetail }, a.ai_weight);
+      db.run('UPDATE grades SET work_score = ?, work_detail = ?, final_percent = ?, needs_review = ?, status = ?, teacher_comment = ?, updated_at = ? WHERE submission_id = ?', [
+        combined.workScore,
+        JSON.stringify(work),
+        combined.finalPercent,
+        left ? 1 : 0,
+        left ? 'auto' : 'reviewed',
+        g.teacherComment || feedback.join(' '),
+        now(opts),
+        s.id,
+      ]);
+      logEdit(a.id, s.student_id, u.id, `Graded with the grading assistant: ${combined.finalPercent}%`);
+      if (!left) {
+        graded++;
+        applyScoreRules(a.id, s.student_id, combined.finalPercent);
+        publish(s.student_id, 'graded', { assignmentId: a.id });
+        notifyGraded(a.id, s.student_id);
+      }
+    }
+    return { graded };
+  });
+
+  // Bulk actions on many students at once, from the gradebook.
+  route('POST', '/classes/:id/bulk', (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    const a = assignmentRow(str(c.body, 'assignmentId'));
+    if (a.class_id !== k.id) throw new HttpError(400, 'That assignment is not in this class.');
+    const ids = Array.isArray(c.body.studentIds) ? (c.body.studentIds as unknown[]).map(String).filter((sid) => isAssigned(a.id, sid)) : [];
+    if (!ids.length) throw new HttpError(400, 'Pick at least one student who has this assignment.');
+    const action = c.body.action;
+    if (action === 'extend') {
+      const d = c.body.dueAt;
+      if (typeof d !== 'string' || Number.isNaN(Date.parse(d))) throw new HttpError(400, 'Pick the new due date.');
+      const iso = new Date(d).toISOString();
+      for (const sid of ids) {
+        db.run('UPDATE assignment_targets SET due_override = ? WHERE assignment_id = ? AND student_id = ?', [iso, a.id, sid]);
+        logEdit(a.id, sid, u.id, `Extended the due date to ${iso.slice(0, 16).replace('T', ' ')} UTC`);
+        notify(sid, { kind: 'extended', title: `Extension: ${a.title}`, body: `Your teacher moved your due date. ${dueText(iso, sid)}`, link: `assignment/${a.id}` });
+      }
+    } else if (action === 'excuse' || action === 'unexcuse') {
+      for (const sid of ids) {
+        db.run('UPDATE assignment_targets SET excused = ? WHERE assignment_id = ? AND student_id = ?', [action === 'excuse' ? 1 : 0, a.id, sid]);
+        logEdit(a.id, sid, u.id, action === 'excuse' ? 'Excused' : 'Removed the excuse');
+      }
+    } else if (action === 'remind') {
+      const msg = str(c.body, 'message', { optional: true, max: 500 }) || `Please turn in ${a.title} as soon as you can.`;
+      for (const sid of ids) notify(sid, { kind: 'reminder', title: `Reminder from ${u.name}: ${a.title}`, body: msg, link: `assignment/${a.id}` });
+    } else throw new HttpError(400, 'Unknown action.');
+    return { done: ids.length };
+  });
+
+  // ---------- shared assignment library ----------
+  type LibRow = { id: string; school_id: string; author_id: string; title: string; kind: string; subject: string; note: string; codes: string; payload: string; uses: number; created_at: string };
+  const toLib = (r: LibRow) => {
+    const p = JSON.parse(r.payload) as { questions: Question[]; aiMode: string; showThinking: boolean };
+    return {
+      id: r.id,
+      title: r.title,
+      kind: r.kind,
+      subject: r.subject,
+      note: r.note,
+      codes: JSON.parse(r.codes) as string[],
+      authorId: r.author_id,
+      authorName: db.get<{ name: string }>('SELECT name FROM users WHERE id = ?', [r.author_id])?.name ?? '',
+      questionCount: p.questions.length,
+      aiMode: p.aiMode,
+      showThinking: !!p.showThinking,
+      uses: r.uses,
+      createdAt: r.created_at,
+      preview: p.questions.slice(0, 3).map((q) => q.prompt),
+    };
+  };
+  route('POST', '/assignments/:id/share', (c, [id]) => {
+    const u = requireStaff(c);
+    const a = assignmentRow(id!);
+    const k = teacherClass(u, a.class_id);
+    const questions = JSON.parse(a.questions) as Question[];
+    const codes = [...new Set(questions.flatMap((q) => q.skills ?? []))];
+    const payload = { instructions: a.instructions, materials: a.materials, questions, aiMode: a.ai_mode, aiMaxMessages: a.ai_max_messages, aiBlockedTopics: a.ai_blocked_topics, aiWeight: a.ai_weight, timeLimitMin: a.time_limit_min, showThinking: !!a.show_thinking };
+    const lid = randomUUID();
+    db.run('INSERT INTO library_items (id, school_id, author_id, title, kind, subject, note, codes, payload, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+      lid,
+      k.school_id,
+      u.id,
+      a.title,
+      a.kind,
+      k.subject || k.name,
+      str(c.body, 'note', { optional: true, max: 1000 }),
+      JSON.stringify(codes),
+      JSON.stringify(payload),
+      now(opts),
+    ]);
+    return { id: lid };
+  });
+  route('GET', '/library', (c) => {
+    const u = requireStaff(c);
+    const q = typeof c.url.searchParams.get('q') === 'string' ? c.url.searchParams.get('q')!.toLowerCase() : '';
+    const code = c.url.searchParams.get('code') ?? '';
+    return db
+      .all<LibRow>('SELECT * FROM library_items WHERE school_id = ? ORDER BY uses DESC, created_at DESC', [u.school_id])
+      .map(toLib)
+      .filter((x) => (!q || `${x.title} ${x.subject} ${x.note} ${x.preview.join(' ')}`.toLowerCase().includes(q)) && (!code || x.codes.includes(code)));
+  });
+  route('POST', '/library/:id/copy', (c, [id]) => {
+    const u = requireStaff(c);
+    const r = db.get<LibRow>('SELECT * FROM library_items WHERE id = ? AND school_id = ?', [id!, u.school_id]);
+    if (!r) throw new HttpError(404, 'Not in your school library.');
+    const k = teacherClass(u, str(c.body, 'classId'));
+    const p = JSON.parse(r.payload) as { instructions: string; materials: string; questions: Question[]; aiMode: Assignment['aiMode']; aiMaxMessages: number; aiBlockedTopics: string; aiWeight: number; timeLimitMin: number | null; showThinking: boolean };
+    const row = insertAssignment({
+      id: randomUUID(),
+      class_id: k.id,
+      title: r.title,
+      kind: r.kind as Assignment['kind'],
+      instructions: p.instructions,
+      materials: p.materials,
+      questions: JSON.stringify(p.questions.map((q) => ({ ...q, id: randomUUID().slice(0, 8) }))),
+      ai_mode: p.aiMode,
+      ai_max_messages: p.aiMaxMessages,
+      ai_blocked_topics: p.aiBlockedTopics,
+      ai_weight: p.aiWeight,
+      time_limit_min: p.timeLimitMin,
+      due_at: null,
+      status: 'draft',
+      target_group: '',
+    });
+    if (p.showThinking) db.run('UPDATE assignments SET show_thinking = 1 WHERE id = ?', [row.id]);
+    db.run('UPDATE library_items SET uses = uses + 1 WHERE id = ?', [r.id]);
+    if (r.author_id !== u.id) notify(r.author_id, { kind: 'library', title: `${u.name} used your ${r.kind}`, body: `"${r.title}" was copied from the school library.`, link: 'library', key: `library:${r.id}:${u.id}` });
+    return { id: row.id };
+  });
+  route('DELETE', '/library/:id', (c, [id]) => {
+    const u = requireStaff(c);
+    const r = db.get<LibRow>('SELECT * FROM library_items WHERE id = ? AND school_id = ?', [id!, u.school_id]);
+    if (!r) throw new HttpError(404, 'Not in your school library.');
+    if (r.author_id !== u.id && u.role !== 'admin') throw new HttpError(403, 'Only the teacher who shared it, or an admin, can remove it.');
+    db.run('DELETE FROM library_items WHERE id = ?', [r.id]);
+    return { ok: true };
+  });
+
+  // ---------- unit planner ----------
+  // A unit: homework for each pair of expectations in order, spread over school days around busy days,
+  // then a unit test on all of them at the end. Preview first; apply creates scheduled drafts.
+  route('POST', '/classes/:id/unit-plan', async (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    const exps = expectationsFor(k.id);
+    const codes = Array.isArray(c.body.codes) ? (c.body.codes as unknown[]).map(String).filter((x) => exps.some((e) => e.code === x)) : [];
+    if (!codes.length) throw new HttpError(400, 'Pick the curriculum expectations this unit covers.');
+    const unit = str(c.body, 'title', { optional: true, max: 120 }) || `Unit: ${[...new Set(codes.map((cd) => exps.find((e) => e.code === cd)!.strand))].join(' and ')}`;
+    const per = num(c.body, 'perSkill', 2, 1, 4)!;
+    const groups: string[][] = [];
+    for (let i = 0; i < codes.length; i += 2) groups.push(codes.slice(i, i + 2));
+    const items: { title: string; kind: 'homework' | 'test'; codes: string[] }[] = groups.map((g, i) => ({ title: `${unit}: homework ${i + 1} (${g.join(', ')})`, kind: 'homework', codes: g }));
+    if (c.body.includeTest !== false) items.push({ title: `${unit}: unit test`, kind: 'test', codes });
+    const tz = tzParam(c.body.tz);
+    const from = dateParam(c.body.from, new Date(Date.parse(now(opts)) - tz * 60_000).toISOString().slice(0, 10));
+    const to = dateParam(c.body.to, new Date(Date.parse(`${from}T00:00:00Z`) + 20 * 864e5).toISOString().slice(0, 10));
+    const days = Math.max(1, Math.min(90, Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5) + 1));
+    const schedBody = { tz: c.body.tz, from, days, postDaysBefore: c.body.postDaysBefore ?? 3, dueTime: c.body.dueTime, postTime: c.body.postTime, apply: c.body.apply === true };
+    if (c.body.apply !== true) {
+      const loads = classLoads(k.id, from, days, tz);
+      const plan = planSchedule(items.map((it, i) => ({ id: String(i), title: it.title, kind: it.kind })), loads, Number(schedBody.postDaysBefore) || 0);
+      return { unit, items: items.map((it, i) => ({ ...it, dueDate: plan.find((p) => p.id === String(i))?.dueDate ?? null, postDate: plan.find((p) => p.id === String(i))?.postDate ?? null })) };
+    }
+    const drafts: AssignmentRow[] = [];
+    for (const it of items) {
+      const d = await draftFromCodes(k, it.codes, it.kind, it.kind === 'test' ? 1 : per, it.title);
+      drafts.push(assignmentRow(d.id));
+    }
+    const plan = scheduleDrafts(u, k, drafts, schedBody);
+    const test = plan.find((p) => p.kind === 'test');
+    if (test)
+      db.run("INSERT INTO class_events (id, class_id, title, kind, starts_at, all_day, notes, created_by, created_at) VALUES (?, ?, ?, 'test', ?, 1, ?, ?, ?)", [
+        randomUUID(),
+        k.id,
+        test.title,
+        test.dueAt,
+        'Added by the unit planner.',
+        u.id,
+        now(opts),
+      ]);
+    return { unit, plan };
   });
 
   const server = http.createServer(async (req, res) => {

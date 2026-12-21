@@ -5,6 +5,7 @@ import { Badge, Empty, Err, Tabs, pct, tone, useAction } from '../ui';
 import { ChatLog } from './Chat';
 import { Stream } from './Stream';
 import { ClassSkillsTab } from './Learning';
+import { UnitPlannerTab } from './TeacherTools';
 
 interface ClassDetail {
   id: string;
@@ -51,6 +52,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
           { id: 'assignments', label: 'Assignments' },
           { id: 'grades', label: 'Gradebook' },
           { id: 'skills', label: 'Skills' },
+          { id: 'planner', label: 'Unit planner' },
           { id: 'students', label: 'Students' },
           { id: 'live', label: 'Live monitor' },
           { id: 'auto', label: 'Auto-assign' },
@@ -62,6 +64,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
       {tab === 'live' && <LiveTab classId={classId} initial={extra ?? null} />}
       {tab === 'grades' && <Gradebook classId={classId} />}
       {tab === 'skills' && <ClassSkillsTab classId={classId} />}
+      {tab === 'planner' && <UnitPlannerTab classId={classId} />}
       {tab === 'students' && <StudentsTab k={k.data} reload={k.reload} />}
     </div>
   );
@@ -357,6 +360,7 @@ function Gradebook({ classId }: { classId: string }) {
   const [q, setQ] = useState('');
   const [group, setGroup] = useState('');
   const [show, setShow] = useState<'final' | 'ai'>('final');
+  const [picked, setPicked] = useState<string[]>([]);
   useEvents((ev) => ev === 'submitted' && reload());
   if (!data) return <Err msg={error} />;
   if (!data.assignments.length) return <Empty>Post an assignment to start the gradebook.</Empty>;
@@ -399,13 +403,24 @@ function Gradebook({ classId }: { classId: string }) {
           <option value="final">Show final grades</option>
           <option value="ai">Show AI-use scores</option>
         </select>
-        <span className="muted small">Click any cell to open, grade or edit that student's work.</span>
+        <span className="muted small">Click any cell to open, grade or edit that student's work. Tick students to act on several at once.</span>
       </div>
+      {picked.length > 0 && <BulkBar classId={classId} studentIds={picked} assignments={data.assignments} onDone={reload} onClear={() => setPicked([])} />}
       <div className="table-wrap">
         <table className="gradebook">
           <thead>
             <tr>
-              <th className="sticky-col">Student</th>
+              <th className="sticky-col">
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all students"
+                    checked={students.length > 0 && students.every((s) => picked.includes(s.id))}
+                    onChange={(e) => setPicked(e.target.checked ? students.map((s) => s.id) : [])}
+                  />
+                  Student
+                </label>
+              </th>
               <th>Average</th>
               {data.assignments.map((a) => (
                 <th key={a.id} title={a.title}>
@@ -421,6 +436,13 @@ function Gradebook({ classId }: { classId: string }) {
               return (
                 <tr key={s.id}>
                   <td className="sticky-col">
+                    <input
+                      type="checkbox"
+                      className="row-pick"
+                      aria-label={`Select ${s.name}`}
+                      checked={picked.includes(s.id)}
+                      onChange={(e) => setPicked((p) => (e.target.checked ? [...p, s.id] : p.filter((x) => x !== s.id)))}
+                    />
                     <a href={`#/class/${classId}/student/${s.id}`}>{s.name}</a>
                     {s.group && <span className="muted small"> · {s.group}</span>}
                   </td>
@@ -533,6 +555,63 @@ function StudentsTab({ k, reload }: { k: ClassDetail; reload: () => void }) {
           </tbody>
         </table>
       )}
+    </div>
+  );
+}
+
+/** Acts on several students at once: extend, excuse or remind about one assignment. */
+function BulkBar({ classId, studentIds, assignments, onDone, onClear }: { classId: string; studentIds: string[]; assignments: { id: string; title: string }[]; onDone: () => void; onClear: () => void }) {
+  const [aid, setAid] = useState(assignments[assignments.length - 1]?.id ?? '');
+  const [due, setDue] = useState('');
+  const [msg, setMsg] = useState('');
+  const [done, setDone] = useState<string | null>(null);
+  const a = useAction();
+  const run = (action: string, extra: Record<string, unknown>, label: string) =>
+    a.run(async () => {
+      const r = await api<{ done: number }>('POST', `/classes/${classId}/bulk`, { action, assignmentId: aid, studentIds, ...extra });
+      setDone(`${label} for ${r.done} student${r.done === 1 ? '' : 's'}.`);
+      onDone();
+    });
+  return (
+    <div className="card bulk-bar">
+      <div className="row wrap">
+        <strong>{studentIds.length} selected</strong>
+        <button className="link" onClick={onClear}>
+          Clear
+        </button>
+        <select className="auto" value={aid} onChange={(e) => (setAid(e.target.value), setDone(null))} aria-label="Assignment">
+          {assignments.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.title}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="bulk-actions">
+        <div className="bulk-group">
+          <span className="muted small">New due date</span>
+          <div className="row tight">
+            <input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} aria-label="New due date" />
+            <button disabled={!due || a.busy} onClick={() => run('extend', { dueAt: new Date(due).toISOString() }, 'Extended')}>
+              Extend
+            </button>
+            <button disabled={a.busy} onClick={() => run('excuse', {}, 'Excused')}>
+              Excuse
+            </button>
+          </div>
+        </div>
+        <div className="bulk-group grow">
+          <span className="muted small">Reminder</span>
+          <div className="row tight">
+            <input className="grow" placeholder="Message (optional)" value={msg} onChange={(e) => setMsg(e.target.value)} />
+            <button disabled={a.busy} onClick={() => run('remind', { message: msg }, 'Reminder sent')}>
+              Send reminder
+            </button>
+          </div>
+        </div>
+      </div>
+      {done && <div className="alert bulk-done">{done}</div>}
+      <Err msg={a.error} />
     </div>
   );
 }

@@ -103,6 +103,28 @@ export function migrateClassroom(db: Db): void {
       db.userVersion = 6;
     });
   }
+  if (db.userVersion < 7) {
+    db.tx(() => {
+      db.exec(`
+        -- The school's shared assignment library: snapshots teachers share for colleagues to copy.
+        CREATE TABLE library_items (
+          id TEXT PRIMARY KEY,
+          school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+          author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          subject TEXT NOT NULL DEFAULT '',
+          note TEXT NOT NULL DEFAULT '',
+          codes TEXT NOT NULL DEFAULT '[]',
+          payload TEXT NOT NULL,
+          uses INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX library_school ON library_items(school_id, created_at);
+      `);
+      db.userVersion = 7;
+    });
+  }
 }
 
 function migrateV1(db: Db): void {

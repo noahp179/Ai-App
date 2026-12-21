@@ -673,6 +673,34 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   db.run('UPDATE classes SET curriculum_id = ? WHERE id = ?', [course['MATH10-SAMPLE'], math]);
   db.run('UPDATE classes SET curriculum_id = ? WHERE id IN (?, ?)', [course['SCI10-SAMPLE'], bio, chem]);
 
+  // The school library: work colleagues have shared. Mr. Okafor teaches the other Grade 10 sections.
+  const okafor = randomUUID();
+  db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at) VALUES (?, ?, 'okafor@demo.teachaid', 'Mr. Okafor', 'teacher', ?, ?)", [okafor, school, hash, t0]);
+  const share = (title: string, author: string, note: string, uses: number, newTitle?: string) => {
+    const a = db.get<Record<string, unknown>>('SELECT a.*, k.subject FROM assignments a JOIN classes k ON k.id = a.class_id WHERE a.title = ? LIMIT 1', [title]);
+    if (!a) return;
+    const questions = JSON.parse(a.questions as string) as Question[];
+    const payload = { instructions: a.instructions, materials: a.materials, questions, aiMode: a.ai_mode, aiMaxMessages: a.ai_max_messages, aiBlockedTopics: a.ai_blocked_topics, aiWeight: a.ai_weight, timeLimitMin: a.time_limit_min, showThinking: !!a.show_thinking };
+    db.run('INSERT INTO library_items (id, school_id, author_id, title, kind, subject, note, codes, payload, uses, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+      randomUUID(),
+      school,
+      author,
+      newTitle ?? title,
+      String(a.kind),
+      String(a.subject),
+      note,
+      JSON.stringify([...new Set(questions.flatMap((q) => q.skills ?? []))]),
+      JSON.stringify(payload),
+      uses,
+      iso(NOW - (2 + uses) * D),
+    ]);
+  };
+  share('Linear systems homework', teacher, 'Show-your-thinking on. Q4 is a good word problem.', 4);
+  share('Unit 2 test: linear relations', okafor, 'Closed test, 30 minutes. Worked well for both of my sections.', 7, 'Linear relations unit test');
+  share('Lab report: leaf disks', okafor, 'Pairs well with the leaf disk lab. Written answers are graded with the rubric.', 3);
+  share('Cells and organelles', teacher, '', 2);
+  share('Balancing equations practice', okafor, 'Short and quick. Good warm-up before the moles unit.', 5);
+
   // A scheduled draft, and drafts ready for the auto-scheduler.
   const mathDraft = (title: string, qs: QSpec[], publishIn: number | null, dueIn: number | null) => {
     const id = randomUUID();

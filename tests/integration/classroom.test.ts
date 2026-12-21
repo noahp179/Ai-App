@@ -578,3 +578,100 @@ describe('show your thinking, writing activity, integrity checks, AI judge and p
     }
   });
 });
+
+describe('teacher time savers: grading assistant, bulk actions, library and unit planner', () => {
+  const sid = async (token: string) => ((await call('GET', '/me', token)) as { id: string }).id;
+
+  it('suggests grades and feedback for written answers and releases them in one go', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, {
+      title: 'Explain it',
+      kind: 'homework',
+      questions: [{ id: 'w1', type: 'long', prompt: 'Explain photosynthesis.', answer: 'light energy, chloroplast, glucose', points: 4 }],
+      aiMode: 'off',
+      publish: true,
+    })) as { id: string };
+    for (const [tok, ans] of [
+      [s1, 'Plants capture light energy in the chloroplast and use it to make glucose from carbon dioxide and water.'],
+      [s2, 'It is how plants eat.'],
+    ] as const) {
+      await call('POST', `/assignments/${aid}/start`, tok);
+      await call('POST', `/assignments/${aid}/submit`, tok, { answers: { w1: ans } });
+    }
+    type Sug = { name: string; submissionId: string; questionId: string; earned: number; max: number; feedback: string };
+    const sug = (await call('GET', `/assignments/${aid}/suggestions`, t)) as Sug[];
+    expect(sug.map((x) => x.name).sort()).toEqual(['Ava', 'Liam']);
+    const ava = sug.find((x) => x.name === 'Ava')!;
+    const liam = sug.find((x) => x.name === 'Liam')!;
+    expect(ava.earned).toBe(4);
+    expect(liam.earned).toBeLessThan(2);
+    expect(liam.feedback).toMatch(/"light energy"/);
+    const r = (await call('POST', `/assignments/${aid}/suggestions/accept`, t, { items: [ava, { ...liam, earned: 1.5, feedback: 'Say where it happens and what it makes.' }] })) as { graded: number };
+    expect(r.graded).toBe(2);
+    const g = ((await call('GET', `/assignments/${aid}`, s2)) as { grade: { status: string; workScore: number; workDetail: { note: string }[]; teacherComment: string } }).grade;
+    expect(g.status).toBe('reviewed');
+    expect(g.workScore).toBe(1.5);
+    expect(g.workDetail[0]!.note).toBe('Say where it happens and what it makes.');
+    expect((await call('GET', `/assignments/${aid}/suggestions`, t)) as Sug[]).toHaveLength(0);
+  });
+
+  it('extends, excuses and reminds many students at once', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'HW', kind: 'homework', questions: [QUESTIONS[0]], aiMode: 'hints', dueAt: new Date(clock.getTime() + 864e5).toISOString(), publish: true })) as { id: string };
+    const ids = [await sid(s1), await sid(s2)];
+    const due = new Date(clock.getTime() + 5 * 864e5).toISOString();
+    expect(((await call('POST', `/classes/${classId}/bulk`, t, { action: 'extend', assignmentId: aid, studentIds: ids, dueAt: due })) as { done: number }).done).toBe(2);
+    expect(((await call('GET', `/assignments/${aid}/students/${ids[0]}/work`, t)) as { target: { dueAt: string } }).target.dueAt).toBe(due);
+    await call('POST', `/classes/${classId}/bulk`, t, { action: 'remind', assignmentId: aid, studentIds: [ids[1]], message: 'Bring it Monday' });
+    const notes = (await call('GET', '/notifications', s2)) as { items: { title: string; body: string }[] };
+    expect(notes.items[0]).toMatchObject({ title: 'Reminder from Ms. T: HW', body: 'Bring it Monday' });
+    await call('POST', `/classes/${classId}/bulk`, t, { action: 'excuse', assignmentId: aid, studentIds: [ids[0]] });
+    const book = (await call('GET', `/classes/${classId}/gradebook`, t)) as { cells: Record<string, Record<string, { state: string }>> };
+    expect(book.cells[ids[0]!]![aid]!.state).toBe('excused');
+    await expect(call('POST', `/classes/${classId}/bulk`, s1, { action: 'excuse', assignmentId: aid, studentIds: ids })).rejects.toThrow();
+  });
+
+  it('shares assignments to the school library and copies them into another class', async () => {
+    const { t, classId, teacherCode } = await setup();
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Photosynthesis', kind: 'homework', questions: QUESTIONS, aiMode: 'hints', showThinking: true, publish: true })) as { id: string };
+    await call('POST', `/assignments/${aid}/share`, t, { note: 'Good warm-up' });
+    const t2 = ((await call('POST', '/signup/teacher', null, { teacherCode, name: 'Mr. B', email: 'b@x.test', password: 'password1' })) as { token: string }).token;
+    const { id: class2 } = (await call('POST', '/classes', t2, { name: 'Bio B', subject: 'Science' })) as { id: string };
+    const lib = (await call('GET', '/library?q=photo', t2)) as { id: string; title: string; questionCount: number; authorName: string; showThinking: boolean }[];
+    expect(lib).toHaveLength(1);
+    expect(lib[0]).toMatchObject({ title: 'Photosynthesis', questionCount: 3, authorName: 'Ms. T', showThinking: true });
+    const copy = (await call('POST', `/library/${lib[0]!.id}/copy`, t2, { classId: class2 })) as { id: string };
+    const a = (await call('GET', `/assignments/${copy.id}`, t2)) as { status: string; classId: string; questions: Question[]; showThinking: boolean };
+    expect(a).toMatchObject({ status: 'draft', classId: class2, showThinking: true });
+    expect(a.questions.map((q) => q.prompt)).toEqual(QUESTIONS.map((q) => q.prompt));
+    expect(((await call('GET', '/library', t)) as { uses: number }[])[0]!.uses).toBe(1);
+    expect(((await call('GET', '/notifications', t)) as { items: { title: string }[] }).items[0]!.title).toBe('Mr. B used your homework');
+    await expect(call('POST', `/library/${lib[0]!.id}/copy`, t2, { classId })).rejects.toThrow(/not your class/);
+    await expect(call('DELETE', `/library/${lib[0]!.id}`, t2)).rejects.toThrow(/Only the teacher/);
+    await call('DELETE', `/library/${lib[0]!.id}`, t);
+    expect((await call('GET', '/library', t2)) as unknown[]).toHaveLength(0);
+  });
+
+  it('plans a unit: homework spread over school days, then a test on the calendar', async () => {
+    const { t, classId } = await setup();
+    const math = ((await call('GET', '/curricula', t)) as { id: string; code: string }[]).find((c) => c.code === 'MATH10-SAMPLE')!;
+    await call('PUT', `/classes/${classId}/curriculum`, t, { curriculumId: math.id });
+    const body = { codes: ['B1.1', 'B1.2', 'B1.3', 'B1.4'], title: 'Unit 3: Quadratics', from: '2026-12-22', to: '2027-01-15', tz: 0 };
+    const pre = (await call('POST', `/classes/${classId}/unit-plan`, t, body)) as { items: { title: string; kind: string; dueDate: string }[] };
+    expect(pre.items.map((i) => i.kind)).toEqual(['homework', 'homework', 'test']);
+    const dates = pre.items.map((i) => i.dueDate);
+    expect([...dates].sort()).toEqual(dates);
+    expect(dates.every((d) => ![0, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay()))).toBe(true);
+    const made = (await call('POST', `/classes/${classId}/unit-plan`, t, { ...body, apply: true })) as { plan: { id: string; kind: string; dueAt: string; publishAt: string }[] };
+    expect(made.plan).toHaveLength(3);
+    for (const p of made.plan) {
+      const a = (await call('GET', `/assignments/${p.id}`, t)) as { status: string; dueAt: string; publishAt: string; questions: Question[] };
+      // Work whose posting time has already passed goes out straight away; the rest waits as a scheduled draft.
+      expect(a.status).toBe(p.publishAt <= clock.toISOString() ? 'published' : 'draft');
+      expect(p.publishAt < a.dueAt).toBe(true);
+      expect(a.questions.length).toBeGreaterThanOrEqual(p.kind === 'test' ? 4 : 4);
+    }
+    const cal = (await call('GET', '/calendar?from=2026-12-20T00:00:00Z&to=2027-01-20T00:00:00Z', t)) as { type: string; title: string }[];
+    expect(cal.some((i) => i.title === 'Unit 3: Quadratics: unit test' && i.type === 'event')).toBe(true);
+  });
+});

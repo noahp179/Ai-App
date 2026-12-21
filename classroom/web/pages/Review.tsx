@@ -3,6 +3,7 @@ import { AI_MODE_LABELS, type Assignment, type GradeView } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
 import { Badge, Empty, Err, pct, tone, useAction } from '../ui';
 import { InsightsCard } from './Learning';
+import { GradingAssistant, ShareButton } from './TeacherTools';
 
 interface SubRow {
   studentId: string;
@@ -34,6 +35,7 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
           </div>
         </div>
         <div className="row">
+          <ShareButton assignmentId={x.id} />
           <button onClick={() => go(`assignment/${x.id}/edit`)}>Edit</button>
           {x.status === 'draft' && (
             <button className="primary" onClick={() => act.run(async () => (await api('POST', `/assignments/${x.id}/publish`), a.reload(), subs.reload()))}>
@@ -63,6 +65,7 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
               <div className="mid-num">{aiAvg === null ? '–' : Math.round(aiAvg)}</div>
             </div>
           </div>
+          <GradingAssistant assignmentId={x.id} waiting={(subs.data ?? []).filter((s) => s.grade?.needsReview && s.grade.status !== 'reviewed').length} onDone={() => subs.reload()} />
           <InsightsCard assignmentId={x.id} classId={x.classId} />
           <table>
             <thead>
