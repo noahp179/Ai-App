@@ -642,3 +642,43 @@ svg.trend { width: 100%; height: auto; margin: var(--space-2) 0; }
 .acc-scope { margin: var(--space-2) 0 var(--space-3); }
 .acc-grid { margin-bottom: var(--space-3); }
 .acc-checks { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-3); }
+
+/* ---------- round 9: tutor style, essay coach, replay, misconceptions, quality, adaptive ---------- */
+.tutor-style { display: flex; flex-direction: column; gap: 12px; }
+.style-picks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.style-pick { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; line-height: 1.4; text-align: left; padding: 12px 14px; height: auto; white-space: normal; }
+.style-pick.active { border-color: var(--accent); background: var(--accent-soft, #eef2ff); box-shadow: inset 0 0 0 1px var(--accent); }
+.essay-coach { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.essay-feedback { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px; background: #f8fafc; border: 1px solid var(--line, #e5e7eb); }
+.essay-comment { display: grid; grid-template-columns: 90px 1fr; gap: 10px; align-items: baseline; }
+.essay-comment.next { border-top: 1px dashed var(--line, #e5e7eb); padding-top: 8px; }
+.replay { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px; background: #f8fafc; border: 1px solid var(--line, #e5e7eb); }
+.replay input[type='range'] { width: 100%; }
+.replay-text { white-space: pre-wrap; background: #fff; border: 1px solid var(--line, #e5e7eb); border-radius: 8px; padding: 10px 12px; min-height: 60px; }
+.misconception { border: 1px solid var(--line, #e5e7eb); border-radius: 10px; margin-top: 10px; overflow: hidden; }
+.misconception-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; text-align: left; border: 0; border-radius: 0; background: #fff; padding: 12px 14px; height: auto; white-space: normal; }
+.misconception-body { padding: 4px 14px 14px; display: flex; flex-direction: column; gap: 8px; }
+.mini-lesson { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.exit-ticket { align-items: center; }
+.exit-ticket select { max-width: 360px; }
+.quality-weeks { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.quality-weeks .stat { min-width: 150px; margin: 0; }
+.quality-item { border: 1px solid var(--line, #e5e7eb); border-radius: 10px; padding: 12px 14px; margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.quality-item.flagged { border-color: #f59e0b; background: #fffbeb; }
+.quality-item .bubble { max-width: none; }
+.quality-item .issues { margin: 0; padding-left: 20px; color: #92400e; }
+.adaptive-skills { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.adaptive-skill { display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: left; height: auto; white-space: normal; padding: 10px 14px; }
+.level-track { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+.level { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line, #e5e7eb); background: #fff; }
+.level.done { background: #f0fdf4; border-color: #bbf7d0; }
+.level.current { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft, #eef2ff); }
+.level-n { width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: #e5e7eb; font-weight: 600; font-size: 13px; flex: none; }
+.level.current .level-n { background: var(--accent); color: #fff; }
+.level.done .level-n { background: #16a34a; color: #fff; }
+.history { display: inline-flex; gap: 4px; margin-left: 8px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.dot.good { background: #16a34a; }
+.dot.bad { background: #dc2626; }
+.result.good { border-color: #bbf7d0; background: #f0fdf4; }
+.result.bad { border-color: #fecaca; background: #fef2f2; }

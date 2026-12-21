@@ -10,6 +10,7 @@ import { Stream } from './Stream';
 import { ClassSkillsTab } from './Learning';
 import { UnitPlannerTab } from './TeacherTools';
 import { AttendanceTab, LessonsTab, SubTodayTab, TeachersCard } from './Daily';
+import { TutorStyleCard } from './Tutoring';
 import { AccommodationList, describeAcc, useClassAccommodations } from './Supports';
 
 interface ClassDetail {
@@ -90,7 +91,12 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
       {tab === 'stream' && <Stream classId={classId} canPost />}
       {tab === 'assignments' && <AssignmentsTab classId={classId} />}
       {tab === 'auto' && <RulesTab classId={classId} />}
-      {tab === 'live' && <LiveTab classId={classId} initial={extra ?? null} />}
+      {tab === 'live' && (
+        <>
+          <TutorStyleCard classId={classId} />
+          <LiveTab classId={classId} initial={extra ?? null} />
+        </>
+      )}
       {tab === 'grades' && <Gradebook classId={classId} />}
       {tab === 'marks' && <MarksTab classId={classId} />}
       {tab === 'skills' && <ClassSkillsTab classId={classId} />}

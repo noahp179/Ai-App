@@ -422,6 +422,61 @@ export function migrateClassroom(db: Db): void {
       db.userVersion = 12;
     });
   }
+  if (db.userVersion < 13) {
+    db.tx(() => {
+      db.exec(`
+        ALTER TABLE classes ADD COLUMN tutor_style TEXT NOT NULL DEFAULT 'encouraging';
+        ALTER TABLE classes ADD COLUMN tutor_rules TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE assignments ADD COLUMN exit_ticket INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE draft_snapshots (
+          id TEXT PRIMARY KEY,
+          assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          question_id TEXT NOT NULL,
+          text TEXT NOT NULL,
+          at TEXT NOT NULL
+        );
+        CREATE INDEX draft_snapshots_by_work ON draft_snapshots(assignment_id, student_id, question_id, at);
+        CREATE TABLE essay_feedback (
+          id TEXT PRIMARY KEY,
+          assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          question_id TEXT NOT NULL,
+          words INTEGER NOT NULL,
+          comments TEXT NOT NULL,
+          at TEXT NOT NULL
+        );
+        CREATE TABLE quality_reports (
+          id TEXT PRIMARY KEY,
+          school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+          week_of TEXT NOT NULL,
+          reviewer TEXT NOT NULL,
+          reviewed INTEGER NOT NULL,
+          flagged INTEGER NOT NULL,
+          items TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          UNIQUE (school_id, week_of)
+        );
+        CREATE TABLE adaptive_runs (
+          id TEXT PRIMARY KEY,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+          code TEXT NOT NULL,
+          level INTEGER NOT NULL DEFAULT 1,
+          streak INTEGER NOT NULL DEFAULT 0,
+          best INTEGER NOT NULL DEFAULT 1,
+          right_count INTEGER NOT NULL DEFAULT 0,
+          total INTEGER NOT NULL DEFAULT 0,
+          question TEXT,
+          history TEXT NOT NULL DEFAULT '[]',
+          started_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          UNIQUE (student_id, class_id, code)
+        );
+      `);
+      db.userVersion = 13;
+    });
+  }
 }
 
 function migrateV1(db: Db): void {

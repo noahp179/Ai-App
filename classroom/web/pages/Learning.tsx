@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { AssignmentInsights, ClassSkillRow, CurriculumView, ExpectationView, IntegrityView, LearningMap, ProgressView, SkillView } from '../../shared';
 import { api, fmtDate, go, useLoad } from '../api';
+import { ExitTicketButton, MisconceptionsCard } from './Tutoring';
 import { Badge, Empty, Err, Field, pct, tone, useAction } from '../ui';
 
 const level = (m: number) => (m >= 80 ? 'Strong' : m >= 60 ? 'Getting there' : 'Needs work');
@@ -151,6 +152,12 @@ export function ClassSkillsTab({ classId }: { classId: string }) {
       ) : (
         <>
           <WeakSpots classId={classId} skills={x.skills} />
+          <MisconceptionsCard classId={classId} />
+          <section className="card">
+            <h3 className="no-margin">Exit ticket</h3>
+            <p className="muted small">End the lesson with two quick questions on one skill. Results show up as students finish.</p>
+            <ExitTicketButton classId={classId} label="Send exit ticket" />
+          </section>
           <div className="row between">
             <p className="muted small">
               Average mastery across {x.students} students. Tick expectations and the co-pilot drafts an assignment for them.

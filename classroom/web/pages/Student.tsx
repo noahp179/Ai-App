@@ -6,6 +6,7 @@ import { TutorPanel } from './Chat';
 import { StudentMap } from './Learning';
 import { Stream } from './Stream';
 import { insertAt, MathKeys, PhotoWork } from './StudyTools';
+import { EssayCoach } from './Tutoring';
 import { GroupsTab } from './Study';
 
 interface WorkItem {
@@ -276,7 +277,10 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
                       ))}
                     </div>
                   ) : q.type === 'long' ? (
-                    <textarea rows={6} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste(q.id)} onKeyDown={onKey(q.id)} onChange={(e) => edit(q.id, e.target.value)} />
+                    <>
+                      <textarea rows={6} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste(q.id)} onKeyDown={onKey(q.id)} onChange={(e) => edit(q.id, e.target.value)} />
+                      {!submitted && data.aiMode !== 'off' && <EssayCoach assignmentId={assignmentId} questionId={q.id} text={answers[q.id] ?? ''} disabled={!started} />}
+                    </>
                   ) : (
                     <input inputMode={q.type === 'numeric' ? 'decimal' : 'text'} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste(q.id)} onKeyDown={onKey(q.id)} onChange={(e) => edit(q.id, e.target.value)} {...track(q.id, q.id)} />
                   )}

@@ -1,6 +1,7 @@
 // The AI gateway: every student message passes through here. It applies the
 // assignment's policy, calls the school's AI provider (or the built-in demo
 // tutor), checks the reply for leaked answers, and returns flags for the log.
+import { stylePrompt } from './coach';
 import { adapterFor } from '../../src/core/ai/registry';
 import type { ChatTurn } from '../../src/core/ai/types';
 import type { ProviderKind } from '../../src/shared/types';
@@ -64,6 +65,7 @@ export function systemPrompt(p: AiPolicy): string {
   if (p.instructions) parts.push(`Assignment instructions and the assigned questions (do NOT solve these):\n${p.instructions}`);
   if (p.materials) parts.push(`Only use these class materials as your source. If something is not covered, say so and suggest asking the teacher:\n<materials>\n${p.materials}\n</materials>`);
   if (p.blockedTopics.length) parts.push(`Do not discuss these topics: ${p.blockedTopics.join(', ')}.`);
+  parts.push(stylePrompt(p.style, p.rules));
   return parts.join('\n\n');
 }
 

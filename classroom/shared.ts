@@ -137,6 +137,9 @@ export interface AiPolicy {
   materials: string;
   instructions: string;
   title: string;
+  /** The class's tutor style and the teacher's rules, read live from the class. */
+  style?: 'encouraging' | 'strict' | 'coach';
+  rules?: string[];
 }
 
 export interface Me {

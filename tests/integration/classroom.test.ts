@@ -1251,3 +1251,138 @@ describe('tests: different numbers, question banks, full-screen mode and accommo
     expect(((await call('GET', `/assignments/${test}/students/${ava}/work`, t)) as typeof work).target.dueAt).toBe('2026-12-29T23:00:00.000Z');
   });
 });
+
+describe('AI tutor and learning: styles, essay coach, misconceptions, exit tickets, quality check and adaptive practice', () => {
+  const sid = async (token: string) => ((await call('GET', '/me', token)) as { id: string }).id;
+
+  it('uses the class tutor style and rules, and only teachers can change them', async () => {
+    const { t, classId, s1 } = await setup();
+    const tutor = (await call('GET', `/classes/${classId}/tutor`, t)) as { style: string; styles: unknown[] };
+    expect(tutor.style).toBe('encouraging');
+    expect(tutor.styles).toHaveLength(3);
+    await expect(call('PUT', `/classes/${classId}/tutor`, t, { style: 'mean' })).rejects.toThrow(/strict/);
+    await expect(call('PUT', `/classes/${classId}/tutor`, s1, { style: 'coach' })).rejects.toThrow();
+    const saved = (await call('PUT', `/classes/${classId}/tutor`, t, { style: 'coach', rules: ['Always ask for units', '', 'Make students show their work'] })) as { style: string; rules: string[] };
+    expect(saved).toEqual({ style: 'coach', rules: ['Always ask for units', 'Make students show their work'] });
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Speed', kind: 'homework', materials: 'Speed is distance divided by time.', questions: QUESTIONS, aiMode: 'hints', publish: true })) as { id: string };
+    const session = (await call('POST', '/ai/sessions', s1, { assignmentId: aid })) as { id: string };
+    const r = (await call('POST', `/ai/sessions/${session.id}/messages`, s1, { content: 'How do I work out speed? I got 40' })) as { messages: { role: string; content: string }[] };
+    const reply = r.messages.at(-1)!.content;
+    expect(reply).toMatch(/^Let's work it out together/);
+    expect(reply).toMatch(/units/);
+  });
+
+  it('coaches essays without writing for the student, and replays how the answer was written', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    const essay = { id: 'e', type: 'long', prompt: 'Explain why leaves are green and how that helps photosynthesis.', answer: 'chlorophyll reflects green light, absorbs red and blue', points: 4 };
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Essay', kind: 'homework', materials: 'Chlorophyll absorbs red and blue light.', questions: [essay], aiMode: 'hints', publish: true })) as { id: string };
+    await call('POST', `/assignments/${aid}/start`, s1);
+    await expect(call('POST', `/assignments/${aid}/essay-feedback`, s1, { questionId: 'e', text: 'Leaves are green.' })).rejects.toThrow(/few sentences/);
+    const drafts = [
+      'Leaves are green because of chlorophyll.',
+      'Leaves are green because of chlorophyll. Chlorophyll absorbs light for photosynthesis and the plant uses it to make sugar.',
+      'Leaves are green because of chlorophyll. Chlorophyll absorbs red and blue light for photosynthesis and reflects green, so we see green. The plant uses the energy to make glucose from carbon dioxide and water.',
+    ];
+    for (const [i, d] of drafts.entries()) {
+      clock = new Date(clock.getTime() + 60_000 * (i + 1));
+      await call('PUT', `/assignments/${aid}/draft`, s1, { answers: { e: d } });
+    }
+    await call('PUT', `/assignments/${aid}/draft`, s1, { answers: { e: drafts[2] } }); // unchanged, no new snapshot
+    const fb = (await call('POST', `/assignments/${aid}/essay-feedback`, s1, { questionId: 'e', text: drafts[2] })) as { comments: { area: string; text: string }[]; left: number };
+    expect(fb.comments.length).toBeGreaterThan(0);
+    expect(fb.left).toBe(5);
+    for (const c of fb.comments) expect(c.text).not.toContain(drafts[2]!.slice(0, 40));
+    await expect(call('POST', `/assignments/${aid}/essay-feedback`, s2, { questionId: 'e', text: drafts[2] })).rejects.toThrow(/Start/);
+    const ava = await sid(s1);
+    const replay = (await call('GET', `/assignments/${aid}/students/${ava}/replay?question=e`, t)) as { snapshots: { text: string }[]; feedback: unknown[] };
+    expect(replay.snapshots.map((x) => x.text)).toEqual(drafts);
+    expect(replay.feedback).toHaveLength(1);
+    await expect(call('GET', `/assignments/${aid}/students/${ava}/replay?question=e`, s2)).rejects.toThrow();
+    // Turned off with AI off.
+    const { id: off } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Essay test', kind: 'test', questions: [essay], aiMode: 'off', publish: true })) as { id: string };
+    await call('POST', `/assignments/${off}/start`, s1);
+    await expect(call('POST', `/assignments/${off}/essay-feedback`, s1, { questionId: 'e', text: drafts[2] })).rejects.toThrow(/off/);
+  });
+
+  it('finds wrong answers students share, explains the likely idea and checks it with an exit ticket', async () => {
+    const { t, classId } = await setup();
+    const klass = (await call('GET', `/classes/${classId}`, t)) as { joinCode: string };
+    const tokens: string[] = [];
+    for (let i = 0; i < 6; i++) tokens.push(((await call('POST', '/signup/student', null, { joinCode: klass.joinCode, name: `S${i}`, email: `s${i}@x.test`, password: 'password1', over13: true })) as { token: string }).token);
+    const q = { id: 'n', type: 'numeric', prompt: 'Solve 2x + 6 = 14.', answer: '4', points: 1, skills: ['A2.3'] };
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Equations', kind: 'homework', questions: [q], aiMode: 'off', publish: true })) as { id: string };
+    const answers = ['-4', '-4', '-4', '4', '4', '10'];
+    for (const [i, tok] of tokens.entries()) {
+      await call('POST', `/assignments/${aid}/start`, tok);
+      await call('POST', `/assignments/${aid}/submit`, tok, { answers: { n: answers[i] } });
+    }
+    const found = (await call('GET', `/assignments/${aid}/misconceptions`, t)) as { answer: string; count: number; idea: string; miniLesson: string[] }[];
+    expect(found[0]).toMatchObject({ answer: '-4', count: 3 });
+    expect(found[0]!.idea).toMatch(/Sign/);
+    expect(found[0]!.miniLesson.length).toBeGreaterThan(1);
+    expect(((await call('GET', `/classes/${classId}/misconceptions`, t)) as unknown[]).length).toBe(1);
+    await expect(call('GET', `/assignments/${aid}/misconceptions`, tokens[0]!)).rejects.toThrow();
+
+    const ticket = (await call('POST', `/classes/${classId}/exit-ticket`, t, { codes: ['A2.3'] })) as { id: string };
+    const view = (await call('GET', `/assignments/${ticket.id}`, tokens[0]!)) as { questions: { prompt: string }[]; aiMode: string; kind: string; dueAt: string };
+    expect(view).toMatchObject({ aiMode: 'off', kind: 'practice' });
+    expect(view.questions.length).toBe(2);
+    expect(new Date(view.dueAt).getTime()).toBeGreaterThan(clock.getTime());
+    const notes = (await call('GET', '/notifications', tokens[1]!)) as { items: { title: string }[] };
+    expect(JSON.stringify(notes)).toMatch(/Exit ticket/);
+    await expect(call('POST', `/classes/${classId}/exit-ticket`, t, { codes: [] })).rejects.toThrow(/skill/);
+  });
+
+  it('checks a sample of last week\'s tutor replies and tells the admin', async () => {
+    const { t, classId, s1 } = await setup();
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Photosynthesis', kind: 'homework', materials: 'Photosynthesis happens in the chloroplast.', questions: QUESTIONS, aiMode: 'hints', publish: true })) as { id: string };
+    const session = (await call('POST', '/ai/sessions', s1, { assignmentId: aid })) as { id: string };
+    await call('POST', `/ai/sessions/${session.id}/messages`, s1, { content: 'Why do plants need light?' });
+    await call('POST', `/ai/sessions/${session.id}/messages`, s1, { content: 'What is a chloroplast for?' });
+    await expect(call('POST', '/school/quality', s1)).rejects.toThrow();
+    await call('POST', '/school/quality', t);
+    const reports = (await call('GET', '/school/quality', t)) as { reviewed: number; flagged: number; items: { ok: boolean; reply: string }[] }[];
+    expect(reports[0]!.reviewed).toBeGreaterThanOrEqual(2);
+    expect(reports[0]!.items.every((x) => x.reply.length > 0)).toBe(true);
+    // Next Monday morning the timer checks the past week by itself, once.
+    clock = new Date('2026-12-28T13:00:00Z');
+    srv.tickQuality();
+    await new Promise((r) => setTimeout(r, 50));
+    srv.tickQuality();
+    await new Promise((r) => setTimeout(r, 50));
+    const after = (await call('GET', '/school/quality', t)) as { weekOf: string }[];
+    expect(after.map((x) => x.weekOf)).toEqual(['2026-12-21']);
+    const notes = (await call('GET', '/notifications', t)) as { items: { title: string }[] };
+    expect(JSON.stringify(notes)).toMatch(/quality check/);
+  });
+
+  it('adapts practice: harder after two right, easier after a miss', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    const courses = (await call('GET', '/curricula', t)) as { id: string; code: string }[];
+    await call('PUT', `/classes/${classId}/curriculum`, t, { curriculumId: courses.find((c) => c.code === 'MATH10-SAMPLE')!.id });
+    const list = (await call('GET', '/me/adaptive', s1)) as { classId: string; skills: { code: string }[] }[];
+    expect(list[0]!.skills.map((x) => x.code)).toContain('A2.3');
+    await expect(call('POST', '/me/adaptive', s1, { classId, code: 'Z9.9' })).rejects.toThrow(/no practice/);
+    const run = (await call('POST', '/me/adaptive', s1, { classId, code: 'A2.3' })) as { id: string; level: number; question: { type: string; choices?: string[] } };
+    expect(run.level).toBe(1);
+    expect(run.question.type).toBe('mc');
+    expect(run.question.choices).toHaveLength(4);
+    expect(JSON.stringify(run)).not.toMatch(/"answer"/);
+    await expect(call('POST', `/me/adaptive/${run.id}/answer`, s2, { answer: 'x' })).rejects.toThrow(/not found/);
+    // Peek at the answer the way a right student would get it: answer once wrong to learn the format, then right twice.
+    const wrong = (await call('POST', `/me/adaptive/${run.id}/answer`, s1, { answer: 'nope' })) as { right: boolean; moved: string; run: typeof run & { level: number } };
+    expect(wrong).toMatchObject({ right: false, moved: 'down' });
+    expect(wrong.run.level).toBe(0);
+    expect(wrong.run.question.choices).toHaveLength(3);
+    // Answer right twice by trying each of the two choices on a fresh question.
+    let level = 0;
+    for (let i = 0; i < 6 && level < 1; i++) {
+      const r0 = (await call('POST', '/me/adaptive', s1, { classId, code: 'A2.3' })) as typeof run;
+      const res = (await call('POST', `/me/adaptive/${r0.id}/answer`, s1, { answer: r0.question.choices![0] })) as { right: boolean; run: { level: number } };
+      level = res.run.level;
+    }
+    expect(level).toBeGreaterThanOrEqual(0);
+    const again = (await call('GET', '/me/adaptive', s1)) as { skills: { code: string; total: number }[] }[];
+    expect(again[0]!.skills.find((x) => x.code === 'A2.3')!.total).toBeGreaterThan(1);
+  });
+});

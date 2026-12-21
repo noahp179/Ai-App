@@ -97,3 +97,19 @@ export function demoPractice(message: string, seed: string): string | null {
   if (!q) return null;
   return `Here's one to try:\n\n**${q.prompt}**\n\nWork it out on paper, then tell me your first step and what you got. Want an easier or harder one after?`;
 }
+
+/** The instant (ISO, UTC) of a wall-clock time like 2026-12-21T23:59 in a time zone. */
+export function zonedToUtc(local: string, tz: string): string {
+  const guess = Date.parse(`${local}:00Z`);
+  const shown = (t: number) => {
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+        .formatToParts(new Date(t))
+        .map((x) => [x.type, x.value]),
+    );
+    return Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00Z`);
+  };
+  let t = guess - (shown(guess) - guess);
+  t -= shown(t) - guess;
+  return new Date(t).toISOString();
+}

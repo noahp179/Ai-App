@@ -4,6 +4,7 @@ import { api, fmtDate, go, useEvents, useLoad } from '../api';
 import { Badge, Empty, Err, pct, tone, useAction } from '../ui';
 import { InsightsCard } from './Learning';
 import { GradingAssistant, ShareButton } from './TeacherTools';
+import { MisconceptionsCard } from './Tutoring';
 import { useFocusCounts } from './Supports';
 
 interface SubRow {
@@ -69,6 +70,7 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
           </div>
           <GradingAssistant assignmentId={x.id} waiting={(subs.data ?? []).filter((s) => s.grade?.needsReview && s.grade.status !== 'reviewed').length} onDone={() => subs.reload()} />
           <InsightsCard assignmentId={x.id} classId={x.classId} />
+          <MisconceptionsCard classId={x.classId} assignmentId={x.id} />
           <table>
             <thead>
               <tr>

@@ -5,6 +5,7 @@ import { Badge, Err, Md, pct, useAction } from '../ui';
 import { ChatLog } from './Chat';
 import { PhotoWork } from './StudyTools';
 import { RubricGrader } from './Marks';
+import { DraftReplay } from './Tutoring';
 import { describeAcc, FocusCard, useClassAccommodations } from './Supports';
 
 interface WorkView {
@@ -192,6 +193,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
               )}
               {!editing && <PhotoWork assignmentId={x.id} questionId={q.id} photos={data.photos ?? []} editable={false} onChange={() => {}} />}
               {!editing && <WritingLine w={writing.data?.find((y) => y.questionId === q.id)} />}
+              {!editing && q.type === 'long' && <DraftReplay assignmentId={x.id} studentId={data.student.id} questionId={q.id} />}
               {g && !editing && sub && q.rubricId && (
                 <RubricGrader
                   submissionId={sub.id}

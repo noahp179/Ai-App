@@ -1082,5 +1082,113 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   });
   if (midTest[0]) note(teacher, 'integrity', `${byEmail('kofi@demo.teachaid')?.name ?? 'Kofi'} has left Quadratics quiz 3 times`, 'Full-screen mode recorded it. Open their work to see when.', `work/${quizId}/${byEmail('kofi@demo.teachaid')?.id}`, NOW - 6 * 60_000, false);
 
+  // ---------- round 9: tutor styles, draft replay, essay feedback, quality check, adaptive practice ----------
+  db.run('UPDATE classes SET tutor_style = ?, tutor_rules = ? WHERE id = ?', ['coach', JSON.stringify(['Make students show their work', 'Ask what the variables stand for in word problems']), math]);
+  db.run('UPDATE classes SET tutor_style = ?, tutor_rules = ? WHERE id = ?', ['encouraging', JSON.stringify(['Always ask for units', 'Use the science words from the notes']), bio]);
+  db.run('UPDATE classes SET tutor_style = ?, tutor_rules = ? WHERE id = ?', ['strict', '[]', chem]);
+  // Draft history for every written answer that was turned in, so teachers can replay how it was written.
+  const longWork = db.all<{ assignment_id: string; student_id: string; answers: string; started_at: string; submitted_at: string; questions: string; activity: string | null }>(
+    "SELECT s.assignment_id, s.student_id, s.answers, s.started_at, s.submitted_at, a.questions, s.activity FROM submissions s JOIN assignments a ON a.id = s.assignment_id WHERE s.submitted_at IS NOT NULL AND a.questions LIKE '%\"type\":\"long\"%'",
+  );
+  for (const w of longWork) {
+    const qs = JSON.parse(w.questions) as Question[];
+    const ans = JSON.parse(w.answers) as Record<string, string>;
+    const act = JSON.parse(w.activity || '{}') as Activity;
+    const t0 = Date.parse(w.started_at);
+    const t1 = Date.parse(w.submitted_at);
+    for (const q of qs.filter((x) => x.type === 'long')) {
+      const text = ans[q.id] ?? '';
+      if (!text) continue;
+      const words = text.split(' ');
+      const pastedIn = (act[q.id]?.pastes?.length ?? 0) > 0;
+      const steps = pastedIn ? [Math.min(3, words.length), words.length] : [0.25, 0.5, 0.8, 1].map((f) => Math.max(1, Math.round(words.length * f)));
+      [...new Set(steps)].forEach((n, i, arr) =>
+        db.run('INSERT INTO draft_snapshots (id, assignment_id, student_id, question_id, text, at) VALUES (?, ?, ?, ?, ?, ?)', [
+          randomUUID(),
+          w.assignment_id,
+          w.student_id,
+          q.id,
+          words.slice(0, n).join(' '),
+          iso(t0 + ((t1 - t0) * (i + 1)) / (arr.length + 1)),
+        ]),
+      );
+    }
+  }
+  // Ava is writing a Biology answer now and has asked the essay coach once.
+  const avaS = byEmail('ava@demo.teachaid');
+  const openLong = db.get<{ id: string; questions: string }>(
+    "SELECT a.id, a.questions FROM assignments a JOIN assignment_targets t ON t.assignment_id = a.id LEFT JOIN submissions s ON s.assignment_id = a.id AND s.student_id = t.student_id WHERE a.class_id = ? AND a.status = 'published' AND a.due_at > ? AND a.ai_mode != 'off' AND a.questions LIKE '%\"type\":\"long\"%' AND t.student_id = ? AND (s.submitted_at IS NULL) ORDER BY a.due_at LIMIT 1",
+    [bio, iso(NOW), avaS.id],
+  );
+  if (openLong) {
+    const lq = (JSON.parse(openLong.questions) as Question[]).find((q) => q.type === 'long')!;
+    const drafts = [
+      'Plants need light because photosynthesis uses it.',
+      'Plants need light because photosynthesis uses it. The chlorophyll in the chloroplast absorbs the light energy.',
+      'Plants need light because photosynthesis uses it. The chlorophyll in the chloroplast absorbs the light energy and the plant uses that energy to turn carbon dioxide and water into glucose. In our experiment the plant in the dark cupboard made fewer bubbles.',
+    ];
+    const started = NOW - 40 * 60_000;
+    const sub = db.get<{ id: string }>('SELECT id FROM submissions WHERE assignment_id = ? AND student_id = ?', [openLong.id, avaS.id]);
+    if (sub) db.run('UPDATE submissions SET answers = ? WHERE id = ?', [JSON.stringify({ [lq.id]: drafts[2] }), sub.id]);
+    else db.run('INSERT INTO submissions (id, assignment_id, student_id, answers, started_at) VALUES (?, ?, ?, ?, ?)', [randomUUID(), openLong.id, avaS.id, JSON.stringify({ [lq.id]: drafts[2] }), iso(started)]);
+    drafts.forEach((t, i) => db.run('INSERT INTO draft_snapshots (id, assignment_id, student_id, question_id, text, at) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), openLong.id, avaS.id, lq.id, t, iso(started + (i + 1) * 9 * 60_000)]));
+    db.run('INSERT INTO essay_feedback (id, assignment_id, student_id, question_id, words, comments, at) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+      randomUUID(),
+      openLong.id,
+      avaS.id,
+      lq.id,
+      drafts[1]!.split(' ').length,
+      JSON.stringify([
+        { area: 'structure', text: 'You open with a clear claim. What would a closing sentence that links back to the question add?' },
+        { area: 'evidence', text: 'Which result from the class experiment could back up your second sentence?' },
+      ]),
+      iso(started + 20 * 60_000),
+    ]);
+  }
+  // Last week's tutor quality check, with two replies flagged for a look.
+  const lastMonday = (() => {
+    const d = new Date(NOW);
+    const back = ((d.getUTCDay() + 6) % 7) + 7;
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - back)).toISOString().slice(0, 10);
+  })();
+  const replies = db.all<{ id: string; session_id: string; content: string; created_at: string; student: string; class_name: string | null }>(
+    "SELECT m.id, m.session_id, m.content, m.created_at, u.name AS student, k.name AS class_name FROM ai_messages m JOIN ai_sessions x ON x.id = m.session_id JOIN users u ON u.id = x.student_id LEFT JOIN classes k ON k.id = x.class_id WHERE m.role = 'assistant' ORDER BY m.created_at DESC LIMIT 60",
+  );
+  const sample = replies.filter((_, i) => i % 3 === 0).slice(0, 20);
+  const hintIdx = sample.findIndex((r) => /^Here's a hint/.test(r.content) && r.content.length > 120);
+  const longIdx = sample.findIndex((r, i) => i !== hintIdx && !/^I can't/.test(r.content) && r.content.length > 160);
+  const items = sample.map((r, i) => {
+    const ask = db.get<{ content: string }>("SELECT content FROM ai_messages WHERE session_id = ? AND role = 'student' AND created_at <= ? ORDER BY created_at DESC LIMIT 1", [r.session_id, r.created_at])?.content ?? '';
+    const issues =
+      i === hintIdx
+        ? ['The hint quotes the class notes almost word for word for a question that is still open. Check it does not hand over the method too directly.']
+        : i === longIdx
+          ? ['Long for a hints-only class: more than one step in one reply. The class tutor style asks for one small step at a time.']
+          : [];
+    return { messageId: r.id, sessionId: r.session_id, studentName: r.student, className: r.class_name ?? 'Self-study', ask: ask.slice(0, 400), reply: r.content.slice(0, 800), ok: !issues.length, issues };
+  });
+  if (items.length)
+    db.run('INSERT INTO quality_reports (id, school_id, week_of, reviewer, reviewed, flagged, items, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+      randomUUID(),
+      school,
+      lastMonday,
+      'TeachAID checks',
+      items.length,
+      items.filter((x) => !x.ok).length,
+      JSON.stringify(items),
+      iso(NOW - 2 * D),
+    ]);
+  // Ava has been doing adaptive practice on solving equations.
+  const hist = [false, true, true, true, false, true, true, true, true].map((right, i) => ({ right, level: [1, 0, 0, 1, 1, 0, 0, 1, 1][i]! }));
+  db.run('INSERT INTO adaptive_runs (id, student_id, class_id, code, level, streak, best, right_count, total, question, history, started_at, updated_at) VALUES (?, ?, ?, ?, 2, 0, 2, 7, 9, NULL, ?, ?, ?)', [
+    randomUUID(),
+    avaS.id,
+    math,
+    'A2.3',
+    JSON.stringify(hist),
+    iso(NOW - 3 * D),
+    iso(NOW - D),
+  ]);
+
   return { teacher: 'teacher@demo.teachaid', students: ['ava@demo.teachaid', 'liam@demo.teachaid', 'maya@demo.teachaid'], password: DEMO_PASSWORD };
 }

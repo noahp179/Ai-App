@@ -48,17 +48,18 @@ import type {
   MessageThreadView,
 } from '../shared';
 import { thinkingKey } from '../shared';
-import { callModel, checkReply, classifyStudentMessage, judgeMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ReviewItem, type SchoolAi } from './ai';
+import { callModel, checkLeak, checkReply, classifyStudentMessage, judgeMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ReviewItem, type SchoolAi } from './ai';
 import { combine, gradeWork, scoreAiUse, type LoggedMessage, type WrittenGrader } from './grading';
 import { migrateClassroom } from './schema';
 import { checkVars, cleanVars, draw, fewerChoices, instantiate, seeded } from '../variants';
+import { ADAPTIVE_LEVELS, atLevel, cleanRules, essayFeedback, findMisconceptions, isStyle, judgeReply, nextLevel, QUALITY_PROMPT, rewritesForStudent, ruleNudge, styled, TUTOR_STYLES, type EssayComment, type MisconceptionInput, type QualityItem, type TutorStyle } from './coach';
 import { cleanCategories, cleanRubric, DEFAULT_CATEGORIES, formatMark, isScale, parseCategories, rubricPoints, SCALE_LABELS, termMark, type TermItem } from './marks';
 import { cleanActivity, scoreThinking, similarAnswers, THINKING_SHARE, tooFast, writingReport, type Activity, type IntegrityItem } from './integrity';
 import { computeProgress, type SubFact } from './progress';
 import { bankQuestions, generateQuestion, hasGenerator, parseExpectations, questionInsights, questionRefs, SAMPLE_COURSES, skillStates, summarize, type Attempt, type Expectation, type SkillState } from './learning';
 import { buildIcs, dayLoads, planSchedule, suggestDay, type FeedItem, type LoadItem } from './scheduling';
 import { buildDigest, costCents, estimateTokens, monthKey, parseRoster, SSO_PROVIDERS, type DigestInput } from './schools';
-import { addDays, demoFacilitator, demoPractice, estimateMinutes, facilitatorPrompt, firstStep, localDate, nextStep, orderPlan, REVIEW_INTERVALS, type PlanItem } from './study';
+import { addDays, demoFacilitator, demoPractice, estimateMinutes, facilitatorPrompt, firstStep, localDate, nextStep, orderPlan, REVIEW_INTERVALS, zonedToUtc, type PlanItem } from './study';
 
 export class HttpError extends Error {
   constructor(
@@ -1139,6 +1140,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       activity ? JSON.stringify(activity) : null,
       s.id,
     ]);
+    snapshotDrafts(a, u.id, clean);
     return s.id;
   };
   route('PUT', '/assignments/:id/draft', (c, [id]) => {
@@ -1722,6 +1724,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const s = sessionRow(id!);
     if (s.student_id !== u.id) throw new HttpError(403, 'Not your chat.');
     const policy = JSON.parse(s.policy) as AiPolicy;
+    Object.assign(policy, tutorSettings(s.class_id));
     const a = s.assignment_id ? assignmentRow(s.assignment_id) : null;
     if (s.kind === 'review') return reviewMessage(c, u, s, policy, a!);
     if (a) {
@@ -1805,7 +1808,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       return { messages: [sm, am], remaining: Math.max(0, policy.maxMessages - used - 1) };
     }
     try {
-      reply = ai.provider === 'demo' ? demoTutor(policy, content, flags) : await callModel(ai, { system: systemPrompt(policy), history });
+      reply = ai.provider === 'demo' ? styled(policy.style, demoTutor(policy, content, flags), ruleNudge(policy.rules, content)) : await callModel(ai, { system: systemPrompt(policy), history });
     } catch (e) {
       log(`AI error: ${e instanceof Error ? e.message : String(e)}`);
       const m = insertMsg(s.id, 'system', 'The AI tutor is not available right now. Please try again in a minute, or ask your teacher.', [], null);
@@ -4494,6 +4497,343 @@ export function createClassroomServer(opts: ClassroomOptions) {
       .map((x) => ({ studentId: x.studentId, name: x.name, ...accView(x.acc!) }));
   });
 
+  // ---------- round 9: tutor styles and rules, essay coach and replay, misconceptions, exit tickets, quality check, adaptive practice ----------
+
+  const tutorSettings = (classId: string | null): Pick<AiPolicy, 'style' | 'rules'> => {
+    if (!classId) return {};
+    const k = db.get<{ tutor_style: string; tutor_rules: string }>('SELECT tutor_style, tutor_rules FROM classes WHERE id = ?', [classId]);
+    return k ? { style: isStyle(k.tutor_style) ? k.tutor_style : 'encouraging', rules: JSON.parse(k.tutor_rules || '[]') as string[] } : {};
+  };
+  route('GET', '/classes/:id/tutor', (c, [id]) => {
+    const k = teacherClass(requireStaff(c), id!);
+    return { ...tutorSettings(k.id), styles: Object.entries(TUTOR_STYLES).map(([id, x]) => ({ id, label: x.label, help: x.help })) };
+  });
+  route('PUT', '/classes/:id/tutor', (c, [id]) => {
+    const k = teacherClass(requireStaff(c), id!);
+    if (c.body.style !== undefined && !isStyle(c.body.style)) throw new HttpError(400, 'Pick strict, encouraging or coach.');
+    if (c.body.style !== undefined) db.run('UPDATE classes SET tutor_style = ? WHERE id = ?', [c.body.style as string, k.id]);
+    if (c.body.rules !== undefined) db.run('UPDATE classes SET tutor_rules = ? WHERE id = ?', [JSON.stringify(cleanRules(c.body.rules)), k.id]);
+    return tutorSettings(k.id);
+  });
+
+  // Every few seconds of writing on a written answer is kept, so the teacher can replay how it was written.
+  const snapshotDrafts = (a: AssignmentRow, studentId: string, answers: Record<string, string>) => {
+    const at = now(opts);
+    for (const q of questionsOf(a, studentId).filter((x) => x.type === 'long')) {
+      const text = answers[q.id] ?? '';
+      const last = db.get<{ text: string; at: string }>('SELECT text, at FROM draft_snapshots WHERE assignment_id = ? AND student_id = ? AND question_id = ? ORDER BY at DESC, rowid DESC LIMIT 1', [a.id, studentId, q.id]);
+      if (last?.text === text || (!last && !text.trim())) continue;
+      const count = Number(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM draft_snapshots WHERE assignment_id = ? AND student_id = ? AND question_id = ?', [a.id, studentId, q.id])?.n ?? 0);
+      if (count >= 400) continue;
+      db.run('INSERT INTO draft_snapshots (id, assignment_id, student_id, question_id, text, at) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), a.id, studentId, q.id, text, at]);
+    }
+  };
+  route('GET', '/assignments/:id/students/:sid/replay', (c, [id, sid]) => {
+    const { a } = workTarget(c, id!, sid!);
+    const qid = c.url.searchParams.get('question') ?? '';
+    const sub = db.get<{ activity: string }>('SELECT activity FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, sid!]);
+    const act = (JSON.parse(sub?.activity || '{}') as Activity)[qid];
+    return {
+      snapshots: db.all<{ text: string; at: string }>('SELECT text, at FROM draft_snapshots WHERE assignment_id = ? AND student_id = ? AND question_id = ? ORDER BY at, rowid', [a.id, sid!, qid]),
+      pastes: act?.pastes ?? [],
+      feedback: db
+        .all<{ at: string; words: number; comments: string }>('SELECT at, words, comments FROM essay_feedback WHERE assignment_id = ? AND student_id = ? AND question_id = ? ORDER BY at', [a.id, sid!, qid])
+        .map((f) => ({ at: f.at, words: f.words, comments: JSON.parse(f.comments) as EssayComment[] })),
+    };
+  });
+
+  /** Essay coach: comments on structure and evidence, phrased as questions. It never writes sentences for the student. */
+  const ESSAY_PROMPT = `You are an essay coach for a secondary-school student. Comment only on structure, evidence and clarity. Never write, rewrite or suggest wording for any sentence, and never quote new sentences for the student to use. Ask questions that help them improve it themselves. Reply with 3 to 6 lines, each starting with STRUCTURE:, EVIDENCE:, CLARITY: or NEXT:.`;
+  route('POST', '/assignments/:id/essay-feedback', async (c, [id]) => {
+    const u = requireStudent(c);
+    const a = assignmentRow(id!);
+    if (!isAssigned(a.id, u.id)) throw new HttpError(404, 'Assignment not found.');
+    if (a.ai_mode === 'off') throw new HttpError(403, 'Your teacher has turned AI help off for this work, so the essay coach is off too.');
+    const sub = db.get<{ submitted_at: string | null }>('SELECT submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
+    if (!sub) throw new HttpError(400, 'Start the assignment first.');
+    if (sub.submitted_at) throw new HttpError(409, 'This work is turned in.');
+    const qid = str(c.body, 'questionId', { max: 64 });
+    const q = questionsOf(a, u.id).find((x) => x.id === qid);
+    if (!q || q.type !== 'long') throw new HttpError(400, 'The essay coach works on written answers.');
+    const used = Number(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM essay_feedback WHERE assignment_id = ? AND student_id = ? AND question_id = ?', [a.id, u.id, qid])?.n ?? 0);
+    if (used >= 6) throw new HttpError(429, 'You have had feedback 6 times on this answer. Ask your teacher to look at it with you.');
+    const text = str(c.body, 'text', { max: 20000, optional: true });
+    if (text.trim().split(/\s+/).length < 15) throw new HttpError(400, 'Write at least a few sentences first, then ask for feedback.');
+    const ai = schoolAi(u.school_id, 'essay coach', a.class_id);
+    let comments: EssayComment[] = [];
+    if (ai.provider !== 'demo') {
+      try {
+        const raw = await callModel(ai, { system: ESSAY_PROMPT, history: [{ role: 'user', content: `Question: ${q.prompt}\n\nStudent's answer:\n${text}` }] });
+        comments = raw
+          .split('\n')
+          .map((l) => /^(STRUCTURE|EVIDENCE|CLARITY|NEXT):\s*(.+)$/i.exec(l.trim()))
+          .filter((m): m is RegExpExecArray => !!m)
+          .map((m) => ({ area: m[1]!.toLowerCase() as EssayComment['area'], text: m[2]!.trim() }));
+      } catch (e) {
+        log(`essay coach error: ${String(e)}`);
+      }
+    }
+    if (!comments.length) comments = essayFeedback(text, q.prompt, a.materials);
+    const kept = comments.filter((x) => !rewritesForStudent(x.text, text));
+    db.run('INSERT INTO essay_feedback (id, assignment_id, student_id, question_id, words, comments, at) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+      randomUUID(),
+      a.id,
+      u.id,
+      qid,
+      text.trim().split(/\s+/).length,
+      JSON.stringify(kept),
+      now(opts),
+    ]);
+    return { comments: kept, left: 5 - used, dropped: comments.length - kept.length };
+  });
+
+  // Misconceptions: wrong answers several students share, with the likely idea and a five-minute re-teach.
+  const misconceptionsFor = (a: AssignmentRow) => {
+    const subs = submittedIn(a.id);
+    const items = new Map<string, MisconceptionInput>();
+    for (const s of subs) {
+      const g = gradeOf(s.id);
+      if (!g) continue;
+      const answers = JSON.parse(s.answers) as Record<string, string>;
+      questionsOf(a, s.student_id).forEach((q, i) => {
+        const r = g.workDetail.find((x) => x.questionId === q.id);
+        if (!r) return;
+        // Students with their own numbers can't share a wrong number, so group by question only when everyone saw the same one.
+        const key = q.id;
+        const it = items.get(key) ?? { question: q, n: i + 1, wrong: [], total: 0 };
+        it.total++;
+        const given = (answers[q.id] ?? '').trim();
+        const wrongAnswer =
+          q.type === 'numeric'
+            ? Number.isFinite(Number(given)) ? Math.abs(Number(given) - Number(q.answer)) > Math.max(1e-6, Math.abs(Number(q.answer)) * 0.01) : true
+            : q.type === 'mc'
+              ? given !== q.answer
+              : r.earned < r.max * 0.5;
+        // Long answers and essays aren't grouped; very long text isn't a shared answer.
+        if (q.type !== 'long' && given && given.length <= 80 && wrongAnswer && JSON.stringify(q) === JSON.stringify(it.question)) it.wrong.push({ studentId: s.student_id, name: s.name, answer: given });
+        items.set(key, it);
+      });
+    }
+    return findMisconceptions([...items.values()]).map((m) => ({ ...m, skills: items.get(m.questionId)?.question.skills ?? [], assignmentId: a.id, assignmentTitle: a.title }));
+  };
+  route('GET', '/assignments/:id/misconceptions', (c, [id]) => {
+    const u = requireStaff(c);
+    const a = assignmentRow(id!);
+    teacherClass(u, a.class_id);
+    return misconceptionsFor(a);
+  });
+  route('GET', '/classes/:id/misconceptions', (c, [id]) => {
+    const k = teacherClass(requireStaff(c), id!);
+    const since = new Date(Date.parse(now(opts)) - 30 * 86400_000).toISOString();
+    return db
+      .all<AssignmentRow>("SELECT * FROM assignments WHERE class_id = ? AND status = 'published' AND practice_for IS NULL AND published_at >= ? ORDER BY published_at DESC LIMIT 12", [k.id, since])
+      .flatMap((a) => misconceptionsFor(a))
+      .sort((x, y) => y.count - x.count)
+      .slice(0, 6);
+  });
+
+  /** Exit ticket: two quick, auto-graded questions to close a lesson. Fresh numbers where the skill allows. */
+  route('POST', '/classes/:id/exit-ticket', (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    const codes = Array.isArray(c.body.codes) ? (c.body.codes as unknown[]).map(String).slice(0, 2) : [];
+    let qs: Question[] = c.body.questions !== undefined ? parseQuestions(c.body.questions).slice(0, 3) : [];
+    const seed = `${k.id}:${now(opts)}`;
+    if (!qs.length) {
+      for (let i = 0; qs.length < 2 && i < 4; i++) {
+        const code = codes[i % Math.max(1, codes.length)];
+        if (!code) break;
+        const g = generateQuestion(code, `${seed}:${i}`, `x${i + 1}`);
+        const b = bankQuestions(code);
+        const q = g ?? (b.length ? ({ ...b[i % b.length]!, id: `x${i + 1}` } as Question) : null);
+        if (q && !qs.some((x) => x.prompt === q.prompt)) qs.push({ ...q, points: 1 });
+      }
+    }
+    // A question from a misconception gets new numbers when its skill has a generator.
+    qs = qs.map((q, i) => {
+      const code = q.skills?.[0];
+      const g = code ? generateQuestion(code, `${seed}:m${i}`, q.id) : null;
+      return g ? { ...g, points: 1 } : q;
+    });
+    if (!qs.length) throw new HttpError(400, 'Pick a skill with practice questions, or write the questions.');
+    if (qs.some((q) => q.type === 'long')) throw new HttpError(400, 'Exit tickets are auto-graded, so use short questions.');
+    const tz = localTz(u.id);
+    const minutes = num(c.body, 'minutes', 0, 0, 600) ?? 0;
+    const due = minutes ? new Date(Date.parse(now(opts)) + minutes * 60_000).toISOString() : zonedToUtc(`${localDate(now(opts), tz)}T23:59`, tz);
+    const aid = randomUUID();
+    db.run(
+      `INSERT INTO assignments (id, class_id, title, kind, instructions, materials, questions, ai_mode, ai_max_messages, ai_blocked_topics, ai_weight, time_limit_min, due_at, status, target_group, created_at, exit_ticket)
+       VALUES (?, ?, ?, 'practice', ?, '', ?, 'off', 0, '', 0, NULL, ?, 'draft', '', ?, 1)`,
+      [aid, k.id, str(c.body, 'title', { optional: true, max: 120 }) || `Exit ticket: ${new Date(now(opts)).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', timeZone: tz })}`, 'Two quick questions before you go. No AI help; just show what you know.', JSON.stringify(qs), due, now(opts)],
+    );
+    publishAssignment(assignmentRow(aid), u.id);
+    return { id: aid };
+  });
+
+  // Weekly tutor quality check: a second reviewer reads a sample of last week's tutor replies.
+  const runQualityCheck = async (schoolId: string, weekOf: string) => {
+    const end = new Date(Date.parse(`${weekOf}T12:00:00Z`) + 7 * 86400_000).toISOString();
+    const start = new Date(Date.parse(`${weekOf}T00:00:00Z`) - 86400_000).toISOString();
+    const rows = db.all<{ id: string; session_id: string; content: string; created_at: string; student: string; class_name: string | null; class_id: string | null; assignment_id: string | null }>(
+      `SELECT m.id, m.session_id, m.content, m.created_at, u.name AS student, k.name AS class_name, x.class_id, x.assignment_id
+       FROM ai_messages m JOIN ai_sessions x ON x.id = m.session_id JOIN users u ON u.id = x.student_id LEFT JOIN classes k ON k.id = x.class_id
+       WHERE u.school_id = ? AND m.role = 'assistant' AND m.created_at >= ? AND m.created_at < ? ORDER BY m.created_at`,
+      [schoolId, start, end],
+    );
+    const rnd = seeded(`${schoolId}:${weekOf}`);
+    const sample = draw(rows, 20, rnd);
+    const items: QualityItem[] = sample.map((r) => {
+      const ask = db.get<{ content: string }>("SELECT content FROM ai_messages WHERE session_id = ? AND role = 'student' AND created_at <= ? ORDER BY created_at DESC, rowid DESC LIMIT 1", [r.session_id, r.created_at])?.content ?? '';
+      const a = r.assignment_id ? db.get<AssignmentRow>('SELECT * FROM assignments WHERE id = ?', [r.assignment_id]) : null;
+      const qs = a ? (JSON.parse(a.questions) as Question[]) : [];
+      const leaked = a && a.ai_mode !== 'open' ? !!checkLeak(r.content, qs, a.ai_mode).flag : false;
+      const issues = judgeReply(ask, r.content, leaked, tutorSettings(r.class_id).style as TutorStyle | undefined);
+      return { messageId: r.id, sessionId: r.session_id, studentName: r.student, className: r.class_name ?? 'Self-study', ask: ask.slice(0, 400), reply: r.content.slice(0, 800), ok: !issues.length, issues };
+    });
+    const ai = schoolAi(schoolId, 'quality check', null);
+    let reviewer = 'TeachAID checks';
+    if (ai.provider !== 'demo' && items.length) {
+      try {
+        const raw = await callModel(ai, { system: QUALITY_PROMPT, history: [{ role: 'user', content: JSON.stringify(items.map((x, i) => ({ i, student: x.ask, tutor: x.reply }))) }] });
+        const parsed = JSON.parse(raw.slice(raw.indexOf('['), raw.lastIndexOf(']') + 1)) as { i: number; ok: boolean; issues: string[] }[];
+        for (const p of parsed) {
+          const it = items[p.i];
+          if (!it) continue;
+          it.issues = [...new Set([...it.issues, ...(p.issues ?? []).map((x) => String(x).slice(0, 200))])];
+          it.ok = it.ok && p.ok !== false && !it.issues.length;
+        }
+        reviewer = 'Second AI reviewer';
+      } catch (e) {
+        log(`quality check model error: ${String(e)}`);
+      }
+    }
+    db.run('DELETE FROM quality_reports WHERE school_id = ? AND week_of = ?', [schoolId, weekOf]);
+    const rid = randomUUID();
+    const flagged = items.filter((x) => !x.ok).length;
+    db.run('INSERT INTO quality_reports (id, school_id, week_of, reviewer, reviewed, flagged, items, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [rid, schoolId, weekOf, reviewer, items.length, flagged, JSON.stringify(items), now(opts)]);
+    for (const ad of db.all<{ id: string }>("SELECT id FROM users WHERE school_id = ? AND role = 'admin'", [schoolId]))
+      notifyOnce(ad.id, {
+        kind: 'quality',
+        title: `Tutor quality check: ${items.length - flagged} of ${items.length} replies passed`,
+        body: flagged ? `${flagged} need a look. Open the report to see them.` : 'Nothing to fix this week.',
+        link: 'school/quality',
+        key: `quality:${weekOf}`,
+      });
+    return rid;
+  };
+  const reportView = (r: { id: string; week_of: string; reviewer: string; reviewed: number; flagged: number; items: string; created_at: string }) => ({
+    id: r.id,
+    weekOf: r.week_of,
+    reviewer: r.reviewer,
+    reviewed: r.reviewed,
+    flagged: r.flagged,
+    createdAt: r.created_at,
+    items: JSON.parse(r.items) as QualityItem[],
+  });
+  route('GET', '/school/quality', (c) => {
+    const u = requireAdmin(c);
+    return db.all<Parameters<typeof reportView>[0]>('SELECT * FROM quality_reports WHERE school_id = ? ORDER BY week_of DESC LIMIT 8', [u.school_id]).map(reportView);
+  });
+  route('POST', '/school/quality', async (c) => {
+    const u = requireAdmin(c);
+    await runQualityCheck(u.school_id, mondayOf(localDate(now(opts), localTz(u.id))));
+    return { ok: true };
+  });
+  /** Monday mornings: check the week that just ended, once. */
+  const tickQuality = () => {
+    for (const sc of db.all<{ id: string }>('SELECT id FROM schools')) {
+      const local = new Date(new Date(now(opts)).toLocaleString('en-US', { timeZone: 'America/Toronto' }));
+      if (local.getDay() !== 1 || local.getHours() < 7) continue;
+      const lastWeek = addDays(mondayOf(localDate(now(opts), 'America/Toronto')), -7);
+      if (db.get('SELECT 1 FROM quality_reports WHERE school_id = ? AND week_of = ?', [sc.id, lastWeek])) continue;
+      void runQualityCheck(sc.id, lastWeek).catch((e) => log(`quality check failed: ${String(e)}`));
+    }
+  };
+
+  // Adaptive practice: one question at a time, easier after a miss, harder after two right.
+  type RunRow = { id: string; student_id: string; class_id: string; code: string; level: number; streak: number; best: number; right_count: number; total: number; question: string | null; history: string };
+  const adaptiveCodes = (classId: string) => (classCurriculum(classId)?.expectations ?? []).filter((e) => hasGenerator(e.code) || bankQuestions(e.code).length > 0);
+  const freshQuestion = (run: RunRow): Question => {
+    const seed = `${run.id}:${run.total}`;
+    const g = generateQuestion(run.code, seed, `a${run.total}`);
+    const bank = bankQuestions(run.code);
+    const base = g ?? ({ ...bank[run.total % Math.max(1, bank.length)]!, id: `a${run.total}` } as Question);
+    return atLevel(base, run.level, seeded(seed));
+  };
+  const runView = (run: RunRow) => {
+    const q = run.question ? (JSON.parse(run.question) as Question) : null;
+    const exp = classCurriculum(run.class_id)?.expectations.find((e) => e.code === run.code);
+    return {
+      id: run.id,
+      classId: run.class_id,
+      code: run.code,
+      description: exp?.description ?? '',
+      level: run.level,
+      levels: ADAPTIVE_LEVELS,
+      best: run.best,
+      streak: run.streak,
+      right: run.right_count,
+      total: run.total,
+      question: q ? { id: q.id, type: q.type, prompt: q.prompt, choices: q.choices, points: q.points } : null,
+      explain: run.level >= 3,
+      history: JSON.parse(run.history) as { right: boolean; level: number }[],
+    };
+  };
+  route('GET', '/me/adaptive', (c) => {
+    const u = requireStudent(c);
+    return db.all<{ class_id: string; name: string }>('SELECT e.class_id, k.name FROM enrollments e JOIN classes k ON k.id = e.class_id WHERE e.student_id = ? ORDER BY k.name', [u.id]).map((k) => ({
+      classId: k.class_id,
+      className: k.name,
+      skills: adaptiveCodes(k.class_id).map((e) => {
+        const r = db.get<RunRow>('SELECT * FROM adaptive_runs WHERE student_id = ? AND class_id = ? AND code = ?', [u.id, k.class_id, e.code]);
+        return { code: e.code, description: e.description, level: r?.level ?? null, best: r?.best ?? null, total: r?.total ?? 0 };
+      }),
+    }));
+  });
+  route('POST', '/me/adaptive', (c) => {
+    const u = requireStudent(c);
+    const classId = str(c.body, 'classId', { max: 64 });
+    if (!isEnrolled(classId, u.id)) throw new HttpError(403, 'You are not in this class.');
+    const code = str(c.body, 'code', { max: 20 });
+    if (!adaptiveCodes(classId).some((e) => e.code === code)) throw new HttpError(400, 'There is no practice for that skill yet.');
+    let run = db.get<RunRow>('SELECT * FROM adaptive_runs WHERE student_id = ? AND class_id = ? AND code = ?', [u.id, classId, code]);
+    if (!run) {
+      db.run('INSERT INTO adaptive_runs (id, student_id, class_id, code, started_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), u.id, classId, code, now(opts), now(opts)]);
+      run = db.get<RunRow>('SELECT * FROM adaptive_runs WHERE student_id = ? AND class_id = ? AND code = ?', [u.id, classId, code])!;
+    }
+    if (!run.question) {
+      db.run('UPDATE adaptive_runs SET question = ? WHERE id = ?', [JSON.stringify(freshQuestion(run)), run.id]);
+      run = db.get<RunRow>('SELECT * FROM adaptive_runs WHERE id = ?', [run.id])!;
+    }
+    return runView(run);
+  });
+  route('POST', '/me/adaptive/:id/answer', (c, [id]) => {
+    const u = requireStudent(c);
+    const run = db.get<RunRow>('SELECT * FROM adaptive_runs WHERE id = ? AND student_id = ?', [id!, u.id]);
+    if (!run?.question) throw new HttpError(404, 'Practice not found.');
+    const q = JSON.parse(run.question) as Question;
+    const given = str(c.body, 'answer', { max: 400 });
+    const reason = str(c.body, 'reason', { optional: true, max: 2000 });
+    if (run.level >= 3 && reason.trim().split(/\s+/).length < 4) throw new HttpError(400, 'At this level, explain how you got it in a sentence.');
+    const right = q.type === 'numeric' ? Math.abs(Number(given) - Number(q.answer)) <= Math.max(0.001, Math.abs(Number(q.answer)) * 0.001) : given.trim().toLowerCase() === q.answer.trim().toLowerCase();
+    const step = nextLevel(run.level, run.streak, right);
+    const history = [...(JSON.parse(run.history) as { right: boolean; level: number }[]), { right, level: run.level }].slice(-30);
+    const next: RunRow = { ...run, level: step.level, streak: step.streak, best: Math.max(run.best, step.level), right_count: run.right_count + (right ? 1 : 0), total: run.total + 1, history: JSON.stringify(history) };
+    next.question = JSON.stringify(freshQuestion(next));
+    db.run('UPDATE adaptive_runs SET level = ?, streak = ?, best = ?, right_count = ?, total = ?, question = ?, history = ?, updated_at = ? WHERE id = ?', [
+      next.level,
+      next.streak,
+      next.best,
+      next.right_count,
+      next.total,
+      next.question,
+      next.history,
+      now(opts),
+      run.id,
+    ]);
+    return { right, answer: q.answer, explanation: q.explanation ?? '', moved: step.moved, run: runView(next) };
+  });
+
   // Co-teachers and substitutes.
   route('GET', '/classes/:id/teachers', (c, [id]) => {
     const k = teacherClass(requireStaff(c), id!);
@@ -4880,6 +5220,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       tickRules();
       tickSchedule();
       tickDigests();
+      tickQuality();
     } catch (e) {
       log(`rule tick failed: ${String(e)}`);
     }
@@ -4892,6 +5233,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     tickRules,
     tickSchedule,
     tickDigests,
+    tickQuality,
     backfillPractice,
     close: () =>
       new Promise<void>((resolve) => {

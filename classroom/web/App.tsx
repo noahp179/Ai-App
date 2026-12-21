@@ -21,6 +21,7 @@ import { ClassReportCardsPage, ReportCardLinks, ReportCardPage, RubricsPage } fr
 import { TodayCard } from './pages/Daily';
 import { BanksPage } from './pages/Banks';
 import { MessagesPage, useUnreadMessages } from './pages/Messages';
+import { AdaptiveListPage, AdaptivePage } from './pages/Tutoring';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
 
 export function App() {
@@ -84,6 +85,7 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'submission' && id) page = <SubmissionPage submissionId={id} />;
   else if (section === 'self-study') page = <SelfStudyPage classId={id} />;
   else if (section === 'review' && id && sub && !staff) page = <ReviewQuizPage classId={id} code={sub} />;
+  else if (section === 'adaptive' && !staff) page = id && sub ? <AdaptivePage classId={id} code={sub} /> : <AdaptiveListPage />;
   else if (section === 'group' && id) page = <GroupPage groupId={id} meId={me.id} staff={staff} />;
   else if (section === 'progress' && !staff)
     page = (
@@ -143,6 +145,9 @@ function Shell({ me }: { me: Me }) {
               <a href="#/progress" className={section === 'progress' ? 'nav active' : 'nav'}>
                 My progress
                 {progress.data?.enabled && <span className="nav-level">Lv {progress.data.level}</span>}
+              </a>
+              <a href="#/adaptive" className={section === 'adaptive' ? 'nav active' : 'nav'}>
+                Adaptive practice
               </a>
             </>
           )}
