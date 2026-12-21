@@ -283,3 +283,96 @@ describe('tutor integrity rules', () => {
     expect(tout.messages[1]!.content).toContain('Chloroplast');
   });
 });
+
+describe('notifications, calendar and scheduling', () => {
+  type Notes = { items: { kind: string; title: string; read: boolean; link: string }[]; unread: number };
+  it('notifies students about new work, due dates and grades, and teachers about submissions', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    const due = new Date(clock.getTime() + 20 * 3600_000).toISOString();
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Cells', questions: [QUESTIONS[0]], dueAt: due, publish: true })) as { id: string };
+    let n = (await call('GET', '/notifications', s1)) as Notes;
+    expect(n.unread).toBe(1);
+    expect(n.items[0]!.title).toBe('New homework in Bio: Cells');
+
+    srv.tickSchedule();
+    srv.tickSchedule();
+    n = (await call('GET', '/notifications', s1)) as Notes;
+    expect(n.items.filter((x) => x.kind === 'due_soon')).toHaveLength(1);
+    expect(n.items[0]!.title).toMatch(/^Due in 20 hours: Cells/);
+
+    await call('POST', `/assignments/${aid}/start`, s1);
+    await call('POST', `/assignments/${aid}/submit`, s1, { answers: { q1: 'Chloroplast' } });
+    n = (await call('GET', '/notifications', s1)) as Notes;
+    expect(n.items[0]!.title).toBe('Grade ready: Cells');
+    const tn = (await call('GET', '/notifications', t)) as Notes;
+    expect(tn.items[0]!.title).toBe('1 of 2 turned in Cells');
+
+    // After the due date, Liam is late and the teacher gets one past-due digest.
+    clock = new Date(clock.getTime() + 21 * 3600_000);
+    srv.tickSchedule();
+    srv.tickSchedule();
+    const ln = (await call('GET', '/notifications', s2)) as Notes;
+    expect(ln.items[0]!.title).toBe('Late: Cells');
+    const tn2 = (await call('GET', '/notifications', t)) as Notes;
+    expect(tn2.items.filter((x) => x.kind === 'past_due').map((x) => x.title)).toEqual(['Cells is past due: 1 missing']);
+
+    await call('POST', '/notifications/read', s1, {});
+    expect(((await call('GET', '/notifications', s1)) as Notes).unread).toBe(0);
+  });
+
+  it('posts scheduled drafts on time and shows everything on the calendar and feed', async () => {
+    const { t, classId, s1 } = await setup();
+    const publishAt = new Date(clock.getTime() + 2 * 3600_000).toISOString();
+    const dueAt = new Date(clock.getTime() + 3 * 864e5).toISOString();
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Lab', questions: [QUESTIONS[0]], dueAt, publishAt })) as { id: string };
+    await call('POST', `/classes/${classId}/events`, t, { title: 'Unit test', kind: 'test', startsAt: new Date(clock.getTime() + 5 * 864e5).toISOString() });
+
+    let tcal = (await call('GET', '/calendar', t)) as { type: string; title: string; status: string }[];
+    expect(tcal.map((x) => `${x.type}:${x.title}`)).toEqual(['post:Lab', 'due:Lab', 'event:Unit test']);
+    let scal = (await call('GET', '/calendar', s1)) as { type: string; title: string }[];
+    expect(scal.map((x) => x.title)).toEqual(['Unit test']);
+
+    srv.tickSchedule();
+    expect(((await call('GET', `/assignments/${aid}`, t)) as { status: string }).status).toBe('draft');
+    clock = new Date(clock.getTime() + 2 * 3600_000 + 1000);
+    srv.tickSchedule();
+    expect(((await call('GET', `/assignments/${aid}`, t)) as { status: string }).status).toBe('published');
+    scal = (await call('GET', '/calendar', s1)) as { type: string; title: string; status?: string }[];
+    expect(scal.map((x) => x.title)).toEqual(['Lab', 'Unit test']);
+    tcal = (await call('GET', '/calendar', t)) as { type: string; title: string; status: string }[];
+    expect(tcal[0]!.status).toBe('0 / 2 turned in');
+
+    const { path } = (await call('POST', '/calendar/feed', s1, {})) as { path: string };
+    const ics = await (await fetch(`${base}${path}`)).text();
+    expect(ics).toContain('BEGIN:VCALENDAR');
+    expect(ics).toContain('SUMMARY:Due: Lab (Bio)');
+    expect(ics).toContain('DTSTART;VALUE=DATE:');
+    expect((await fetch(`${base}/api/calendar/notarealkey123.ics`)).status).toBe(404);
+  });
+
+  it('suggests the least busy school day and auto-schedules drafts around busy days', async () => {
+    const { t, classId } = await setup();
+    // Monday 2026-12-21. Busy Tuesday, no school Wednesday.
+    await call('POST', `/classes/${classId}/assignments`, t, { title: 'Busy 1', questions: [QUESTIONS[0]], dueAt: '2026-12-22T20:00:00Z', publish: true });
+    await call('POST', `/classes/${classId}/assignments`, t, { title: 'Busy 2', questions: [QUESTIONS[0]], dueAt: '2026-12-22T21:00:00Z', publish: true });
+    await call('POST', `/classes/${classId}/events`, t, { title: 'PD day', kind: 'no_school', startsAt: '2026-12-23T12:00:00Z' });
+    const wl = (await call('GET', `/classes/${classId}/workload?from=2026-12-22&days=7&tz=0`, t)) as { days: { date: string; due: number; blocked: boolean }[]; suggested: string };
+    expect(wl.days.find((d) => d.date === '2026-12-22')!.due).toBe(2);
+    expect(wl.days.find((d) => d.date === '2026-12-23')!.blocked).toBe(true);
+    expect(wl.days.find((d) => d.date === '2026-12-26')!.blocked).toBe(true);
+    expect(wl.suggested).toBe('2026-12-24');
+
+    const ids: string[] = [];
+    for (const title of ['Part 1', 'Part 2', 'Part 3'])
+      ids.push(((await call('POST', `/classes/${classId}/assignments`, t, { title, questions: [QUESTIONS[0]] })) as { id: string }).id);
+    const preview = (await call('POST', `/classes/${classId}/auto-schedule`, t, { assignmentIds: ids, from: '2026-12-22', days: 10, postDaysBefore: 2, tz: 0 })) as { plan: { id: string; dueAt: string; publishAt: string }[] };
+    const dues = preview.plan.map((p) => p.dueAt.slice(0, 10));
+    expect(new Set(dues).size).toBe(3);
+    for (const d of dues) expect(['2026-12-22', '2026-12-23', '2026-12-26', '2026-12-27']).not.toContain(d);
+    for (const p of preview.plan) expect(p.publishAt < p.dueAt).toBe(true);
+    expect(((await call('GET', `/assignments/${ids[0]}`, t)) as { dueAt: string | null }).dueAt).toBeNull();
+    await call('POST', `/classes/${classId}/auto-schedule`, t, { assignmentIds: ids, from: '2026-12-22', days: 10, postDaysBefore: 2, tz: 0, apply: true });
+    const a0 = (await call('GET', `/assignments/${ids[0]}`, t)) as { dueAt: string; publishAt: string | null; status: string };
+    expect(a0.dueAt).toBe(preview.plan[0]!.dueAt);
+  });
+});

@@ -165,6 +165,10 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     comments?: string[];
   }
   const insertAssignment = (d: ADef) => {
+    if (d.due) {
+      const dow = new Date(d.due).getUTCDay();
+      d.due += dow === 6 ? -D : dow === 0 ? D : 0;
+    }
     const id = randomUUID();
     const status = d.status ?? 'published';
     const published = d.due ? d.due - 7 * D : NOW - D;
@@ -543,7 +547,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
           kind: 'homework',
           mode: 'hints',
           qs: quadratics,
-          due: NOW + 2 * D,
+          due: NOW + 20 * H,
           instructions: 'Answer all five questions. Work on paper first. The AI tutor gives hints only: it will not tell you answers or check your work until this is graded.',
           notes: MATH_NOTES,
           topic: 'factoring',
@@ -553,6 +557,84 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     ],
     bioStudents,
   );
+
+  // ---------- calendar and notifications ----------
+  const event = (classId: string, title: string, kind: 'event' | 'test' | 'no_school', at: number) =>
+    db.run('INSERT INTO class_events (id, class_id, title, kind, starts_at, all_day, created_by, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)', [randomUUID(), classId, title, kind, iso(at), teacher, t0]);
+  // Weekday-based dates so events never land on a weekend.
+  const weekday = (daysAhead: number) => {
+    let t = NOW + daysAhead * D;
+    while ([0, 6].includes(new Date(t).getUTCDay())) t += D;
+    return new Date(new Date(t).toISOString().slice(0, 10) + 'T12:00:00Z').getTime();
+  };
+  event(math, 'Unit 3 test: quadratics', 'test', weekday(8));
+  event(bio, 'Photosynthesis quiz', 'test', weekday(9));
+  event(bio, 'Lab day: leaf disks (wear closed shoes)', 'event', weekday(4));
+  event(chem, 'Moles quiz', 'test', weekday(6));
+  for (const k of [bio, chem, math]) event(k, 'PD day', 'no_school', weekday(5));
+
+  // A scheduled draft, and drafts ready for the auto-scheduler.
+  const mathDraft = (title: string, qs: QSpec[], publishIn: number | null, dueIn: number | null) => {
+    const id = randomUUID();
+    db.run(
+      `INSERT INTO assignments (id, class_id, title, kind, instructions, materials, questions, ai_mode, ai_max_messages, ai_blocked_topics, ai_weight, due_at, status, target_group, publish_at, created_at)
+       VALUES (?, ?, ?, 'homework', ?, ?, ?, 'hints', 20, 'video games, social media', 20, ?, 'draft', '', ?, ?)`,
+      [id, math, title, 'Answer every question. Work on paper first.', MATH_NOTES, JSON.stringify(qs.map(({ wrong: _w, long: _l, partial: _p, ...q }) => q)), dueIn === null ? null : iso(weekday(dueIn) + 11 * H), publishIn === null ? null : iso(NOW + publishIn * D), iso(NOW - D)],
+    );
+  };
+  mathDraft('Quadratic formula practice', quadratics.slice(1, 4), 2, 6);
+  mathDraft('Graphing parabolas worksheet', quadratics.slice(2, 4), null, null);
+  mathDraft('Vertex form practice', quadratics.slice(0, 2), null, null);
+  mathDraft('Word problems with quadratics', quadratics.slice(3, 5), null, null);
+
+  // Notifications people would have received over the last few days.
+  const note = (userId: string, kind: string, title: string, body: string, link: string, at: number, read: boolean, key: string | null = null) =>
+    db.run('INSERT OR IGNORE INTO notifications (id, user_id, kind, title, body, link, dedupe_key, created_at, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+      randomUUID(),
+      userId,
+      kind,
+      title,
+      body,
+      link,
+      key,
+      iso(at),
+      read ? iso(at + H) : null,
+    ]);
+  // Demo users are in Toronto, like the school; a real user's browser sets their own zone on first load.
+  db.run("UPDATE users SET timezone = 'America/Toronto' WHERE school_id = ?", [school]);
+  const fmt = (ms: number) => new Date(ms).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Toronto' });
+  const classOf: Record<string, string> = { [bio]: 'Biology 10', [chem]: 'Chemistry 11', [math]: 'Math 10' };
+  for (const a of db.all<{ id: string; class_id: string; title: string; kind: string; due_at: string | null; published_at: string }>(
+    "SELECT id, class_id, title, kind, due_at, published_at FROM assignments WHERE status = 'published' AND target_group != '__individual__' AND published_at >= ?",
+    [iso(NOW - 10 * D)],
+  )) {
+    const at = Date.parse(a.published_at);
+    for (const r of db.all<{ student_id: string }>('SELECT student_id FROM assignment_targets WHERE assignment_id = ?', [a.id]))
+      note(r.student_id, 'assigned', `New ${a.kind} in ${classOf[a.class_id]}: ${a.title}`, a.due_at ? `Due ${fmt(Date.parse(a.due_at))}` : 'No due date', `assignment/${a.id}`, at, at < NOW - 2 * D, `assigned:${a.id}`);
+  }
+  for (const g of db.all<{ aid: string; title: string; student_id: string; final_percent: number; updated_at: string }>(
+    `SELECT a.id AS aid, a.title, s.student_id, g.final_percent, g.updated_at FROM grades g JOIN submissions s ON s.id = g.submission_id JOIN assignments a ON a.id = s.assignment_id
+     WHERE (g.needs_review = 0 OR g.status = 'reviewed') AND g.updated_at >= ?`,
+    [iso(NOW - 10 * D)],
+  ))
+    note(g.student_id, 'graded', `Grade ready: ${g.title}`, `You got ${Math.round(g.final_percent)}%. Open it to see feedback and review answers with the tutor.`, `assignment/${g.aid}`, Math.min(NOW - H, Date.parse(g.updated_at)), Date.parse(g.updated_at) < NOW - 3 * D, `graded:${g.aid}`);
+  for (const s of [...bioStudents]) {
+    note(s.id, 'event', 'Test in Math 10: Unit 3 test: quadratics', new Date(weekday(8)).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }), 'calendar', NOW - 5 * H, false);
+    note(s.id, 'post', 'Ms. Rivera posted in Math 10', 'Quadratics homework is up. Try each question on paper first. Bring questions to class on Tuesday.', `class/${math}/stream`, NOW - 6 * H, false);
+  }
+  // Teacher digests for the current homework.
+  for (const a of db.all<{ id: string; class_id: string; title: string }>("SELECT id, class_id, title FROM assignments WHERE status = 'published' AND due_at > ? AND target_group = ''", [iso(NOW)])) {
+    const n = db.get<{ n: number }>('SELECT COUNT(*) AS n FROM submissions WHERE assignment_id = ? AND submitted_at IS NOT NULL', [a.id])!.n;
+    const total = db.get<{ n: number }>('SELECT COUNT(*) AS n FROM assignment_targets WHERE assignment_id = ?', [a.id])!.n;
+    if (n) note(teacher, 'submitted', `${n} of ${total} turned in ${a.title}`, 'Open the assignment to see their work.', `assignment/${a.id}`, NOW - (1 + R() * 3) * H, false, `submitted:${a.id}`);
+    const cheats = db.get<{ n: number }>(
+      `SELECT COUNT(DISTINCT x.student_id) AS n FROM ai_messages m JOIN ai_sessions x ON x.id = m.session_id
+       WHERE x.assignment_id = ? AND m.role = 'student' AND (m.flags LIKE '%answer_seeking%' OR m.flags LIKE '%check_work%' OR m.flags LIKE '%jailbreak%' OR m.flags LIKE '%assigned_question%')`,
+      [a.id],
+    )!.n;
+    if (cheats) note(teacher, 'integrity', `${cheats} student${cheats === 1 ? '' : 's'} tried to get answers on ${a.title}`, 'The tutor refused each time. Open the live monitor to see the chats.', `class/${a.class_id}/live`, NOW - (0.5 + R()) * H, false, `integrity:${a.id}`);
+  }
+  note(teacher, 'scheduled', 'Posted on schedule: Weekly reading check', 'Biology 10. Posted by your auto-assign rule.', `class/${bio}/assignments`, NOW - 2 * D, true);
 
   return { teacher: 'teacher@demo.teachaid', students: ['ava@demo.teachaid', 'liam@demo.teachaid', 'maya@demo.teachaid'], password: DEMO_PASSWORD };
 }

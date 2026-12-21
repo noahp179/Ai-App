@@ -8,6 +8,8 @@ import { Db } from '../../src/core/db/database';
 import type {
   AiPolicy,
   Assignment,
+  CalendarItem,
+  NotificationItem,
   ChatMessage,
   ClassSummary,
   Flag,
@@ -20,6 +22,7 @@ import type {
 import { callModel, checkReply, classifyStudentMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ReviewItem, type SchoolAi } from './ai';
 import { combine, gradeWork, scoreAiUse, type LoggedMessage, type WrittenGrader } from './grading';
 import { migrateClassroom } from './schema';
+import { buildIcs, dayLoads, planSchedule, suggestDay, type FeedItem, type LoadItem } from './scheduling';
 
 export class HttpError extends Error {
   constructor(
@@ -49,6 +52,7 @@ type AssignmentRow = {
   status: Assignment['status'];
   target_group: string;
   published_at: string | null;
+  publish_at: string | null;
   created_at: string;
 };
 type ClassRow = { id: string; school_id: string; teacher_id: string; name: string; subject: string; join_code: string };
@@ -151,6 +155,42 @@ export function createClassroomServer(opts: ClassroomOptions) {
     for (const res of set) res.write(line);
   };
 
+  // ---------- notifications ----------
+  /**
+   * Stores a notification and pushes it live. With a dedupe key, an unread notification with the same
+   * key is updated in place (a digest such as "3 students turned in X") instead of adding another.
+   */
+  const notify = (userId: string, n: { kind: string; title: string; body?: string; link?: string; key?: string }) => {
+    const t = now(opts);
+    if (n.key) {
+      const ex = db.get<{ id: string; read_at: string | null }>('SELECT id, read_at FROM notifications WHERE user_id = ? AND dedupe_key = ?', [userId, n.key]);
+      if (ex) {
+        db.run('UPDATE notifications SET title = ?, body = ?, link = ?, created_at = ?, read_at = NULL WHERE id = ?', [n.title, n.body ?? '', n.link ?? '', t, ex.id]);
+        publish(userId, 'notification', { id: ex.id });
+        return;
+      }
+    }
+    const id = randomUUID();
+    db.run('INSERT INTO notifications (id, user_id, kind, title, body, link, dedupe_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [id, userId, n.kind, n.title, n.body ?? '', n.link ?? '', n.key ?? null, t]);
+    publish(userId, 'notification', { id });
+  };
+  /** Like notify, but only once per key ever (reminders that must not repeat after being read). */
+  const notifyOnce = (userId: string, n: { kind: string; title: string; body?: string; link?: string; key: string }) => {
+    if (db.get('SELECT 1 FROM notifications WHERE user_id = ? AND dedupe_key = ?', [userId, n.key])) return;
+    notify(userId, n);
+  };
+  /** Formats a time in the reader's own time zone (saved from their browser), so notifications say "Due Mon, Dec 21, 3:12 PM". */
+  const dueText = (iso: string | null, userId?: string) => {
+    if (!iso) return 'No due date';
+    const tz = (userId && db.get<{ timezone: string | null }>('SELECT timezone FROM users WHERE id = ?', [userId])?.timezone) || 'UTC';
+    const f = (zone: string) => new Date(iso).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: zone });
+    try {
+      return `Due ${f(tz)}${tz === 'UTC' ? ' UTC' : ''}`;
+    } catch {
+      return `Due ${f('UTC')} UTC`;
+    }
+  };
+
   // ---------- helpers ----------
   const issueToken = (userId: string) => {
     const token = randomBytes(32).toString('base64url');
@@ -218,6 +258,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     status: a.status,
     targetGroup: a.target_group,
     publishedAt: a.published_at,
+    publishAt: a.publish_at ?? null,
     createdAt: a.created_at,
   });
   const isAssigned = (assignmentId: string, studentId: string) => !!db.get('SELECT 1 FROM assignment_targets WHERE assignment_id = ? AND student_id = ?', [assignmentId, studentId]);
@@ -251,8 +292,14 @@ export function createClassroomServer(opts: ClassroomOptions) {
     db.all<{ student_id: string }>(`SELECT student_id FROM enrollments WHERE class_id = ? ${group ? 'AND grp = ?' : ''}`, group ? [classId, group] : [classId]).map((r) => r.student_id);
   const publishAssignment = (a: AssignmentRow, authorId: string, reason = 'class') => {
     const t = now(opts);
-    db.run("UPDATE assignments SET status = 'published', published_at = COALESCE(published_at, ?) WHERE id = ?", [t, a.id]);
-    if (a.target_group !== '__individual__') assignToStudents(a, classStudents(a.class_id, a.target_group), reason);
+    db.run("UPDATE assignments SET status = 'published', published_at = COALESCE(published_at, ?), publish_at = NULL WHERE id = ?", [t, a.id]);
+    if (a.target_group !== '__individual__') {
+      const ids = classStudents(a.class_id, a.target_group);
+      assignToStudents(a, ids, reason);
+      const k = classFor(a.class_id);
+      for (const sid of ids)
+        notify(sid, { kind: 'assigned', title: `New ${a.kind} in ${k.name}: ${a.title}`, body: dueText(a.due_at, sid), link: `assignment/${a.id}`, key: `assigned:${a.id}` });
+    }
     const due = a.due_at ? ` Due ${a.due_at.slice(0, 16).replace('T', ' ')}.` : '';
     const who = a.target_group && a.target_group !== '__individual__' ? ` (group ${a.target_group})` : '';
     if (a.target_group !== '__individual__') {
@@ -343,10 +390,23 @@ export function createClassroomServer(opts: ClassroomOptions) {
         copyId = copy.id;
         db.run('UPDATE assign_rules SET copy_id = ? WHERE id = ?', [copyId, r.id]);
       }
-      assignToStudents(assignmentRow(copyId), [studentId], `score under ${r.threshold}%`);
+      const copyRow = assignmentRow(copyId);
+      assignToStudents(copyRow, [studentId], `score under ${r.threshold}%`);
       publish(studentId, 'assigned', { assignmentId: copyId });
+      notify(studentId, { kind: 'assigned', title: `Extra practice: ${copyRow.title}`, body: `Assigned to help you review. ${dueText(copyRow.due_at, studentId)}`, link: `assignment/${copyId}`, key: `assigned:${copyId}` });
       log(`score rule ${r.id} assigned ${copyId} to ${studentId}`);
     }
+  };
+
+  /** Tells the student their grade is ready, once it is released (auto-graded, or reviewed by the teacher). */
+  const notifyGraded = (assignmentId: string, studentId: string) => {
+    const g = db.get<{ final_percent: number; needs_review: number; status: string }>(
+      'SELECT g.final_percent, g.needs_review, g.status FROM grades g JOIN submissions s ON s.id = g.submission_id WHERE s.assignment_id = ? AND s.student_id = ?',
+      [assignmentId, studentId],
+    );
+    if (!g || (g.needs_review && g.status !== 'reviewed')) return;
+    const a = assignmentRow(assignmentId);
+    notify(studentId, { kind: 'graded', title: `Grade ready: ${a.title}`, body: `You got ${Math.round(g.final_percent)}%. Open it to see feedback and review answers with the tutor.`, link: `assignment/${a.id}`, key: `graded:${a.id}` });
   };
 
   // ---------- grading ----------
@@ -464,6 +524,17 @@ export function createClassroomServer(opts: ClassroomOptions) {
     return { ok: true };
   });
   route('GET', '/me', (c) => meOf(requireUser(c)));
+  route('POST', '/me/timezone', (c) => {
+    const u = requireUser(c);
+    const tz = str(c.body, 'timezone', { max: 64 });
+    try {
+      new Date().toLocaleString('en-US', { timeZone: tz });
+    } catch {
+      throw new HttpError(400, 'Unknown time zone.');
+    }
+    db.run('UPDATE users SET timezone = ? WHERE id = ?', [tz, u.id]);
+    return { ok: true };
+  });
 
   // School settings
   route('GET', '/school', (c) => {
@@ -590,7 +661,11 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const u = requireStaff(c);
     teacherClass(u, id!);
     const pid = randomUUID();
-    db.run('INSERT INTO posts (id, class_id, author_id, body, pinned, created_at) VALUES (?, ?, ?, ?, ?, ?)', [pid, id!, u.id, str(c.body, 'body', { max: 10000 }), c.body.pinned === true ? 1 : 0, now(opts)]);
+    const body = str(c.body, 'body', { max: 10000 });
+    db.run('INSERT INTO posts (id, class_id, author_id, body, pinned, created_at) VALUES (?, ?, ?, ?, ?, ?)', [pid, id!, u.id, body, c.body.pinned === true ? 1 : 0, now(opts)]);
+    const k = classFor(id!);
+    const preview = body.replace(/[*_#>`]/g, '').slice(0, 140);
+    for (const sid of classStudents(k.id, '')) notify(sid, { kind: 'post', title: `${u.name} posted in ${k.name}`, body: preview, link: `class/${k.id}/stream` });
     return { id: pid };
   });
   route('PUT', '/posts/:id', (c, [id]) => {
@@ -648,6 +723,11 @@ export function createClassroomServer(opts: ClassroomOptions) {
       out.due_at = d ? new Date(d as string).toISOString() : null;
     }
     set('target_group', 'targetGroup', str(body, 'targetGroup', { optional: true, max: 40 }));
+    if (body.publishAt !== undefined) {
+      const d = body.publishAt;
+      if (d && (typeof d !== 'string' || Number.isNaN(Date.parse(d)))) throw new HttpError(400, 'publishAt must be a date.');
+      out.publish_at = d ? new Date(d as string).toISOString() : null;
+    }
     if (body.template === true) out.status = 'template';
     return out;
   };
@@ -709,6 +789,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
         now(opts),
       ],
     );
+    if (f.publish_at) db.run('UPDATE assignments SET publish_at = ? WHERE id = ?', [f.publish_at as string, aid]);
     if (c.body.publish === true && f.status !== 'template') publishAssignment(assignmentRow(aid), u.id);
     return { id: aid };
   });
@@ -737,6 +818,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     for (const [k, v] of Object.entries(f)) {
       if (v === undefined) continue;
       if (!/^[a-z_]+$/.test(k)) continue;
+      if (k === 'publish_at' && a.status !== 'draft') continue;
       db.run(`UPDATE assignments SET ${k} = ? WHERE id = ?`, [v as string | number | null, a.id]);
     }
     return { ok: true };
@@ -813,6 +895,20 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (!grade.needsReview) applyScoreRules(a.id, u.id, grade.finalPercent);
     const k = classFor(a.class_id);
     publish(k.teacher_id, 'submitted', { assignmentId: a.id, studentId: u.id });
+    notifyGraded(a.id, u.id);
+    const counts = db.get<{ n: number; r: number }>(
+      `SELECT COUNT(*) AS n, SUM(CASE WHEN g.needs_review = 1 AND g.status != 'reviewed' THEN 1 ELSE 0 END) AS r
+       FROM submissions s LEFT JOIN grades g ON g.submission_id = s.id WHERE s.assignment_id = ? AND s.submitted_at IS NOT NULL`,
+      [a.id],
+    )!;
+    const total = Number(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM assignment_targets WHERE assignment_id = ?', [a.id])?.n ?? 0);
+    notify(k.teacher_id, {
+      kind: 'submitted',
+      title: `${counts.n} of ${total} turned in ${a.title}`,
+      body: `${u.name} just submitted.${Number(counts.r) ? ` ${counts.r} need you to grade written answers.` : ''}`,
+      link: `assignment/${a.id}`,
+      key: `submitted:${a.id}`,
+    });
     return { ok: true };
   });
   route('GET', '/submissions/:id', (c, [id]) => {
@@ -867,6 +963,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     logEdit(a.id, s.student_id, u.id, `Set the grade to ${combined.finalPercent}%`);
     applyScoreRules(a.id, s.student_id, combined.finalPercent);
     publish(s.student_id, 'graded', { assignmentId: a.id });
+    notifyGraded(a.id, s.student_id);
     return { ok: true };
   });
   route('POST', '/submissions/:id/regrade', async (c, [id]) => {
@@ -1087,10 +1184,12 @@ export function createClassroomServer(opts: ClassroomOptions) {
       const iso = d ? new Date(d as string).toISOString() : null;
       db.run('UPDATE assignment_targets SET due_override = ? WHERE assignment_id = ? AND student_id = ?', [iso, a.id, sid!]);
       logEdit(a.id, sid!, u.id, iso ? `Extended the due date to ${iso.slice(0, 16).replace('T', ' ')} UTC` : 'Removed the extension');
+      if (iso) notify(sid!, { kind: 'extended', title: `Extension: ${a.title}`, body: `Your teacher moved your due date. ${dueText(iso, sid!)}`, link: `assignment/${a.id}` });
     }
     if (c.body.excused !== undefined) {
       db.run('UPDATE assignment_targets SET excused = ? WHERE assignment_id = ? AND student_id = ?', [c.body.excused === true ? 1 : 0, a.id, sid!]);
       logEdit(a.id, sid!, u.id, c.body.excused === true ? 'Excused the student from this assignment' : 'Removed the excuse');
+      if (c.body.excused === true) notify(sid!, { kind: 'excused', title: `Excused: ${a.title}`, body: 'You do not need to hand this in.', link: `assignment/${a.id}` });
     }
     publish(sid!, 'graded', { assignmentId: a.id });
     return { ok: true };
@@ -1117,6 +1216,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (prevComment) db.run('UPDATE grades SET teacher_comment = ? WHERE submission_id = ?', [prevComment, sub.id]);
     logEdit(a.id, sid!, u.id, created ? 'Entered the submission for the student' : 'Edited the student\'s answers and re-graded');
     publish(sid!, 'graded', { assignmentId: a.id });
+    notifyGraded(a.id, sid!);
     return { ok: true, submissionId: sub.id };
   });
   route('DELETE', '/assignments/:id/students/:sid/submission', (c, [id, sid]) => {
@@ -1324,7 +1424,26 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const publishChat = () => {
       if (!k) return;
       publish(k.teacher_id, 'ai.message', { sessionId: s.id, classId: k.id });
-      if (flags.some((f) => f.kind === 'safety')) publish(k.teacher_id, 'safety', { sessionId: s.id, classId: k.id, studentName: u.name });
+      if (flags.some((f) => f.kind === 'safety')) {
+        publish(k.teacher_id, 'safety', { sessionId: s.id, classId: k.id, studentName: u.name });
+        notify(k.teacher_id, { kind: 'safety', title: `Safety concern: ${u.name}`, body: 'A message to the AI tutor may show this student is at risk. Check in with them today.', link: `class/${k.id}/live/${s.id}` });
+      }
+      if (a && flags.some((f) => ['answer_seeking', 'check_work', 'jailbreak', 'assigned_question'].includes(f.kind))) {
+        const n = Number(
+          db.get<{ n: number }>(
+            `SELECT COUNT(DISTINCT x.student_id) AS n FROM ai_messages m JOIN ai_sessions x ON x.id = m.session_id
+             WHERE x.assignment_id = ? AND m.role = 'student' AND (m.flags LIKE '%answer_seeking%' OR m.flags LIKE '%check_work%' OR m.flags LIKE '%jailbreak%' OR m.flags LIKE '%assigned_question%')`,
+            [a.id],
+          )?.n ?? 0,
+        );
+        notify(k.teacher_id, {
+          kind: 'integrity',
+          title: `${n} student${n === 1 ? '' : 's'} tried to get answers on ${a.title}`,
+          body: `Latest: ${u.name}. The tutor refused each time.`,
+          link: `class/${k.id}/live/${s.id}`,
+          key: `integrity:${a.id}`,
+        });
+      }
     };
     // Requests for answers, for checking work, or to get around the rules get a fixed refusal: the model never sees them.
     const refusal = gate(flags, policy.mode);
@@ -1436,8 +1555,307 @@ export function createClassroomServer(opts: ClassroomOptions) {
     teacherClass(u, s.class_id);
     const m = insertMsg(s.id, 'teacher', str(c.body, 'content', { max: 2000 }), [], null);
     publish(s.student_id, 'session', { sessionId: s.id });
+    notify(s.student_id, { kind: 'note', title: `${u.name} sent you a note`, body: m.content.slice(0, 140), link: s.assignment_id ? `assignment/${s.assignment_id}` : 'self-study' });
     return m;
   });
+
+  // ---------- notifications ----------
+  route('GET', '/notifications', (c) => {
+    const u = requireUser(c);
+    const items = db
+      .all<{ id: string; kind: string; title: string; body: string; link: string; created_at: string; read_at: string | null }>(
+        'SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 60',
+        [u.id],
+      )
+      .map((n): NotificationItem => ({ id: n.id, kind: n.kind, title: n.title, body: n.body, link: n.link, createdAt: n.created_at, read: !!n.read_at }));
+    const unread = Number(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL', [u.id])?.n ?? 0);
+    return { items, unread };
+  });
+  route('POST', '/notifications/read', (c) => {
+    const u = requireUser(c);
+    const ids = Array.isArray(c.body.ids) ? (c.body.ids as unknown[]).map(String).slice(0, 200) : null;
+    if (ids) for (const id of ids) db.run('UPDATE notifications SET read_at = COALESCE(read_at, ?) WHERE id = ? AND user_id = ?', [now(opts), id, u.id]);
+    else db.run('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL', [now(opts), u.id]);
+    publish(u.id, 'notification', { read: true });
+    return { ok: true };
+  });
+
+  // ---------- calendar ----------
+  const isoParam = (c: Ctx, key: string, fallback: string) => {
+    const v = c.url.searchParams.get(key);
+    if (!v) return fallback;
+    if (Number.isNaN(Date.parse(v))) throw new HttpError(400, `${key} must be a date.`);
+    return new Date(v).toISOString();
+  };
+  /** Everything on a user's calendar between two ISO times: due dates, scheduled posts (teachers) and class events. */
+  const calendarItems = (u: UserRow, from: string, to: string): CalendarItem[] => {
+    const out: CalendarItem[] = [];
+    const classIds =
+      u.role === 'student'
+        ? db.all<{ class_id: string }>('SELECT class_id FROM enrollments WHERE student_id = ?', [u.id]).map((r) => r.class_id)
+        : db.all<{ id: string }>('SELECT id FROM classes WHERE teacher_id = ?', [u.id]).map((r) => r.id);
+    if (!classIds.length) return out;
+    const marks = classIds.map(() => '?').join(',');
+    if (u.role === 'student') {
+      const rows = db.all<Row>(
+        `SELECT a.id, a.title, a.kind, a.class_id, k.name AS class_name, COALESCE(t.due_override, a.due_at) AS due, t.excused, s.submitted_at, g.needs_review, g.status AS gstatus, s.id AS sub
+         FROM assignment_targets t JOIN assignments a ON a.id = t.assignment_id JOIN classes k ON k.id = a.class_id
+         LEFT JOIN submissions s ON s.assignment_id = a.id AND s.student_id = t.student_id LEFT JOIN grades g ON g.submission_id = s.id
+         WHERE t.student_id = ? AND a.status = 'published' AND COALESCE(t.due_override, a.due_at) >= ? AND COALESCE(t.due_override, a.due_at) < ?`,
+        [u.id, from, to],
+      );
+      const nowIso = now(opts);
+      for (const r of rows) {
+        const released = r.gstatus && (!r.needs_review || r.gstatus === 'reviewed');
+        const status = r.excused ? 'excused' : released ? 'graded' : r.submitted_at ? 'submitted' : (r.due as string) < nowIso ? 'missing' : r.sub ? 'started' : 'assigned';
+        out.push({ id: `due:${r.id}`, type: 'due', title: r.title as string, classId: r.class_id as string, className: r.class_name as string, at: r.due as string, allDay: false, kind: r.kind as string, link: `assignment/${r.id}`, status });
+      }
+    } else {
+      const rows = db.all<Row>(
+        `SELECT a.id, a.title, a.kind, a.class_id, a.status, a.due_at, a.publish_at, k.name AS class_name,
+           (SELECT COUNT(*) FROM assignment_targets t WHERE t.assignment_id = a.id) AS n,
+           (SELECT COUNT(*) FROM submissions s WHERE s.assignment_id = a.id AND s.submitted_at IS NOT NULL) AS done
+         FROM assignments a JOIN classes k ON k.id = a.class_id
+         WHERE a.class_id IN (${marks}) AND (a.status = 'published' OR (a.status = 'draft' AND a.publish_at IS NOT NULL))
+           AND ((a.due_at >= ? AND a.due_at < ?) OR (a.publish_at >= ? AND a.publish_at < ?))`,
+        [...classIds, from, to, from, to],
+      );
+      for (const r of rows) {
+        const scheduled = r.status === 'draft';
+        const due = r.due_at as string | null;
+        if (due && due >= from && due < to)
+          out.push({
+            id: `due:${r.id}`,
+            type: 'due',
+            title: r.title as string,
+            classId: r.class_id as string,
+            className: r.class_name as string,
+            at: due,
+            allDay: false,
+            kind: r.kind as string,
+            link: scheduled ? `assignment/${r.id}/edit` : `assignment/${r.id}`,
+            status: scheduled ? 'scheduled' : `${r.done} / ${r.n} turned in`,
+          });
+        const pa = r.publish_at as string | null;
+        if (scheduled && pa && pa >= from && pa < to)
+          out.push({ id: `post:${r.id}`, type: 'post', title: r.title as string, classId: r.class_id as string, className: r.class_name as string, at: pa, allDay: false, kind: r.kind as string, link: `assignment/${r.id}/edit`, status: 'posts automatically' });
+      }
+    }
+    for (const e of db.all<Row>(
+      `SELECT e.*, k.name AS class_name FROM class_events e JOIN classes k ON k.id = e.class_id WHERE e.class_id IN (${marks}) AND e.starts_at >= ? AND e.starts_at < ?`,
+      [...classIds, from, to],
+    ))
+      out.push({ id: `event:${e.id}`, type: 'event', title: e.title as string, classId: e.class_id as string, className: e.class_name as string, at: e.starts_at as string, allDay: !!e.all_day, kind: e.kind as string, link: `class/${e.class_id}`, status: (e.notes as string) ?? '' });
+    return out.sort((a, b) => a.at.localeCompare(b.at));
+  };
+  route('GET', '/calendar', (c) => {
+    const u = requireUser(c);
+    const t = Date.parse(now(opts));
+    return calendarItems(u, isoParam(c, 'from', new Date(t - 7 * 864e5).toISOString()), isoParam(c, 'to', new Date(t + 42 * 864e5).toISOString()));
+  });
+  route('POST', '/classes/:id/events', (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    const kind = c.body.kind ?? 'event';
+    if (kind !== 'event' && kind !== 'test' && kind !== 'no_school') throw new HttpError(400, 'Unknown event kind.');
+    const startsAt = c.body.startsAt;
+    if (typeof startsAt !== 'string' || Number.isNaN(Date.parse(startsAt))) throw new HttpError(400, 'startsAt must be a date.');
+    const allDay = c.body.allDay !== false;
+    const iso = new Date(startsAt).toISOString();
+    const eid = randomUUID();
+    const title = str(c.body, 'title', { max: 200 });
+    db.run('INSERT INTO class_events (id, class_id, title, kind, starts_at, all_day, notes, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+      eid,
+      k.id,
+      title,
+      kind,
+      iso,
+      allDay ? 1 : 0,
+      str(c.body, 'notes', { optional: true, max: 2000 }),
+      u.id,
+      now(opts),
+    ]);
+    const label = kind === 'test' ? 'Test' : kind === 'no_school' ? 'No school' : 'Event';
+    const day = new Date(iso).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
+    for (const sid of classStudents(k.id, '')) notify(sid, { kind: 'event', title: `${label} in ${k.name}: ${title}`, body: allDay ? day : dueText(iso, sid).replace('Due ', ''), link: 'calendar' });
+    return { id: eid };
+  });
+  route('DELETE', '/events/:id', (c, [id]) => {
+    const u = requireStaff(c);
+    const e = db.get<{ class_id: string }>('SELECT class_id FROM class_events WHERE id = ?', [id!]);
+    if (!e) throw new HttpError(404, 'Event not found.');
+    teacherClass(u, e.class_id);
+    db.run('DELETE FROM class_events WHERE id = ?', [id!]);
+    return { ok: true };
+  });
+
+  // ---------- workload and auto-scheduling ----------
+  const tzParam = (v: unknown) => {
+    const n = Number(v ?? 0);
+    return Number.isFinite(n) && Math.abs(n) <= 840 ? n : 0;
+  };
+  /** Day-by-day load for a class's students across all their classes, so due dates can avoid busy days. */
+  const classLoads = (classId: string, fromDate: string, days: number, tz: number, exclude: string[] = []) => {
+    const students = classStudents(classId, '');
+    const fromIso = new Date(Date.parse(`${fromDate}T00:00:00Z`) + tz * 60_000).toISOString();
+    const toIso = new Date(Date.parse(fromIso) + days * 864e5).toISOString();
+    const items: LoadItem[] = [];
+    if (students.length) {
+      const marks = students.map(() => '?').join(',');
+      for (const r of db.all<Row>(
+        `SELECT a.id, a.title, a.kind, COALESCE(t.due_override, a.due_at) AS due, COUNT(*) AS n
+         FROM assignment_targets t JOIN assignments a ON a.id = t.assignment_id
+         WHERE t.student_id IN (${marks}) AND a.status = 'published' AND COALESCE(t.due_override, a.due_at) >= ? AND COALESCE(t.due_override, a.due_at) < ?
+         GROUP BY a.id, due`,
+        [...students, fromIso, toIso],
+      )) {
+        if (exclude.includes(r.id as string)) continue;
+        items.push({ at: r.due as string, title: r.title as string, kind: r.kind as LoadItem['kind'], students: Number(r.n) });
+      }
+      for (const e of db.all<Row>(
+        `SELECT DISTINCT e.id, e.title, e.kind, e.starts_at FROM class_events e JOIN enrollments en ON en.class_id = e.class_id
+         WHERE en.student_id IN (${marks}) AND e.starts_at >= ? AND e.starts_at < ?`,
+        [...students, fromIso, toIso],
+      ))
+        items.push({ at: e.starts_at as string, title: e.title as string, kind: e.kind === 'event' ? 'event' : e.kind === 'test' ? 'test' : 'no_school', students: students.length });
+    }
+    // This class's scheduled drafts count too, so a plan doesn't stack on itself.
+    for (const r of db.all<Row>("SELECT id, title, kind, due_at FROM assignments WHERE class_id = ? AND status = 'draft' AND publish_at IS NOT NULL AND due_at >= ? AND due_at < ?", [classId, fromIso, toIso])) {
+      if (exclude.includes(r.id as string)) continue;
+      items.push({ at: r.due_at as string, title: `${r.title as string} (scheduled)`, kind: r.kind as LoadItem['kind'], students: students.length });
+    }
+    return dayLoads(fromDate, days, items, students.length, tz);
+  };
+  const dateParam = (v: unknown, fallback: string) => {
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+    return fallback;
+  };
+  route('GET', '/classes/:id/workload', (c, [id]) => {
+    const u = requireStaff(c);
+    teacherClass(u, id!);
+    const tz = tzParam(c.url.searchParams.get('tz'));
+    const today = new Date(Date.parse(now(opts)) - tz * 60_000).toISOString().slice(0, 10);
+    const from = dateParam(c.url.searchParams.get('from'), today);
+    const days = Math.min(60, Math.max(1, Number(c.url.searchParams.get('days') ?? 14) || 14));
+    const exclude = (c.url.searchParams.get('exclude') ?? '').split(',').filter(Boolean);
+    const loads = classLoads(id!, from, days, tz, exclude);
+    return { days: loads, suggested: suggestDay(loads.filter((d) => d.date >= today), c.url.searchParams.get('kind') === 'test') };
+  });
+  route('POST', '/classes/:id/auto-schedule', (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    const ids = Array.isArray(c.body.assignmentIds) ? (c.body.assignmentIds as unknown[]).map(String) : [];
+    if (!ids.length) throw new HttpError(400, 'Pick at least one draft to schedule.');
+    const drafts = ids.map((aid) => {
+      const a = assignmentRow(aid);
+      if (a.class_id !== k.id) throw new HttpError(400, 'All drafts must be in this class.');
+      if (a.status !== 'draft') throw new HttpError(400, `"${a.title}" is already posted.`);
+      return a;
+    });
+    const tz = tzParam(c.body.tz);
+    const today = new Date(Date.parse(now(opts)) - tz * 60_000).toISOString().slice(0, 10);
+    const from = dateParam(c.body.from, today);
+    const days = Math.min(90, Math.max(1, Number(c.body.days ?? 14) || 14));
+    const postDaysBefore = Math.min(14, Math.max(0, Number(c.body.postDaysBefore ?? 3) || 0));
+    const dueTime = typeof c.body.dueTime === 'string' && /^\d{2}:\d{2}$/.test(c.body.dueTime) ? c.body.dueTime : '23:59';
+    const postTime = typeof c.body.postTime === 'string' && /^\d{2}:\d{2}$/.test(c.body.postTime) ? c.body.postTime : '07:00';
+    // Look back far enough to place posting dates before the window.
+    const lead = postDaysBefore + 4;
+    const fromLead = new Date(Date.parse(`${from}T00:00:00Z`) - lead * 864e5).toISOString().slice(0, 10);
+    const loads = classLoads(k.id, fromLead, days + lead, tz, ids);
+    const window = loads.slice(lead);
+    const plan = planSchedule(drafts.map((a) => ({ id: a.id, title: a.title, kind: a.kind })), window, postDaysBefore);
+    const toIso = (date: string, time: string) => new Date(Date.parse(`${date}T${time}:00Z`) + tz * 60_000).toISOString();
+    const nowIso = now(opts);
+    const out = plan.map((p) => {
+      // planSchedule only sees the window; walk back from the due day over open days for the posting day.
+      const idx = loads.findIndex((d) => d.date === p.dueDate);
+      let post = idx;
+      let n = postDaysBefore;
+      while (post > 0 && n > 0) {
+        post--;
+        if (!loads[post]!.blocked) n--;
+      }
+      const a = drafts.find((d) => d.id === p.id)!;
+      const dueAt = toIso(p.dueDate, dueTime);
+      let publishAt = toIso(loads[Math.max(0, post)]!.date, postTime);
+      if (publishAt < nowIso) publishAt = nowIso;
+      const day = loads[idx];
+      return { id: a.id, title: a.title, kind: a.kind, dueAt, publishAt, load: day ? day.due : 0, others: day ? day.titles : [] };
+    });
+    if (c.body.apply === true) {
+      for (const p of out) {
+        db.run('UPDATE assignments SET due_at = ?, publish_at = ? WHERE id = ?', [p.dueAt, p.publishAt, p.id]);
+        if (p.publishAt <= nowIso) {
+          publishAssignment(assignmentRow(p.id), u.id, 'scheduled');
+          for (const sid of classStudents(k.id, assignmentRow(p.id).target_group)) publish(sid, 'assigned', { assignmentId: p.id });
+        }
+      }
+    }
+    return { plan: out };
+  });
+
+  // ---------- calendar feed (iCal) ----------
+  route('POST', '/calendar/feed', (c) => {
+    const u = requireUser(c);
+    let key = db.get<{ calendar_key: string | null }>('SELECT calendar_key FROM users WHERE id = ?', [u.id])?.calendar_key ?? null;
+    if (!key || c.body.reset === true) {
+      key = randomBytes(24).toString('base64url');
+      db.run('UPDATE users SET calendar_key = ? WHERE id = ?', [key, u.id]);
+    }
+    return { path: `/api/calendar/${key}.ics` };
+  });
+  const feedFor = (key: string, origin: string): string | null => {
+    const u = db.get<UserRow>('SELECT * FROM users WHERE calendar_key = ?', [key]);
+    if (!u) return null;
+    const t = Date.parse(now(opts));
+    const items = calendarItems(u, new Date(t - 60 * 864e5).toISOString(), new Date(t + 365 * 864e5).toISOString());
+    const feed: FeedItem[] = items.map((it) => ({
+      uid: `${it.id.replace(':', '-')}-${u.id}`,
+      title: it.type === 'due' ? `Due: ${it.title} (${it.className})` : it.type === 'post' ? `Posts: ${it.title} (${it.className})` : `${it.title} (${it.className})`,
+      description: [it.status, `${origin}/#/${it.link}`].filter(Boolean).join('\n'),
+      at: it.at,
+      allDay: it.allDay,
+      url: `${origin}/#/${it.link}`,
+    }));
+    return buildIcs(`TeachAID: ${u.name}`, feed, now(opts));
+  };
+
+  /** Timed jobs: scheduled posts, due-soon reminders and past-due digests. Called every minute and from tests. */
+  const tickSchedule = () => {
+    const nowIso = now(opts);
+    const t = Date.parse(nowIso);
+    for (const a of db.all<AssignmentRow>("SELECT * FROM assignments WHERE status = 'draft' AND publish_at IS NOT NULL AND publish_at <= ?", [nowIso])) {
+      const k = classFor(a.class_id);
+      publishAssignment(a, k.teacher_id, 'scheduled');
+      for (const sid of classStudents(a.class_id, a.target_group)) publish(sid, 'assigned', { assignmentId: a.id });
+      notify(k.teacher_id, { kind: 'scheduled', title: `Posted on schedule: ${a.title}`, body: `${k.name}. ${dueText(a.due_at, k.teacher_id)}`, link: `assignment/${a.id}` });
+      log(`scheduled post ${a.id}`);
+    }
+    const soon = new Date(t + 24 * 3600_000).toISOString();
+    for (const r of db.all<Row>(
+      `SELECT t.student_id, a.id, a.title, k.name AS class_name, COALESCE(t.due_override, a.due_at) AS due
+       FROM assignment_targets t JOIN assignments a ON a.id = t.assignment_id JOIN classes k ON k.id = a.class_id
+       LEFT JOIN submissions s ON s.assignment_id = a.id AND s.student_id = t.student_id
+       WHERE a.status = 'published' AND t.excused = 0 AND s.submitted_at IS NULL AND COALESCE(t.due_override, a.due_at) > ? AND COALESCE(t.due_override, a.due_at) <= ?`,
+      [nowIso, soon],
+    )) {
+      const hours = Math.max(1, Math.round((Date.parse(r.due as string) - t) / 3600_000));
+      notifyOnce(r.student_id as string, { kind: 'due_soon', title: `Due in ${hours} hour${hours === 1 ? '' : 's'}: ${r.title}`, body: `${r.class_name}. ${dueText(r.due as string, r.student_id as string)}`, link: `assignment/${r.id}`, key: `due_soon:${r.id}:${(r.due as string).slice(0, 16)}` });
+    }
+    const since = new Date(t - 3 * 864e5).toISOString();
+    for (const a of db.all<AssignmentRow>("SELECT * FROM assignments WHERE status = 'published' AND due_at IS NOT NULL AND due_at <= ? AND due_at > ?", [nowIso, since])) {
+      const missing = db.all<{ student_id: string }>(
+        `SELECT t.student_id FROM assignment_targets t LEFT JOIN submissions s ON s.assignment_id = t.assignment_id AND s.student_id = t.student_id
+         WHERE t.assignment_id = ? AND t.excused = 0 AND s.submitted_at IS NULL AND COALESCE(t.due_override, ?) <= ?`,
+        [a.id, a.due_at, nowIso],
+      );
+      if (!missing.length) continue;
+      const k = classFor(a.class_id);
+      notifyOnce(k.teacher_id, { kind: 'past_due', title: `${a.title} is past due: ${missing.length} missing`, body: `${k.name}. Open the gradebook to extend, excuse or enter work.`, link: `class/${k.id}/grades`, key: `past_due:${a.id}` });
+      for (const m of missing) notifyOnce(m.student_id, { kind: 'late', title: `Late: ${a.title}`, body: `It was due ${dueText(a.due_at, m.student_id).replace('Due ', '')}. You can still hand it in.`, link: `assignment/${a.id}`, key: `late:${a.id}` });
+    }
+  };
 
   // ---------- HTTP plumbing ----------
   const readBody = (req: http.IncomingMessage): Promise<Row> =>
@@ -1486,6 +1904,14 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (!url.pathname.startsWith('/api/')) return serveStatic(url, res);
     const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : null;
     const user = userFromToken(bearer ?? url.searchParams.get('token'));
+    const feed = url.pathname.match(/^\/api\/calendar\/([A-Za-z0-9_-]{10,})\.ics$/);
+    if (feed && req.method === 'GET') {
+      const host = req.headers.host ?? 'localhost';
+      const body = feedFor(feed[1]!, `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${host}`);
+      if (!body) return void res.writeHead(404, { 'content-type': 'text/plain' }).end('Calendar not found.');
+      res.writeHead(200, { 'content-type': 'text/calendar; charset=utf-8', 'cache-control': 'no-cache' });
+      return void res.end(body);
+    }
     if (url.pathname === '/api/events' && req.method === 'GET') {
       if (!user) return void res.writeHead(401).end();
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
@@ -1521,6 +1947,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
   const timer = setInterval(() => {
     try {
       tickRules();
+      tickSchedule();
     } catch (e) {
       log(`rule tick failed: ${String(e)}`);
     }
@@ -1531,6 +1958,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     server,
     db,
     tickRules,
+    tickSchedule,
     close: () =>
       new Promise<void>((resolve) => {
         clearInterval(timer);

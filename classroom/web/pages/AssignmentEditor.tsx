@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AI_MODE_HELP, AI_MODE_LABELS, type AiMode, type Assignment, type Question, type QuestionType } from '../../shared';
 import { api, go, useLoad } from '../api';
 import { Err, Field, useAction } from '../ui';
+import { WorkloadStrip } from './Calendar';
 
 const TYPE_LABELS: Record<QuestionType, string> = { mc: 'Multiple choice', numeric: 'Number', short: 'Short answer', long: 'Written answer' };
 const ANSWER_HINT: Record<QuestionType, string> = {
@@ -27,6 +28,7 @@ export function AssignmentEditor({ assignmentId, classId }: { assignmentId?: str
     aiWeight: 20,
     timeLimitMin: '' as number | '',
     dueAt: '',
+    publishAt: '',
     targetGroup: '',
   });
   const [questions, setQuestions] = useState<Question[]>([blank()]);
@@ -45,19 +47,23 @@ export function AssignmentEditor({ assignmentId, classId }: { assignmentId?: str
       aiWeight: x.aiWeight,
       timeLimitMin: x.timeLimitMin ?? '',
       dueAt: toLocal(x.dueAt),
+      publishAt: toLocal(x.publishAt),
       targetGroup: x.targetGroup === '__individual__' ? '' : x.targetGroup,
     });
     setQuestions(x.questions.length ? x.questions : [blank()]);
   }, [existing.data]);
   const cls = classId ?? existing.data?.classId;
+  const canSchedule = !assignmentId || existing.data?.status === 'draft';
+  const pickDue = (date: string) => setF({ ...f, dueAt: `${date}T${f.dueAt.slice(11, 16) || '23:59'}` });
   const setQ = (i: number, patch: Partial<Question>) => setQuestions(questions.map((q, j) => (j === i ? { ...q, ...patch } : q)));
   const payload = () => ({
     ...f,
     timeLimitMin: f.timeLimitMin === '' ? null : f.timeLimitMin,
     dueAt: f.dueAt ? new Date(f.dueAt).toISOString() : null,
+    publishAt: canSchedule && f.publishAt ? new Date(f.publishAt).toISOString() : null,
     questions: questions.filter((q) => q.prompt.trim()),
   });
-  const save = (how: 'draft' | 'post' | 'template') =>
+  const save = (how: 'draft' | 'post' | 'template' | 'schedule') =>
     a.run(async () => {
       let id = assignmentId;
       if (id) {
@@ -66,7 +72,7 @@ export function AssignmentEditor({ assignmentId, classId }: { assignmentId?: str
       } else {
         ({ id } = await api<{ id: string }>('POST', `/classes/${cls}/assignments`, { ...payload(), publish: how === 'post', template: how === 'template' }));
       }
-      go(how === 'template' ? `class/${cls}/auto` : `assignment/${id}`);
+      go(how === 'template' ? `class/${cls}/auto` : how === 'schedule' ? `class/${cls}/assignments` : `assignment/${id}`);
     });
   const setKind = (kind: Assignment['kind']) => setF({ ...f, kind, ...(kind === 'test' ? { aiMode: 'off' as AiMode, timeLimitMin: f.timeLimitMin || 30 } : {}) });
   return (
@@ -98,7 +104,14 @@ export function AssignmentEditor({ assignmentId, classId }: { assignmentId?: str
               Only for group
               <input placeholder="Whole class" value={f.targetGroup} onChange={(e) => setF({ ...f, targetGroup: e.target.value })} />
             </label>
+            {canSchedule && (
+              <label>
+                Post automatically on
+                <input type="datetime-local" value={f.publishAt} onChange={(e) => setF({ ...f, publishAt: e.target.value })} />
+              </label>
+            )}
           </div>
+          {cls && <WorkloadStrip classId={cls} kind={f.kind} exclude={assignmentId} value={f.dueAt} onPick={pickDue} />}
           <Field label="Instructions">
             <textarea rows={3} value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} />
           </Field>
@@ -195,10 +208,16 @@ export function AssignmentEditor({ assignmentId, classId }: { assignmentId?: str
 
         <Err msg={a.error ?? existing.error} />
         <div className="row sticky-actions">
-          {(!assignmentId || existing.data?.status === 'draft') && (
-            <button className="primary" disabled={a.busy || !f.title.trim()} onClick={() => save('post')}>
-              Post to class
+          {canSchedule && f.publishAt ? (
+            <button className="primary" disabled={a.busy || !f.title.trim()} onClick={() => save('schedule')}>
+              Schedule for {new Date(f.publishAt).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
             </button>
+          ) : (
+            canSchedule && (
+              <button className="primary" disabled={a.busy || !f.title.trim()} onClick={() => save('post')}>
+                Post to class
+              </button>
+            )
           )}
           <button disabled={a.busy || !f.title.trim()} onClick={() => save('draft')}>
             {assignmentId ? 'Save' : 'Save draft'}

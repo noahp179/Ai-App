@@ -27,6 +27,46 @@ export function migrateClassroom(db: Db): void {
       db.userVersion = 3;
     });
   }
+  if (db.userVersion < 4) {
+    db.tx(() => {
+      db.exec(`
+        -- In-app notifications. dedupe_key lets a digest ("3 students turned in X") update in place.
+        CREATE TABLE notifications (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL DEFAULT '',
+          link TEXT NOT NULL DEFAULT '',
+          dedupe_key TEXT,
+          created_at TEXT NOT NULL,
+          read_at TEXT
+        );
+        CREATE INDEX notifications_user ON notifications(user_id, created_at);
+        CREATE UNIQUE INDEX notifications_dedupe ON notifications(user_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
+        -- Class calendar events (tests, field trips, no-school days).
+        CREATE TABLE class_events (
+          id TEXT PRIMARY KEY,
+          class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          kind TEXT NOT NULL DEFAULT 'event' CHECK (kind IN ('event', 'test', 'no_school')),
+          starts_at TEXT NOT NULL,
+          all_day INTEGER NOT NULL DEFAULT 1,
+          notes TEXT NOT NULL DEFAULT '',
+          created_by TEXT NOT NULL REFERENCES users(id),
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX class_events_class ON class_events(class_id, starts_at);
+        -- Scheduled posting: a draft with publish_at is posted automatically at that time.
+        ALTER TABLE assignments ADD COLUMN publish_at TEXT;
+        -- Secret for the read-only calendar feed (iCal) that phones and Google/Outlook subscribe to.
+        ALTER TABLE users ADD COLUMN calendar_key TEXT;
+        -- The browser's time zone, so notifications show local times.
+        ALTER TABLE users ADD COLUMN timezone TEXT;
+      `);
+      db.userVersion = 4;
+    });
+  }
 }
 
 function migrateV1(db: Db): void {

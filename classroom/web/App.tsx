@@ -11,6 +11,8 @@ import { TeacherDashboard } from './pages/Dashboard';
 import { StudentProfilePage } from './pages/Profile';
 import { WorkPage } from './pages/Work';
 import { Err } from './ui';
+import { CalendarPage } from './pages/Calendar';
+import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
@@ -18,7 +20,10 @@ export function App() {
   useEffect(() => {
     if (!getToken()) return setChecked(true);
     api<Me>('GET', '/me')
-      .then(setMe)
+      .then((m) => {
+        setMe(m);
+        void api('POST', '/me/timezone', { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => {});
+      })
       .catch(() => setToken(null))
       .finally(() => setChecked(true));
   }, []);
@@ -39,6 +44,7 @@ export function App() {
 function Shell({ me }: { me: Me }) {
   const route = useRoute();
   const classes = useLoad<ClassSummary[]>('/classes', [route[0], route[1]]);
+  const notes = useNotifications();
   const staff = me.role !== 'student';
   const signOut = async () => {
     await api('POST', `/logout?token=${encodeURIComponent(getToken() ?? '')}`).catch(() => {});
@@ -56,6 +62,8 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'assignment' && id) page = staff ? <AssignmentResultsPage assignmentId={id} /> : <StudentAssignmentPage assignmentId={id} />;
   else if (section === 'submission' && id) page = <SubmissionPage submissionId={id} />;
   else if (section === 'self-study') page = <SelfStudyPage />;
+  else if (section === 'calendar') page = <CalendarPage me={me} />;
+  else if (section === 'notifications') page = <NotificationsPage />;
   else if (section === 'school' && staff) page = <SchoolPage />;
   else page = <Home me={me} classes={classes.data} reload={classes.reload} error={classes.error} />;
 
@@ -69,6 +77,13 @@ function Shell({ me }: { me: Me }) {
         <nav>
           <a href="#/" className={!section ? 'nav active' : 'nav'}>
             Home
+          </a>
+          <a href="#/calendar" className={section === 'calendar' ? 'nav active' : 'nav'}>
+            Calendar
+          </a>
+          <a href="#/notifications" className={section === 'notifications' ? 'nav active' : 'nav'}>
+            Notifications
+            {!!notes.data?.unread && <span className="nav-count">{notes.data.unread > 99 ? '99+' : notes.data.unread}</span>}
           </a>
           <div className="nav-head">Classes</div>
           {(classes.data ?? []).map((k) => (
@@ -104,6 +119,7 @@ function Shell({ me }: { me: Me }) {
         </div>
       </aside>
       <main className="main">{page}</main>
+      <NotificationToast items={notes.data?.items} />
     </div>
   );
 }

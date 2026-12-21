@@ -46,6 +46,10 @@ Options: `node dist/classroom/main.js --port 8080 --host 0.0.0.0 --db ./classroo
 | Gradebook | Every student and assignment, class and assignment averages, missing and late work, search, group filter, switch to AI-use scores; any cell opens that student's work |
 | Student profiles | Every grade, status and AI chat for one student, with previous and next student |
 | Editing any submission | Change a student's answers and re-grade, enter work handed in on paper, change any score or the AI-use score, comment, extend the due date for one student, excuse them, reopen for resubmission, or clear the attempt; every change is recorded in a history the teacher sees |
+| Notifications | In-app inbox and live pop-ups. Students: new work, due in the next 24 hours, late, grade ready, extensions, teacher notes, posts and class events. Teachers: running "N of M turned in" digests, students trying to get answers, safety concerns, past-due work and scheduled posts. Times are shown in each user's own time zone |
+| Calendar | Month and 4-week views for students and teachers, coloured by class, with each student's status (to do, turned in, missing, graded). Teachers add tests, events and no-school days |
+| Calendar sync | A private iCal link per user that Google Calendar, Outlook and Apple Calendar can subscribe to. The server must be reachable from the internet for Google and Outlook to fetch it |
+| Scheduling | Post a draft automatically at a set time; a workload strip in the editor shows how much the class's students already have due in all their classes and picks the least busy school day; the auto-scheduler spreads a set of drafts over a window, avoiding weekends, no-school days, tests and busy days, and posts each a few school days before it is due |
 | Grading | Exact grading for choice and number answers; key-idea matching for short answers; AI grading of written answers when a key is set, otherwise teacher grading; AI-use score from six criteria; teacher override and comments; gradebook |
 
 ### Tutor integrity rules
@@ -87,3 +91,5 @@ Each assignment sets how much the AI-use score counts toward the final grade (20
 - `classroom/web/` — React web app.
 - `classroom/shared.ts` — types shared by both.
 - Tests: `tests/integration/classroom.test.ts`.
+
+- The auto-scheduler does not know public holidays: add them as no-school days. Notifications are in-app only for now; email and phone push are not built yet.

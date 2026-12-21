@@ -97,7 +97,7 @@ function AssignmentsTab({ classId }: { classId: string }) {
               <td>{AI_MODE_LABELS[x.aiMode]}</td>
               <td>{fmtDate(x.dueAt) || '–'}</td>
               <td>
-                {x.status === 'published' ? <Badge tone="good">Posted</Badge> : x.status === 'template' ? <Badge tone="info">Template</Badge> : <Badge>Draft</Badge>}
+                {x.status === 'published' ? <Badge tone="good">Posted</Badge> : x.status === 'template' ? <Badge tone="info">Template</Badge> : x.publishAt ? <Badge tone="info">Posts {fmtDate(x.publishAt)}</Badge> : <Badge>Draft</Badge>}
                 {x.targetGroup && x.targetGroup !== '__individual__' && <Badge>Group {x.targetGroup}</Badge>}
                 {x.targetGroup === '__individual__' && <Badge>Auto-assigned</Badge>}
               </td>

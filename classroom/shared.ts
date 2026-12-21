@@ -62,6 +62,8 @@ export interface Assignment {
   status: 'draft' | 'published' | 'template';
   targetGroup: string;
   publishedAt: string | null;
+  /** A draft with this set is posted automatically at that time. */
+  publishAt: string | null;
   createdAt: string;
 }
 
@@ -152,3 +154,28 @@ export const AI_MODE_HELP: Record<AiMode, string> = {
   tutor: 'The tutor explains ideas and works through similar examples, but not the assigned questions.',
   open: 'Students can use AI freely. Every message is still logged for you.',
 };
+
+export interface NotificationItem {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  link: string;
+  createdAt: string;
+  read: boolean;
+}
+
+export interface CalendarItem {
+  id: string;
+  type: 'due' | 'post' | 'event';
+  title: string;
+  classId: string;
+  className: string;
+  /** ISO time. */
+  at: string;
+  allDay: boolean;
+  kind: string;
+  link: string;
+  /** Students: assigned, started, submitted, graded, missing, excused. Teachers: "12 / 24 turned in" or "scheduled". */
+  status: string;
+}
