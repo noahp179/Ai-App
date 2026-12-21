@@ -1,3 +1,4 @@
+import { FlashcardsTeacherTab } from './Growth';
 import { RosterImport } from './Roster';
 import { MarksTab } from './Marks';
 import { GroupsTab } from './Study';
@@ -85,6 +86,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
           { id: 'students', label: 'Students' },
           { id: 'live', label: 'Live monitor' },
           { id: 'groups', label: 'Study groups' },
+          { id: 'flashcards', label: 'Flashcards and challenges' },
           { id: 'auto', label: 'Auto-assign' },
         ]}
       />
@@ -102,6 +104,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
       {tab === 'skills' && <ClassSkillsTab classId={classId} />}
       {tab === 'planner' && <UnitPlannerTab classId={classId} />}
       {tab === 'groups' && <GroupsTab classId={classId} staff />}
+      {tab === 'flashcards' && <FlashcardsTeacherTab classId={classId} />}
       {tab === 'attendance' && <AttendanceTab classId={classId} />}
       {tab === 'lessons' && <LessonsTab classId={classId} />}
       {tab === 'students' && (

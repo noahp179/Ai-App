@@ -1,3 +1,4 @@
+import { PeerReviewTeacherCard } from './Growth';
 import { useEffect } from 'react';
 import { AI_MODE_LABELS, type Assignment, type GradeView } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
@@ -73,6 +74,7 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
           <InsightsCard assignmentId={x.id} classId={x.classId} />
           <MisconceptionsCard classId={x.classId} assignmentId={x.id} />
           {x.oralCheck && <OralChecksCard assignmentId={x.id} />}
+          {x.questions.some((q) => q.type === 'long') && <PeerReviewTeacherCard assignmentId={x.id} started={!!x.peerReview} />}
           <table>
             <thead>
               <tr>

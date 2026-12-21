@@ -1,3 +1,4 @@
+import { ChallengesCard } from './Growth';
 import { useEffect, useRef, useState } from 'react';
 import { AI_MODE_LABELS, thinkingKey, type GradeView, type StudentAssignment, type WorkPhoto } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
@@ -48,6 +49,7 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
         <GroupsTab classId={classId} staff={false} />
       ) : (
         <div>
+          <ChallengesCard classId={classId} staff={false} />
           <Err msg={work.error} />
           {work.data && work.data.length === 0 && <Empty>No work assigned yet.</Empty>}
           {(work.data ?? []).map((w) => (

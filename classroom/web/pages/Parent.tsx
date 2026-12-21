@@ -1,3 +1,4 @@
+import { StudentPortfolioCard } from './Growth';
 import { useState } from 'react';
 import type { ChildSummary, DigestView, Me } from '../../shared';
 import { api, getToken, setToken, useLoad, useRoute } from '../api';
@@ -256,6 +257,7 @@ function ChildPage({ child, error }: { child: ChildSummary | null; error: string
           )}
         </div>
       ))}
+      <StudentPortfolioCard studentId={child.id} />
     </div>
   );
 }

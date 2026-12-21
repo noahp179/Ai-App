@@ -9,7 +9,8 @@ import { hashPassword } from './app';
 import { combine, gradeWork, scoreAiUse, type LoggedMessage } from './grading';
 import { scoreThinking, THINKING_SHARE, type Activity } from './integrity';
 import { ORAL_DONE, ORAL_INTRO, planOral, rateOral, scoreExplanation } from './tools';
-import { SAMPLE_COURSES } from './learning';
+import { SAMPLE_COURSES, seededRandom } from './learning';
+import { cardsFromNotes, pairReviewers } from './growth';
 import { thinkingKey } from '../shared';
 
 export const DEMO_PASSWORD = 'teachaid-demo';
@@ -1232,6 +1233,125 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
       [randomUUID(), sysA.id, sub.student_id, JSON.stringify(turns), JSON.stringify(plan), plan.length, rated.rating, rated.note, JSON.stringify(scores), iso(t0), iso(t0 + 4 * 50_000)],
     );
   });
+
+  // ---------- round 11: flashcards, goals, challenges, peer review, portfolio, check-ins ----------
+  const rnd11 = seededRandom('round11');
+  const torontoDay = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/Toronto' });
+  const todayT = torontoDay(NOW);
+  const mondayT = (() => {
+    const d = new Date(`${todayT}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+    return d.toISOString().slice(0, 10);
+  })();
+  // Flashcards: Biology from the teacher's notes, Math typed by the teacher.
+  const bioCards = [
+    ...cardsFromNotes(BIO_NOTES, 14).map((c) => ({ ...c, id: randomUUID(), source: 'ai' })),
+    ...[
+      ['What gas do plants take in for photosynthesis?', 'Carbon dioxide (CO₂), through the stomata.'],
+      ['What gas do plants give off during photosynthesis?', 'Oxygen (O₂).'],
+      ['Where in the cell does photosynthesis happen?', 'In the chloroplasts.'],
+      ['What is the word equation for photosynthesis?', 'Carbon dioxide + water → (light) → glucose + oxygen'],
+      ['What do guard cells do?', 'They open and close the stomata.'],
+      ['What is cellular respiration?', 'Cells break down glucose with oxygen to release energy, giving off carbon dioxide and water.'],
+      ['Why did the leaf disks float in bright light?', 'Photosynthesis made oxygen, which filled the air spaces in the leaf.'],
+    ].map(([front, back]) => ({ id: randomUUID(), front: front!, back: back!, source: 'teacher' })),
+  ];
+  const mathCards = [
+    ['What does the discriminant b² − 4ac tell you?', 'How many real roots a quadratic has: positive means two, zero means one, negative means none.'],
+    ['What is the standard form of a quadratic?', 'y = ax² + bx + c'],
+    ['How do you factor a difference of squares a² − b²?', '(a − b)(a + b)'],
+    ['What is the vertex form of a quadratic?', 'y = a(x − h)² + k, with vertex (h, k)'],
+    ['What does the zero product property say?', 'If A × B = 0, then A = 0 or B = 0.'],
+    ['How do you find the axis of symmetry from standard form?', 'x = −b / 2a'],
+    ['What are two lines with the same slope called?', 'Parallel. A system of two parallel lines has no solution.'],
+    ['What is the first step to solve a system by elimination?', 'Make the coefficients of one variable opposites, then add the equations.'],
+  ].map(([front, back]) => ({ id: randomUUID(), front: front!, back: back!, source: 'teacher' }));
+  for (const [cls, cards] of [[bio, bioCards], [math, mathCards]] as const)
+    cards.forEach((c, i) => db.run('INSERT INTO flashcards (id, class_id, front, back, source, created_at) VALUES (?, ?, ?, ?, ?, ?)', [c.id, cls, c.front, c.back, c.source, iso(NOW - 9 * D + i * 60_000)]));
+  // Ava has learned some cards; a few are due today.
+  bioCards.slice(0, 9).forEach((c, i) =>
+    db.run('INSERT INTO flashcard_reviews (student_id, card_id, step, due, last_at) VALUES (?, ?, ?, ?, ?)', [avaS.id, c.id, i < 5 ? 2 : 1, iso(i < 6 ? NOW + (i + 1) * D : NOW - H), iso(NOW - (i % 4) * D - 2 * H)]),
+  );
+  // Study activity this week, which feeds goals and class challenges.
+  const logAct = (sid: string, cls: string, kind: string, at: number) => db.run('INSERT INTO activity_log (id, student_id, class_id, kind, ok, at) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), sid, cls, kind, rnd11() < 0.8 ? 1 : 0, iso(at)]);
+  const bioActive = bioStudents.filter((st) => st.diligence > 0.55 && st.email !== 'ava@demo.teachaid');
+  for (const st of bioActive) {
+    const n = Math.round(4 + rnd11() * 14);
+    for (let i = 0; i < n; i++) logAct(st.id, bio, 'flashcard', NOW - rnd11() * 4 * D);
+  }
+  for (let i = 0; i < 14; i++) logAct(avaS.id, bio, 'flashcard', NOW - (i % 3) * D - i * 60_000);
+  for (let i = 0; i < 9; i++) logAct(avaS.id, math, 'practice', NOW - (i % 2) * D - i * 90_000);
+  for (const st of bioStudents.filter((x) => x.diligence > 0.7).slice(0, 10)) for (let i = 0; i < Math.round(2 + rnd11() * 6); i++) logAct(st.id, math, 'practice', NOW - rnd11() * 4 * D);
+  db.run('INSERT INTO challenges (id, class_id, title, kind, target, starts_at, ends_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+    randomUUID(), bio, '300 flashcard reviews before the break', 'flashcards', 300, iso(NOW - 4 * D - H), iso(NOW + 3 * D), iso(NOW - 4 * D - H),
+  ]);
+  db.run('INSERT INTO challenges (id, class_id, title, kind, target, starts_at, ends_at, done_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+    randomUUID(), math, '100 practice questions this week', 'practice', 100, iso(NOW - 4 * D - H), iso(NOW + 3 * D), null, iso(NOW - 4 * D - H),
+  ]);
+  // Ava's goals for this week.
+  for (const [kind, text, target, done] of [
+    ['flashcards', 'Review 20 flashcards', 20, 0],
+    ['practice', 'Answer 15 adaptive practice questions', 15, 0],
+    ['custom', 'Ask Ms. Rivera about the lab report rubric', 1, 1],
+  ] as const)
+    db.run('INSERT INTO goals (id, student_id, week_of, kind, text, target, done, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [randomUUID(), avaS.id, mondayT, kind, text, target, done, iso(NOW - 2 * D)]);
+  // Peer review on the leaf disk lab report.
+  const labA = db.get<{ id: string; questions: string }>("SELECT id, questions FROM assignments WHERE title = 'Lab report: leaf disks'")!;
+  const labQ = (JSON.parse(labA.questions) as Question[]).find((q) => q.type === 'long')!;
+  const labSubs = db
+    .all<{ student_id: string; answers: string; email: string }>('SELECT s.student_id, s.answers, u.email FROM submissions s JOIN users u ON u.id = s.student_id WHERE s.assignment_id = ? AND s.submitted_at IS NOT NULL', [labA.id])
+    .filter((x) => ((JSON.parse(x.answers) as Record<string, string>)[labQ.id] ?? '').trim().split(/\s+/).length >= 10);
+  const PEER_COMMENTS = [
+    'You explained clearly that the disks float because oxygen fills the spaces in the leaf. To make it stronger, say which part of photosynthesis makes the oxygen.',
+    'I like how you used the word "photosynthesis" and linked it to the light. Try adding what the disks did in the first few minutes, because that is your evidence.',
+    'Your first sentence answers the question well. One thing to try: explain why the disks sank at the start, so the reader sees the whole change.',
+    'Good use of evidence from the experiment, especially the timing. You could add a sentence about what would change with less light.',
+  ];
+  const pairs = pairReviewers(labSubs.map((x) => x.student_id), 2, rnd11);
+  const rbLevels = db.get<{ criteria: string }>('SELECT criteria FROM rubrics WHERE id = ?', [labQ.rubricId ?? ''])?.criteria;
+  const critIds = rbLevels ? (JSON.parse(rbLevels) as { id: string }[]).map((c) => c.id) : [];
+  pairs.forEach((p, i) => {
+    const pending = p.reviewer === avaS.id || i % 5 === 4;
+    const levels = pending ? {} : Object.fromEntries(critIds.map((cid, j) => [cid, 2 + ((i + j) % 3)]));
+    db.run(
+      'INSERT OR IGNORE INTO peer_reviews (id, assignment_id, question_id, reviewer_id, author_id, levels, comment, status, created_at, submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [randomUUID(), labA.id, labQ.id, p.reviewer, p.author, JSON.stringify(levels), pending ? '' : PEER_COMMENTS[i % PEER_COMMENTS.length]!, pending ? 'assigned' : 'submitted', iso(NOW - 2 * D), pending ? null : iso(NOW - 2 * D + (i + 1) * 20 * 60_000)],
+    );
+  });
+  db.run('UPDATE assignments SET peer_review = 1 WHERE id = ?', [labA.id]);
+  // Ava's portfolio.
+  const avaLab = JSON.parse(db.get<{ answers: string }>('SELECT answers FROM submissions WHERE assignment_id = ? AND student_id = ?', [labA.id, avaS.id])?.answers ?? '{}') as Record<string, string>;
+  const sysAva = JSON.parse(db.get<{ answers: string }>('SELECT answers FROM submissions WHERE assignment_id = ? AND student_id = ?', [sysA.id, avaS.id])?.answers ?? '{}') as Record<string, string>;
+  const sysLong = sysQs.find((q) => q.type === 'long');
+  const port = (aid: string, title: string, cls: string, content: string, reflection: string, percent: number, skills: string[], at: number) =>
+    db.run('INSERT INTO portfolio_items (id, student_id, assignment_id, title, class_name, content, reflection, percent, skills, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [randomUUID(), avaS.id, aid, title, cls, content, reflection, percent, JSON.stringify(skills), iso(at)]);
+  if (sysLong && sysAva[sysLong.id])
+    port(sysA.id, 'Linear systems homework', 'Math 10', `**${sysLong.prompt}**\n\n${sysAva[sysLong.id]}`, 'The ticket problem was the first time I set up two equations from a word problem by myself.', 92, sysLong.skills ?? [], NOW - 5 * D);
+  if (avaLab[labQ.id])
+    port(labA.id, 'Lab report: leaf disks', 'Biology 10', `**${labQ.prompt}**\n\n${avaLab[labQ.id]}`, 'I was proud that I explained it with evidence from our own experiment instead of the textbook.', 88, labQ.skills ?? [], NOW - 3 * D);
+  // Check-ins: Mr. Okafor is the counsellor. Most students feel fine; a few have hard days.
+  db.run('UPDATE schools SET counsellor_id = ? WHERE id = ?', [okafor, school]);
+  const MOOD_NOTES: Record<string, string> = {
+    'owen': 'Stressed about the quadratics quiz and my part-time job this week.',
+    'isla': "Didn't sleep much. Things at home are a bit hard right now.",
+    'mateo': 'Fine, just tired.',
+  };
+  for (const st of bioStudents) {
+    const base = st.email.startsWith('owen') || st.email.startsWith('isla') ? 2 : 3 + Math.round(rnd11());
+    const noted = Object.keys(MOOD_NOTES).find((k) => st.email.startsWith(k));
+    for (let d = 13; d >= 0; d--) {
+      if (rnd11() < 0.55 && !(noted && d === (noted === 'owen' ? 0 : 1))) continue;
+      const day = torontoDay(NOW - d * D);
+      const mood = Math.max(1, Math.min(5, base + Math.round(rnd11() * 2 - 1)));
+      const key = Object.keys(MOOD_NOTES).find((k) => st.email.startsWith(k));
+      const note = key && d === (key === 'owen' ? 0 : 1) ? MOOD_NOTES[key]! : '';
+      const care = mood <= 2 ? 'low' : null;
+      db.run('INSERT OR IGNORE INTO mood_checkins (id, student_id, school_id, day, mood, note, care, seen_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+        randomUUID(), st.id, school, day, mood, note, care, d > 3 && care ? iso(NOW - (d - 1) * D) : null, iso(NOW - d * D),
+      ]);
+    }
+  }
+  db.run('DELETE FROM mood_checkins WHERE student_id = ? AND day = ?', [avaS.id, todayT]);
 
   return { teacher: 'teacher@demo.teachaid', students: ['ava@demo.teachaid', 'liam@demo.teachaid', 'maya@demo.teachaid'], password: DEMO_PASSWORD };
 }

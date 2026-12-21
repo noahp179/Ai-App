@@ -149,6 +149,8 @@ export interface Me {
   role: Role;
   schoolId: string;
   schoolName: string;
+  /** True for the staff member the school chose to read student check-ins. */
+  isCounsellor?: boolean;
 }
 
 export interface ClassSummary {
@@ -220,6 +222,8 @@ export interface Assignment {
   draws: { bankId: string; count: number; title?: string }[];
   /** After turning in, students explain their answers out loud (or typed) to the tutor; the teacher gets a note on their understanding. */
   oralCheck: boolean;
+  /** Peer review has been started on this assignment. */
+  peerReview?: boolean;
   /** Tools students can open while working. */
   tools: StudentTool[];
   createdAt: string;

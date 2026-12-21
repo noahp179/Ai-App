@@ -733,3 +733,47 @@ svg.trend { width: 100%; height: auto; margin: var(--space-2) 0; }
 .score-dot.s0 { background: var(--bad); }
 .oral-groups { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
 .oral-group { display: grid; grid-template-columns: 200px 1fr; gap: 12px; align-items: baseline; }
+
+/* Round 11: study hub, flashcards, goals, challenges, peer review, portfolio, careers, check-ins */
+.top-gap { margin-top: var(--space-3); }
+.center { text-align: center; }
+.center-row { justify-content: center; margin-top: var(--space-3); }
+.dim { opacity: 0.55; }
+.chip-row { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0; }
+.chip-row .chip { --c: var(--accent); display: inline-flex; align-items: center; gap: 6px; font-size: 13px; white-space: normal; padding: 4px 8px; }
+.chip-btn { font-size: 13px; padding: 6px 10px; border-radius: 999px; border: 1px dashed var(--accent); background: var(--accent-soft); color: var(--accent); }
+.notice.good { background: color-mix(in srgb, var(--good) 12%, white); }
+.prep-plan { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--space-2); }
+.prep-day { border: 1px solid var(--line); border-radius: 10px; padding: var(--space-3); background: var(--bg); }
+.prep-date { font-weight: 600; font-size: 13px; margin-bottom: var(--space-2); }
+.prep-item { font-size: 13px; line-height: 1.4; margin-bottom: 6px; }
+.flashcard { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); width: 100%; max-width: 560px; min-height: 220px; margin: var(--space-4) auto 0; padding: var(--space-5); border: 1px solid var(--line); border-radius: 16px; background: var(--panel); box-shadow: 0 4px 14px rgba(16, 24, 40, 0.08); cursor: pointer; text-align: center; }
+.flashcard.flipped { background: var(--accent-soft); border-color: var(--accent); }
+.flash-text { font-size: 22px; font-weight: 600; line-height: 1.35; color: var(--ink); }
+.flash-side { text-transform: uppercase; letter-spacing: 0.06em; }
+.goal-row { display: grid; grid-template-columns: 1fr auto auto; gap: var(--space-3); align-items: center; padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
+.goal-row:last-of-type { border-bottom: 0; }
+.goal-text .meter { margin-top: 6px; }
+.home-study > div > .card { margin: 0 0 var(--space-4); }
+.challenge { padding: var(--space-3) 0; border-bottom: 1px solid var(--line); }
+.challenge:last-of-type { border-bottom: 0; }
+.meter.big { height: 12px; border-radius: 6px; margin: var(--space-2) 0; }
+.peer-answer { margin: var(--space-3) 0; padding: var(--space-3) var(--space-4); background: var(--bg); border-left: 3px solid var(--accent); border-radius: 6px; white-space: pre-wrap; }
+.peer-rubric { margin: var(--space-3) 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.peer-crit { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); }
+.level-btn { width: 36px; padding: 6px 0; }
+.level-btn.active { background: var(--accent); color: white; border-color: var(--accent); }
+.portfolio { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--space-4); margin-top: var(--space-4); }
+.portfolio .card { margin: 0; }
+.reflection { font-style: italic; color: var(--muted); }
+.career-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--space-3); margin-top: var(--space-3); }
+.career { padding: var(--space-3); border-radius: 10px; background: var(--bg); }
+.mood-card { border-left: 4px solid var(--accent); }
+.mood-row { display: flex; gap: var(--space-2); flex-wrap: wrap; margin: var(--space-3) 0; }
+.mood-btn { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 88px; padding: var(--space-2) var(--space-3); }
+.mood-btn.active { border-color: var(--accent); background: var(--accent-soft); }
+.mood-face { font-size: 24px; }
+.mood-strip { display: flex; gap: 4px; font-size: 18px; }
+.mood-bars { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); }
+.mood-bar { display: grid; grid-template-columns: 140px 1fr 40px; gap: var(--space-3); align-items: center; }
+.mood-btn { height: auto; min-height: 64px; justify-content: center; }

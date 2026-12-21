@@ -502,6 +502,100 @@ export function migrateClassroom(db: Db): void {
       db.userVersion = 14;
     });
   }
+  if (db.userVersion < 15) {
+    db.tx(() => {
+      db.exec(`
+        ALTER TABLE schools ADD COLUMN counsellor_id TEXT;
+        ALTER TABLE assignments ADD COLUMN peer_review INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE flashcards (
+          id TEXT PRIMARY KEY,
+          class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+          front TEXT NOT NULL,
+          back TEXT NOT NULL,
+          source TEXT NOT NULL DEFAULT 'teacher',
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE flashcard_reviews (
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          card_id TEXT NOT NULL REFERENCES flashcards(id) ON DELETE CASCADE,
+          step INTEGER NOT NULL DEFAULT 0,
+          due TEXT NOT NULL,
+          last_at TEXT NOT NULL,
+          PRIMARY KEY (student_id, card_id)
+        );
+        CREATE TABLE activity_log (
+          id TEXT PRIMARY KEY,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          class_id TEXT,
+          kind TEXT NOT NULL,
+          ok INTEGER NOT NULL DEFAULT 1,
+          at TEXT NOT NULL
+        );
+        CREATE INDEX activity_by_student ON activity_log(student_id, at);
+        CREATE INDEX activity_by_class ON activity_log(class_id, at);
+        CREATE TABLE goals (
+          id TEXT PRIMARY KEY,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          week_of TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          text TEXT NOT NULL,
+          target INTEGER NOT NULL DEFAULT 1,
+          done INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE challenges (
+          id TEXT PRIMARY KEY,
+          class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          target INTEGER NOT NULL,
+          starts_at TEXT NOT NULL,
+          ends_at TEXT NOT NULL,
+          done_at TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE peer_reviews (
+          id TEXT PRIMARY KEY,
+          assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+          question_id TEXT NOT NULL,
+          reviewer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          levels TEXT NOT NULL DEFAULT '{}',
+          comment TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'assigned',
+          hidden INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          submitted_at TEXT,
+          UNIQUE (assignment_id, question_id, reviewer_id, author_id)
+        );
+        CREATE TABLE portfolio_items (
+          id TEXT PRIMARY KEY,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          assignment_id TEXT,
+          title TEXT NOT NULL,
+          class_name TEXT NOT NULL DEFAULT '',
+          content TEXT NOT NULL,
+          reflection TEXT NOT NULL DEFAULT '',
+          percent REAL,
+          skills TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE mood_checkins (
+          id TEXT PRIMARY KEY,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+          day TEXT NOT NULL,
+          mood INTEGER NOT NULL,
+          note TEXT NOT NULL DEFAULT '',
+          care TEXT,
+          seen_at TEXT,
+          created_at TEXT NOT NULL,
+          UNIQUE (student_id, day)
+        );
+      `);
+      db.userVersion = 15;
+    });
+  }
 }
 
 function migrateV1(db: Db): void {

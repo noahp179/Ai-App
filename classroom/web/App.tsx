@@ -22,6 +22,7 @@ import { TodayCard } from './pages/Daily';
 import { BanksPage } from './pages/Banks';
 import { MessagesPage, useUnreadMessages } from './pages/Messages';
 import { AdaptiveListPage, AdaptivePage } from './pages/Tutoring';
+import { CheckinsPage, GoalsCard, MoodCheckInCard, StudyHubPage } from './pages/Growth';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
 
 export function App() {
@@ -102,6 +103,9 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'report-cards' && id && sub && staff) page = <ClassReportCardsPage classId={id} termId={sub} />;
   else if (section === 'rubrics' && staff) page = <RubricsPage />;
   else if (section === 'banks' && staff) page = <BanksPage bankId={id} />;
+  else if (section === 'study' && !staff) page = <StudyHubPage tab={id ?? 'prep'} />;
+  else if (section === 'peer-review' && !staff) page = <StudyHubPage tab="peer" />;
+  else if (section === 'checkins' && me.isCounsellor) page = <CheckinsPage />;
   else if (section === 'calendar') page = <CalendarPage me={me} />;
   else if (section === 'notifications') page = <NotificationsPage />;
   else if (section === 'messages') page = <div className="page"><MessagesPage threadId={id} me={me} /></div>;
@@ -149,6 +153,9 @@ function Shell({ me }: { me: Me }) {
               <a href="#/adaptive" className={section === 'adaptive' ? 'nav active' : 'nav'}>
                 Adaptive practice
               </a>
+              <a href="#/study" className={section === 'study' || section === 'peer-review' ? 'nav active' : 'nav'}>
+                Study hub
+              </a>
             </>
           )}
           {staff && (
@@ -163,6 +170,11 @@ function Shell({ me }: { me: Me }) {
               <a href="#/banks" className={section === 'banks' ? 'nav active' : 'nav'}>
                 Question banks
               </a>
+              {me.isCounsellor && (
+                <a href="#/checkins" className={section === 'checkins' ? 'nav active' : 'nav'}>
+                  Check-ins
+                </a>
+              )}
               <a href="#/school" className={section === 'school' ? 'nav active' : 'nav'}>
                 {me.role === 'admin' ? 'School' : 'Settings and AI'}
               </a>
@@ -240,10 +252,14 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
       <h1>Hi, {me.name.split(' ')[0]}</h1>
       <Err msg={error} />
       {!staff && <TodayCard staff={false} />}
+      {!staff && <MoodCheckInCard />}
       {!staff && (
         <div className="home-study">
           <TodayPlan />
-          <ReviewsCard />
+          <div>
+            <GoalsCard />
+            <ReviewsCard />
+          </div>
         </div>
       )}
       {!staff && <h2 className="section-title">Your classes</h2>}

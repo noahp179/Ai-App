@@ -1,3 +1,4 @@
+import { CounsellorSetting } from './Growth';
 import { useEffect, useState } from 'react';
 import type { AiUsageView, SchoolOverview } from '../../shared';
 import { api, go, useLoad } from '../api';
@@ -45,6 +46,7 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
         <>
           <SettingsPage embedded />
           <MarksSettings />
+          <CounsellorSetting />
         </>
       )}
     </div>

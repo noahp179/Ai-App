@@ -1454,3 +1454,153 @@ describe('oral check, whiteboard, graph and student tools', () => {
     await expect(call('GET', `/assignments/${aid}/oral-checks`, s1)).rejects.toThrow();
   });
 });
+
+describe('students: exam prep, practice tests, flashcards, goals, challenges, peer review, portfolio, careers and check-ins', () => {
+  const sid = async (token: string) => ((await call('GET', '/me', token)) as { id: string }).id;
+  const NOTES = 'Photosynthesis is the process plants use to make glucose from light, water and carbon dioxide. The chloroplast is the organelle where photosynthesis happens. If a plant gets no light, it cannot make glucose. Stomata are small openings in the leaf that let gases in and out.';
+
+  it('makes flashcards from the notes and spaces reviews; goals and class challenges count the reviews', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    await call('POST', `/classes/${classId}/assignments`, t, { title: 'Notes', kind: 'homework', materials: NOTES, questions: QUESTIONS, aiMode: 'hints', publish: true });
+    await expect(call('POST', `/classes/${classId}/flashcards/generate`, s1)).rejects.toThrow();
+    const gen = (await call('POST', `/classes/${classId}/flashcards/generate`, t)) as { added: number };
+    expect(gen.added).toBeGreaterThanOrEqual(3);
+    expect(((await call('POST', `/classes/${classId}/flashcards/generate`, t)) as { added: number }).added).toBe(0);
+    const cards = (await call('GET', `/classes/${classId}/flashcards`, t)) as { front: string; back: string }[];
+    expect(cards.map((x) => x.front)).toContain('What is photosynthesis?');
+    expect(cards.find((x) => x.front === 'What is photosynthesis?')!.back).toMatch(/^Photosynthesis is the process/);
+
+    const { id: chId } = (await call('POST', `/classes/${classId}/challenges`, t, { kind: 'flashcards', target: 5, days: 7 })) as { id: string };
+    const goal = (await call('POST', '/me/goals', s1, { kind: 'flashcards', target: 3 })) as { id: string; text: string; progress: number };
+    expect(goal).toMatchObject({ text: 'Review 3 flashcards', progress: 0 });
+    let mine = (await call('GET', '/me/flashcards', s1)) as { dueCount: number; due: { id: string; isNew: boolean }[] }[];
+    const first = mine[0]!.dueCount;
+    expect(mine[0]!.due[0]!.isNew).toBe(true);
+    const r1 = (await call('POST', `/me/flashcards/${mine[0]!.due[0]!.id}/review`, s1, { knew: true })) as { nextInDays: number };
+    expect(r1.nextInDays).toBe(1);
+    await call('POST', `/me/flashcards/${mine[0]!.due[1]!.id}/review`, s1, { knew: false });
+    await call('POST', `/me/flashcards/${mine[0]!.due[2]!.id}/review`, s1, { knew: true });
+    mine = (await call('GET', '/me/flashcards', s1)) as typeof mine;
+    expect(mine[0]!.dueCount).toBe(first - 3);
+    // The missed card comes back after ten minutes.
+    clock = new Date(clock.getTime() + 11 * 60_000);
+    expect(((await call('GET', '/me/flashcards', s1)) as typeof mine)[0]!.dueCount).toBe(first - 2);
+    const goals = (await call('GET', '/me/goals', s1)) as { goals: { progress: number; done: boolean }[]; suggestions: { kind: string }[] };
+    expect(goals.goals[0]).toMatchObject({ progress: 3, done: true });
+    expect(goals.suggestions.map((x) => x.kind)).not.toContain('flashcards');
+    const s2cards = (await call('GET', '/me/flashcards', s2)) as typeof mine;
+    await call('POST', `/me/flashcards/${s2cards[0]!.due[0]!.id}/review`, s2, { knew: true });
+    await call('POST', `/me/flashcards/${s2cards[0]!.due[1]!.id}/review`, s2, { knew: true });
+    const ch = ((await call('GET', `/classes/${classId}/challenges`, s1)) as { id: string; total: number; participants: number; mine: number; done: boolean }[])[0]!;
+    expect(ch).toMatchObject({ id: chId, total: 5, participants: 2, mine: 3, done: true });
+    const notes = (await call('GET', '/notifications', s2)) as { items: { title: string }[] };
+    expect(JSON.stringify(notes)).toMatch(/Challenge complete/);
+    await expect(call('POST', '/me/goals', s1, { kind: 'custom', text: '' })).rejects.toThrow();
+    const custom = (await call('POST', '/me/goals', s1, { kind: 'custom', text: 'Ask one question in class every day' })) as { id: string; done: boolean };
+    expect(((await call('PUT', `/me/goals/${custom.id}`, s1, { done: true })) as { done: boolean }).done).toBe(true);
+    await call('POST', '/me/goals', s1, { kind: 'practice', target: 10 });
+    await expect(call('POST', '/me/goals', s1, { kind: 'ontime' })).rejects.toThrow(/Three goals/);
+  });
+
+  it('plans exam prep from weak skills and makes practice tests with fresh questions', async () => {
+    const { t, classId, s1 } = await setup();
+    const courses = (await call('GET', '/curricula', t)) as { id: string; code: string }[];
+    await call('PUT', `/classes/${classId}/curriculum`, t, { curriculumId: courses.find((c) => c.code === 'MATH10-SAMPLE')!.id });
+    const hw = (await call('POST', `/classes/${classId}/copilot`, t, { codes: ['A2.3', 'B1.2'], kind: 'homework', perSkill: 2 })) as { id: string };
+    await call('PUT', `/assignments/${hw.id}`, t, { aiMode: 'off' });
+    await call('POST', `/assignments/${hw.id}/publish`, t);
+    await call('POST', `/assignments/${hw.id}/start`, s1);
+    await call('POST', `/assignments/${hw.id}/submit`, s1, { answers: {} });
+    const { id: test } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Unit test', kind: 'test', questions: QUESTIONS, aiMode: 'off', publish: true, dueAt: '2026-12-25T14:00:00Z' })) as { id: string };
+    const prep = (await call('GET', '/me/exam-prep', s1)) as { test: { title: string; assignmentId: string }; weak: { code: string }[]; plan: { date: string; items: { action: string }[] }[] }[];
+    expect(prep[0]!.test).toMatchObject({ title: 'Unit test', assignmentId: test });
+    expect(prep[0]!.weak.length).toBeGreaterThan(0);
+    expect(prep[0]!.plan.at(-1)!.items.some((x) => x.action === 'practice-test')).toBe(true);
+    expect(prep[0]!.plan.length).toBe(4);
+    const pt = (await call('POST', '/me/practice-test', s1, { classId })) as { id: string; questions: number };
+    expect(pt.questions).toBeGreaterThanOrEqual(4);
+    const view = (await call('GET', `/assignments/${pt.id}`, s1)) as { title: string; aiMode: string; timeLimitMin: number };
+    expect(view).toMatchObject({ title: 'Practice test: Unit test', aiMode: 'off' });
+    const pt2 = (await call('POST', '/me/practice-test', s1, { classId })) as { id: string };
+    const q1 = ((await call('GET', `/assignments/${pt.id}`, s1)) as { questions: { prompt: string }[] }).questions.map((q) => q.prompt).join('|');
+    const q2 = ((await call('GET', `/assignments/${pt2.id}`, s1)) as { questions: { prompt: string }[] }).questions.map((q) => q.prompt).join('|');
+    expect(q1).not.toBe(q2);
+  });
+
+  it('runs peer review: pairs classmates, blocks unkind or vague comments, and shares the review with the author', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    const klass = (await call('GET', `/classes/${classId}`, t)) as { joinCode: string };
+    const s3 = ((await call('POST', '/signup/student', null, { joinCode: klass.joinCode, name: 'Maya', email: 'maya@x.test', password: 'password1', over13: true })) as { token: string }).token;
+    const { id: rubricId } = (await call('POST', '/rubrics', t, { title: 'Explain it', criteria: [{ id: 'k', name: 'Understanding', levels: ['a', 'b', 'c', 'd'] }] })) as { id: string };
+    const essay = { id: 'e', type: 'long', prompt: 'Explain why leaves are green.', answer: 'chlorophyll reflects green light', points: 4, rubricId };
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Leaves', kind: 'homework', questions: [essay], aiMode: 'off', publish: true })) as { id: string };
+    for (const [tok, text] of [
+      [s1, 'Leaves look green because chlorophyll absorbs red and blue light and reflects the green light back to our eyes.'],
+      [s2, 'The chlorophyll in the chloroplasts takes in most colours of light for photosynthesis but bounces green away.'],
+      [s3, 'Leaves are green since the pigment chlorophyll reflects green wavelengths while absorbing the others for energy.'],
+    ] as const) {
+      await call('POST', `/assignments/${aid}/start`, tok);
+      await call('POST', `/assignments/${aid}/submit`, tok, { answers: { e: text } });
+    }
+    const made = (await call('POST', `/assignments/${aid}/peer-review`, t, { per: 2 })) as { reviews: number };
+    expect(made.reviews).toBe(6);
+    const todo = ((await call('GET', '/me/peer-reviews', s1)) as { toDo: { id: string; answer: string; question: string; rubric: { criteria: { name: string }[] } | null }[] }).toDo;
+    expect(todo[0]!.rubric?.criteria[0]?.name).toBe('Understanding');
+    expect(todo).toHaveLength(2);
+    expect(todo[0]!.answer).not.toMatch(/Leaves look green because/);
+    const vague = (await call('POST', `/peer-reviews/${todo[0]!.id}/check`, s1, { comment: 'good job' })) as { ok: boolean; issues: string[] };
+    expect(vague.ok).toBe(false);
+    const mean = (await call('POST', `/peer-reviews/${todo[0]!.id}/check`, s1, { comment: 'This is a stupid answer and your second sentence makes no sense at all to me.' })) as { ok: boolean; issues: string[] };
+    expect(mean.issues.join(' ')).toMatch(/kind/);
+    await expect(call('POST', `/peer-reviews/${todo[0]!.id}`, s1, { comment: 'good job' })).rejects.toThrow(/specific/);
+    const good = 'Your first sentence clearly names chlorophyll, which I liked. You could add an example, like why leaves turn red in the fall, to show the idea.';
+    expect(((await call('POST', `/peer-reviews/${todo[0]!.id}/check`, s1, { comment: good })) as { ok: boolean }).ok).toBe(true);
+    await call('POST', `/peer-reviews/${todo[0]!.id}`, s1, { comment: good });
+    await expect(call('POST', `/peer-reviews/${todo[0]!.id}`, s1, { comment: good })).rejects.toThrow(/already/);
+    const all = (await call('GET', `/assignments/${aid}/peer-reviews`, t)) as { id: string; author: string; status: string }[];
+    const sent = all.find((x) => x.status === 'submitted')!;
+    const authorTok = sent.author === 'Liam' ? s2 : s3;
+    const got = ((await call('GET', '/me/peer-reviews', authorTok)) as { received: { comment: string; answer?: string }[] }).received;
+    expect(got[0]!.comment).toBe(good);
+    expect(JSON.stringify(got)).not.toMatch(/Ava/);
+    await call('PUT', `/peer-reviews/${sent.id}/hide`, t, {});
+    expect(((await call('GET', '/me/peer-reviews', authorTok)) as { received: unknown[] }).received).toHaveLength(0);
+  });
+
+  it('keeps a portfolio across classes, links skills to careers, and sends check-ins only to the counsellor', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    const essay = { id: 'e', type: 'long', prompt: 'Explain why leaves are green.', answer: 'chlorophyll', points: 4 };
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Leaves', kind: 'homework', questions: [essay], aiMode: 'off', publish: true })) as { id: string };
+    await call('POST', `/assignments/${aid}/start`, s1);
+    await expect(call('POST', '/me/portfolio', s1, { assignmentId: aid })).rejects.toThrow(/turned in/);
+    await call('POST', `/assignments/${aid}/submit`, s1, { answers: { e: 'Chlorophyll reflects green light.' } });
+    const port = (await call('GET', '/me/portfolio', s1)) as { candidates: { assignmentId: string }[] };
+    expect(port.candidates.map((x) => x.assignmentId)).toContain(aid);
+    const item = (await call('POST', '/me/portfolio', s1, { assignmentId: aid, reflection: 'My first science explanation.' })) as { id: string; content: string; className: string };
+    expect(item.content).toMatch(/Chlorophyll reflects green light/);
+    expect(item.className).toBe('Bio');
+    const ava = await sid(s1);
+    expect(((await call('GET', `/students/${ava}/portfolio`, t)) as unknown[]).length).toBe(1);
+    await expect(call('GET', `/students/${ava}/portfolio`, s2)).rejects.toThrow();
+    expect(Array.isArray(await call('GET', '/me/careers', s1))).toBe(true);
+
+    expect(((await call('GET', '/me/mood', s1)) as { enabled: boolean }).enabled).toBe(false);
+    await expect(call('POST', '/me/mood', s1, { mood: 2 })).rejects.toThrow(/not set up/);
+    const staff = (await call('GET', '/school/counsellor', t)) as { staff: { id: string }[] };
+    await call('PUT', '/school/counsellor', t, { userId: staff.staff[0]!.id });
+    const low = (await call('POST', '/me/mood', s1, { mood: 2, note: 'Stressed about the test.' })) as { care: string; support: string };
+    expect(low.care).toBe('low');
+    const urgent = (await call('POST', '/me/mood', s2, { mood: 3, note: 'sometimes i want to die' })) as { care: string; support: string };
+    expect(urgent.care).toBe('urgent');
+    expect(urgent.support).toMatch(/9-8-8/);
+    const seen = (await call('GET', '/counsellor/checkins', t)) as { flagged: { name: string; care: string }[] };
+    expect(seen.flagged.map((x) => x.care).sort()).toEqual(['low', 'urgent']);
+    // Changing today's check-in replaces it.
+    await call('POST', '/me/mood', s1, { mood: 4 });
+    expect(((await call('GET', '/counsellor/checkins', t)) as { flagged: unknown[] }).flagged).toHaveLength(1);
+    // Someone else on staff can't read them.
+    const klass = (await call('GET', '/school', t)) as { teacherCode: string };
+    const t2 = ((await call('POST', '/signup/teacher', null, { teacherCode: klass.teacherCode, name: 'Mr. B', email: 'b@x.test', password: 'password1' })) as { token: string }).token;
+    await expect(call('GET', '/counsellor/checkins', t2)).rejects.toThrow(/counsellor/);
+  });
+});

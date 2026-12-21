@@ -1,3 +1,4 @@
+import { StudentPortfolioCard } from './Growth';
 import { AI_MODE_LABELS, type AiMode } from '../../shared';
 import { ago, fmtDate, go, useLoad } from '../api';
 import { Badge, Empty, Err, pct, tone } from '../ui';
@@ -239,6 +240,7 @@ export function StudentProfilePage({ classId, studentId }: { classId: string; st
           </tbody>
         </table>
       )}
+      <StudentPortfolioCard studentId={studentId} />
     </div>
   );
 }
