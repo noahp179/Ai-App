@@ -66,13 +66,15 @@ export interface Assignment {
   publishedAt: string | null;
   /** A draft with this set is posted automatically at that time. */
   publishAt: string | null;
+  /** Students must explain each answer; the explanation earns a quarter of each question's points. */
+  showThinking: boolean;
   createdAt: string;
 }
 
 /** What a student sees: no answers. */
 export type StudentAssignment = Omit<Assignment, 'questions'> & {
   questions: Omit<Question, 'answer'>[];
-  submission: { startedAt: string; submittedAt: string | null; answers: Record<string, string>; reflection: string } | null;
+  submission: { startedAt: string; submittedAt: string | null; answers: Record<string, string>; reflection: string; activity?: Record<string, { typed: number; pastes: { chars: number; text: string; at: string }[]; ms: number }> } | null;
   grade: GradeView | null;
   /** Answer review opens after this time (the last due date, extensions included). Null: no due date. */
   reviewOpensAt: string | null;
@@ -242,3 +244,43 @@ export interface AssignmentInsights {
   reteach: { code: string; description: string; correctPct: number }[];
   practiceSent: number;
 }
+
+export interface ProgressBadge {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  earned: boolean;
+  progress: number;
+  progressText: string;
+}
+export interface ProgressView {
+  enabled: boolean;
+  xp: number;
+  level: number;
+  levelXp: number;
+  levelSize: number;
+  streak: number;
+  bestStreak: number;
+  weekXp: number;
+  badges: ProgressBadge[];
+  recent: { at: string; points: number; label: string }[];
+}
+export interface WritingView {
+  questionId: string;
+  n: number;
+  typed: number;
+  pasted: number;
+  pastedPct: number;
+  minutes: number;
+  pastes: { chars: number; source: 'tutor' | 'classmate' | 'question' | 'outside'; detail: string; snippet: string }[];
+}
+export interface IntegrityView {
+  studentId: string;
+  name: string;
+  kind: 'paste_outside' | 'paste_tutor' | 'paste_classmate' | 'similar_answer' | 'too_fast' | 'working_mismatch' | 'tutor_attempts';
+  severity: 'high' | 'medium';
+  detail: string;
+}
+/** Key in a submission's answers that holds the student's working for a question (show-your-thinking mode). */
+export const thinkingKey = (questionId: string) => `${questionId}::thinking`;

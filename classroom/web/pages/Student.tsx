@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AI_MODE_LABELS, type GradeView, type StudentAssignment } from '../../shared';
+import { AI_MODE_LABELS, thinkingKey, type GradeView, type StudentAssignment } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
 import { Badge, Empty, Err, Md, Tabs, pct, tone, useAction } from '../ui';
 import { TutorPanel } from './Chat';
@@ -73,7 +73,10 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   useEvents((ev, d) => d.assignmentId === assignmentId && (ev === 'graded' || ev === 'reopened') && reload());
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [reflection, setReflection] = useState('');
-  const pastes = useRef(0);
+  // Writing activity per question, so the teacher can see what was typed and what was pasted (and from where).
+  const activity = useRef<Record<string, { typed: number; pastes: { chars: number; text: string; at: string }[]; ms: number; last?: number }>>({});
+  const act = (qid: string) => (activity.current[qid] ??= { typed: 0, pastes: [], ms: 0 });
+  const activityOut = () => Object.fromEntries(Object.entries(activity.current).map(([k, { last: _l, ...v }]) => [k, v]));
   const dirty = useRef(false);
   const [saved, setSaved] = useState<string>('');
   const [confirming, setConfirming] = useState(false);
@@ -86,6 +89,7 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
     if (data?.submission) {
       setAnswers(data.submission.answers);
       setReflection(data.submission.reflection);
+      if (data.submission.activity) activity.current = { ...data.submission.activity, ...activity.current };
     }
   }, [data?.submission?.startedAt, data?.submission?.submittedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -97,7 +101,7 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
     const t = setInterval(() => {
       if (!dirty.current) return;
       dirty.current = false;
-      api('PUT', `/assignments/${assignmentId}/draft`, { answers: answersRef.current, reflection, pasteCount: pastes.current })
+      api('PUT', `/assignments/${assignmentId}/draft`, { answers: answersRef.current, reflection, activity: activityOut() })
         .then(() => setSaved(`Saved ${new Date().toLocaleTimeString()}`))
         .catch(() => (dirty.current = true));
     }, 4000);
@@ -116,12 +120,20 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
     dirty.current = true;
     setAnswers({ ...answers, [id]: v });
   };
-  const onPaste = () => {
-    pastes.current += 1;
+  const onPaste = (qid: string) => (e: React.ClipboardEvent) => {
+    const text = e.clipboardData.getData('text');
+    act(qid).pastes.push({ chars: text.length, text: text.slice(0, 400), at: new Date().toISOString() });
+  };
+  const onKey = (qid: string) => (e: React.KeyboardEvent) => {
+    const x = act(qid);
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) x.typed += 1;
+    const t = Date.now();
+    if (x.last && t - x.last < 60_000) x.ms += t - x.last;
+    x.last = t;
   };
   const submit = () =>
     a.run(async () => {
-      await api('POST', `/assignments/${assignmentId}/submit`, { answers, reflection, pasteCount: pastes.current });
+      await api('POST', `/assignments/${assignmentId}/submit`, { answers, reflection, activity: activityOut() });
       setConfirming(false);
       reload();
     });
@@ -174,9 +186,26 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
                       ))}
                     </div>
                   ) : q.type === 'long' ? (
-                    <textarea rows={6} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste} onChange={(e) => edit(q.id, e.target.value)} />
+                    <textarea rows={6} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste(q.id)} onKeyDown={onKey(q.id)} onChange={(e) => edit(q.id, e.target.value)} />
                   ) : (
-                    <input inputMode={q.type === 'numeric' ? 'decimal' : 'text'} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste} onChange={(e) => edit(q.id, e.target.value)} />
+                    <input inputMode={q.type === 'numeric' ? 'decimal' : 'text'} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste(q.id)} onKeyDown={onKey(q.id)} onChange={(e) => edit(q.id, e.target.value)} />
+                  )}
+                  {data.showThinking && q.type !== 'long' && (
+                    <div className="thinking">
+                      <label className="field-label" htmlFor={`think-${q.id}`}>
+                        Show your thinking
+                      </label>
+                      <textarea
+                        id={`think-${q.id}`}
+                        rows={3}
+                        disabled={submitted}
+                        placeholder="Write your steps: what you did first, and why."
+                        value={answers[thinkingKey(q.id)] ?? ''}
+                        onPaste={onPaste(thinkingKey(q.id))}
+                        onKeyDown={onKey(thinkingKey(q.id))}
+                        onChange={(e) => edit(thinkingKey(q.id), e.target.value)}
+                      />
+                    </div>
                   )}
                   {result && submitted && <div className="muted small">{result.note}</div>}
                 </div>

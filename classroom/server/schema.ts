@@ -90,6 +90,19 @@ export function migrateClassroom(db: Db): void {
       db.userVersion = 5;
     });
   }
+  if (db.userVersion < 6) {
+    db.tx(() => {
+      db.exec(`
+        -- Per-question writing activity from the browser: characters typed, pastes (size and a snippet) and active time.
+        ALTER TABLE submissions ADD COLUMN activity TEXT NOT NULL DEFAULT '{}';
+        -- Show-your-thinking mode: students explain each answer, and the explanation earns a share of the points.
+        ALTER TABLE assignments ADD COLUMN show_thinking INTEGER NOT NULL DEFAULT 0;
+        -- Points, levels, streaks and badges for students in this class.
+        ALTER TABLE classes ADD COLUMN gamify INTEGER NOT NULL DEFAULT 1;
+      `);
+      db.userVersion = 6;
+    });
+  }
 }
 
 function migrateV1(db: Db): void {

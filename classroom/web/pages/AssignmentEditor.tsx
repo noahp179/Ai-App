@@ -32,6 +32,7 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
     dueAt: '',
     publishAt: '',
     targetGroup: '',
+    showThinking: false,
   });
   const [questions, setQuestions] = useState<Question[]>([blank()]);
   const a = useAction();
@@ -51,6 +52,7 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
       dueAt: toLocal(x.dueAt),
       publishAt: toLocal(x.publishAt),
       targetGroup: x.targetGroup === '__individual__' ? '' : x.targetGroup,
+      showThinking: x.showThinking,
     });
     setQuestions(x.questions.length ? x.questions : [blank()]);
   }, [existing.data]);
@@ -127,6 +129,12 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
 
         <div className="card">
           <h3>AI tutor rules</h3>
+          <label className="check thinking-toggle">
+            <input type="checkbox" checked={f.showThinking} onChange={(e) => setF({ ...f, showThinking: e.target.checked })} />
+            <span>
+              <strong>Show your thinking.</strong> <span className="muted">Students explain how they got each answer. The working is worth a quarter of each question's points, and the answer must appear in it.</span>
+            </span>
+          </label>
           <div className="modes">
             {(Object.keys(AI_MODE_LABELS) as AiMode[]).map((m) => (
               <label key={m} className={f.aiMode === m ? 'mode active' : 'mode'}>

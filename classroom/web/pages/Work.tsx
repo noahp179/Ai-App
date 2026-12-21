@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AI_MODE_LABELS, type Assignment, type ChatMessage, type GradeView } from '../../shared';
+import { AI_MODE_LABELS, thinkingKey, type Assignment, type ChatMessage, type GradeView, type WritingView } from '../../shared';
 import { api, ago, fmtDate, go, useLoad } from '../api';
 import { Badge, Err, Md, pct, useAction } from '../ui';
 import { ChatLog } from './Chat';
@@ -24,6 +24,7 @@ const toLocal = (iso: string | null) => (iso ? new Date(Date.parse(iso) - new Da
 /** Everything about one student's work on one assignment, with every teacher edit in one place. */
 export function WorkPage({ assignmentId, studentId }: { assignmentId: string; studentId: string }) {
   const { data, error, reload } = useLoad<WorkView>(`/assignments/${assignmentId}/students/${studentId}/work`);
+  const writing = useLoad<WritingView[]>(`/assignments/${assignmentId}/students/${studentId}/writing`, [data?.submission?.submittedAt]);
   const [earned, setEarned] = useState<Record<string, string>>({});
   const [ai, setAi] = useState('');
   const [comment, setComment] = useState('');
@@ -100,7 +101,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
           )}
           {late && <Badge tone="warn">Late</Badge>}
           {data.target.dueAt && <span className="muted small">Due {fmtDate(data.target.dueAt)}{data.target.dueOverride ? ' (extended)' : ''}</span>}
-          {sub && <span className="muted small">{sub.pasteCount} pastes into answers</span>}
+          {sub && <span className="muted small">{sub.pasteCount} paste{sub.pasteCount === 1 ? '' : 's'} into answers</span>}
         </div>
         {saved && <div className="alert">{saved}</div>}
         <Err msg={a.error ?? error} />
@@ -174,6 +175,13 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
               ) : (
                 <div className="answer">{sub?.answers[q.id] || <span className="muted">No answer</span>}</div>
               )}
+              {x.showThinking && q.type !== 'long' && !editing && (
+                <div className="thinking-view">
+                  <span className="field-label">Their working</span>
+                  <div>{sub?.answers[thinkingKey(q.id)] || <span className="muted">No working shown</span>}</div>
+                </div>
+              )}
+              {!editing && <WritingLine w={writing.data?.find((y) => y.questionId === q.id)} />}
               <div className="muted small">
                 Answer key: {q.answer} {r && `· ${r.note}`}
               </div>
@@ -318,3 +326,23 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
   );
 }
 
+
+const SOURCE_TONE = { tutor: 'bad', classmate: 'bad', outside: 'warn', question: 'plain' } as const;
+
+/** How the student wrote one answer: typed or pasted, from where, and how long they spent. */
+function WritingLine({ w }: { w: WritingView | undefined }) {
+  if (!w || (!w.typed && !w.pasted)) return null;
+  return (
+    <div className="writing">
+      <span className="muted small">
+        Typed {w.typed} characters{w.pasted ? ` · pasted ${w.pasted} (${w.pastedPct}% of the answer)` : ''}
+        {w.minutes ? ` · ${w.minutes < 1 ? 'under a minute' : `${Math.round(w.minutes)} min`} writing` : ''}
+      </span>
+      {w.pastes.map((p, i) => (
+        <div key={i} className="paste">
+          <Badge tone={SOURCE_TONE[p.source]}>{p.detail}</Badge> <span className="muted small">“{p.snippet}{p.snippet.length >= 160 ? '…' : ''}”</span>
+        </div>
+      ))}
+    </div>
+  );
+}

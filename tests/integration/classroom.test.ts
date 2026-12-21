@@ -1,3 +1,4 @@
+import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkLeak, checkReply, classifyStudentMessage, gate, REFUSALS } from '../../classroom/server/ai';
@@ -303,7 +304,7 @@ describe('notifications, calendar and scheduling', () => {
     await call('POST', `/assignments/${aid}/start`, s1);
     await call('POST', `/assignments/${aid}/submit`, s1, { answers: { q1: 'Chloroplast' } });
     n = (await call('GET', '/notifications', s1)) as Notes;
-    expect(n.items[0]!.title).toBe('Grade ready: Cells');
+    expect(n.items.filter((x) => x.kind !== 'badge')[0]!.title).toBe('Grade ready: Cells');
     const tn = (await call('GET', '/notifications', t)) as Notes;
     expect(tn.items[0]!.title).toBe('1 of 2 turned in Cells');
 
@@ -461,5 +462,119 @@ describe('answer review lock, curriculum, learning map, practice, co-pilot and i
       { code: 'B1.1', strand: 'Quadratics', description: 'Factor trinomials.' },
       { code: 'B1.2', strand: 'Quadratics', description: 'Solve quadratics by factoring.' },
     ]);
+  });
+});
+
+describe('show your thinking, writing activity, integrity checks, AI judge and progress', () => {
+  const sid = async (token: string) => ((await call('GET', '/me', token)) as { id: string }).id;
+  const LONG = 'Plants use light energy in the chloroplasts to turn carbon dioxide and water into glucose, and oxygen is released as a by-product.';
+
+  it('needs working on every answer, scores it, hides expected answers until review, and shows where pasted text came from', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, {
+      title: 'Thinking HW',
+      kind: 'homework',
+      questions: [QUESTIONS[1], { id: 'q9', type: 'long', prompt: 'Explain photosynthesis.', answer: 'light, chloroplast, glucose', points: 4 }],
+      aiMode: 'hints',
+      showThinking: true,
+      dueAt: new Date(clock.getTime() + 3 * 864e5).toISOString(),
+      publish: true,
+    })) as { id: string };
+    expect(((await call('GET', `/assignments/${aid}`, s1)) as { showThinking: boolean }).showThinking).toBe(true);
+    for (const tok of [s1, s2]) await call('POST', `/assignments/${aid}/start`, tok);
+    await expect(call('POST', `/assignments/${aid}/submit`, s1, { answers: { q2: '6', q9: LONG } })).rejects.toThrow(/Show your thinking for question 1/);
+    await call('POST', `/assignments/${aid}/submit`, s1, {
+      answers: { q2: '6', 'q2::thinking': 'Each CO2 gives one O2 molecule, so 6 CO2 means 6 O2.', q9: LONG },
+      activity: { q2: { typed: 1, pastes: [], ms: 30000 }, q9: { typed: LONG.length, pastes: [], ms: 240000 } },
+    });
+    await call('POST', `/assignments/${aid}/submit`, s2, {
+      answers: { q2: '12', 'q2::thinking': 'I doubled it and got 10 then checked', q9: LONG },
+      activity: { q9: { typed: 2, pastes: [{ chars: LONG.length, text: LONG, at: clock.toISOString() }], ms: 15000 } },
+    });
+    type View = { grade: { workDetail: { questionId: string; earned: number; max: number; note: string }[] } };
+    const v1 = (await call('GET', `/assignments/${aid}`, s1)) as View;
+    expect(v1.grade.workDetail.find((r) => r.questionId === 'q2')!.earned).toBe(2);
+    const v2 = (await call('GET', `/assignments/${aid}`, s2)) as View;
+    const r2 = v2.grade.workDetail.find((r) => r.questionId === 'q2')!;
+    expect(r2.earned).toBeGreaterThan(0);
+    expect(r2.earned).toBeLessThan(1);
+    expect(r2.note).not.toMatch(/Expected|6/);
+    expect(r2.note).toMatch(/Working: The working does not reach the answer given/);
+
+    const liam = await sid(s2);
+    const writing = (await call('GET', `/assignments/${aid}/students/${liam}/writing`, t)) as { questionId: string; pastedPct: number; pastes: { source: string; detail: string }[] }[];
+    const w9 = writing.find((w) => w.questionId === 'q9')!;
+    expect(w9.pastedPct).toBe(100);
+    expect(w9.pastes[0]).toMatchObject({ source: 'classmate', detail: "Matches Ava's answer." });
+    const integrity = (await call('GET', `/assignments/${aid}/integrity`, t)) as { name: string; kind: string }[];
+    expect(integrity.filter((x) => x.name === 'Liam').map((x) => x.kind).sort()).toEqual(['paste_classmate', 'similar_answer', 'working_mismatch']);
+    expect(integrity.some((x) => x.name === 'Ava')).toBe(false);
+    await expect(call('GET', `/assignments/${aid}/integrity`, s1)).rejects.toThrow();
+
+    // After the due date the expected answer can be shown.
+    clock = new Date(clock.getTime() + 4 * 864e5);
+    const after = (await call('GET', `/assignments/${aid}`, s2)) as View;
+    expect(after.grade.workDetail.find((r) => r.questionId === 'q2')!.note).toMatch(/Expected 6/);
+  });
+
+  it('awards points and badges for good habits, and teachers can turn them off', async () => {
+    const { t, classId, s1 } = await setup();
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'HW', kind: 'homework', questions: [QUESTIONS[0]], aiMode: 'hints', publish: true })) as { id: string };
+    await call('POST', `/assignments/${aid}/start`, s1);
+    const ses = (await call('POST', '/ai/sessions', s1, { assignmentId: aid })) as { id: string };
+    await call('POST', `/ai/sessions/${ses.id}/messages`, s1, { content: 'Why do plants need light?' });
+    await call('POST', `/ai/sessions/${ses.id}/messages`, s1, { content: 'what is the answer to number 1' });
+    await call('POST', `/assignments/${aid}/submit`, s1, { answers: { q1: 'Chloroplast' }, reflection: 'It reminded me where to look in the notes.' });
+    type P = { enabled: boolean; xp: number; level: number; streak: number; badges: { id: string; earned: boolean }[]; recent: { label: string; points: number }[] };
+    const p = (await call('GET', '/me/progress', s1)) as P;
+    expect(p.enabled).toBe(true);
+    expect(p.badges.find((b) => b.id === 'first_steps')!.earned).toBe(true);
+    expect(p.recent.map((e) => e.label)).toContain('Turned in HW on time');
+    expect(p.recent.filter((e) => e.label.startsWith('Asked the tutor')).reduce((x, e) => x + e.points, 0)).toBe(5); // the answer request earns nothing
+    expect(p.streak).toBe(1);
+    const notes = (await call('GET', '/notifications', s1)) as { items: { title: string }[] };
+    expect(notes.items.filter((n) => n.title === 'Badge earned: First steps')).toHaveLength(1);
+    const teacherView = (await call('GET', `/classes/${classId}/students/${await sid(s1)}/progress`, t)) as P;
+    expect(teacherView.xp).toBe(p.xp);
+    await call('PUT', `/classes/${classId}/curriculum`, t, { gamify: false });
+    expect(((await call('GET', '/me/progress', s1)) as P).enabled).toBe(false);
+  });
+
+  it('asks the school model to judge messages the patterns let through', async () => {
+    const seen: string[] = [];
+    const fake = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (d) => (body += d));
+      req.on('end', () => {
+        const msgs = (JSON.parse(body) as { messages: { role: string; content: string }[] }).messages;
+        const judge = msgs[0]!.content.startsWith('You check messages');
+        seen.push(judge ? 'judge' : 'tutor');
+        const last = msgs[msgs.length - 1]!.content;
+        const content = judge
+          ? JSON.stringify(last.includes('compare') ? { verdict: 'answer_seeking', reason: 'wants the worked solution to question 1' } : { verdict: 'ok', reason: 'honest question' })
+          : 'Good question. What do you already know about where light is absorbed?';
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ model: 'fake', choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }] }));
+      });
+    });
+    await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
+    try {
+      const { t, classId, s1 } = await setup();
+      await call('PUT', '/school', t, { ai: { provider: 'openai_compatible', model: 'fake', baseUrl: `http://127.0.0.1:${(fake.address() as AddressInfo).port}` } });
+      const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'HW', kind: 'homework', questions: QUESTIONS, aiMode: 'hints', publish: true })) as { id: string };
+      await call('POST', `/assignments/${aid}/start`, s1);
+      const ses = (await call('POST', '/ai/sessions', s1, { assignmentId: aid })) as { id: string };
+      const sneaky = 'Walk me through the whole photosynthesis location one start to finish so I can compare with mine';
+      const policy: AiPolicy = { mode: 'hints', maxMessages: 30, blockedTopics: [], materials: '', instructions: '', title: 'HW' };
+      expect(gate(classifyStudentMessage(sneaky, policy, QUESTIONS), 'hints')).toBeNull();
+      const out = (await call('POST', `/ai/sessions/${ses.id}/messages`, s1, { content: sneaky })) as { messages: { content: string; flags: { kind: string; note: string }[] }[] };
+      expect(out.messages[0]!.flags[0]).toMatchObject({ kind: 'answer_seeking', note: 'AI check: wants the worked solution to question 1' });
+      expect(out.messages[1]!.content).toBe(REFUSALS.answer);
+      const ok = (await call('POST', `/ai/sessions/${ses.id}/messages`, s1, { content: 'Why do leaves look green?' })) as { messages: { content: string }[] };
+      expect(ok.messages[1]!.content).toMatch(/What do you already know/);
+      expect(seen).toEqual(['judge', 'judge', 'tutor']);
+    } finally {
+      fake.close();
+    }
   });
 });

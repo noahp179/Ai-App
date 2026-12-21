@@ -1,7 +1,7 @@
 import { AI_MODE_LABELS, type AiMode } from '../../shared';
 import { ago, fmtDate, go, useLoad } from '../api';
 import { Badge, Empty, Err, pct, tone } from '../ui';
-import { TeacherStudentMap } from './Learning';
+import { TeacherStudentMap, TeacherStudentProgress } from './Learning';
 
 interface Profile {
   student: { id: string; name: string; email: string; group: string };
@@ -82,6 +82,7 @@ export function StudentProfilePage({ classId, studentId }: { classId: string; st
         </div>
       </div>
       <TeacherStudentMap classId={classId} studentId={data.student.id} />
+      <TeacherStudentProgress classId={classId} studentId={data.student.id} />
       <h3>Assignments</h3>
       <table>
         <thead>

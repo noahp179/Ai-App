@@ -12,6 +12,8 @@ import { StudentProfilePage } from './pages/Profile';
 import { WorkPage } from './pages/Work';
 import { Err } from './ui';
 import { CalendarPage } from './pages/Calendar';
+import { ProgressPage } from './pages/Learning';
+import type { ProgressView } from '../shared';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
 
 export function App() {
@@ -44,6 +46,7 @@ export function App() {
 function Shell({ me }: { me: Me }) {
   const route = useRoute();
   const classes = useLoad<ClassSummary[]>('/classes', [route[0], route[1]]);
+  const progress = useLoad<ProgressView>(me.role === 'student' ? '/me/progress' : null, [route[0], route[1]]);
   const notes = useNotifications();
   const staff = me.role !== 'student';
   const signOut = async () => {
@@ -62,6 +65,7 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'assignment' && id) page = staff ? <AssignmentResultsPage assignmentId={id} /> : <StudentAssignmentPage assignmentId={id} />;
   else if (section === 'submission' && id) page = <SubmissionPage submissionId={id} />;
   else if (section === 'self-study') page = <SelfStudyPage />;
+  else if (section === 'progress' && !staff) page = <ProgressPage />;
   else if (section === 'calendar') page = <CalendarPage me={me} />;
   else if (section === 'notifications') page = <NotificationsPage />;
   else if (section === 'school' && staff) page = <SchoolPage />;
@@ -96,6 +100,10 @@ function Shell({ me }: { me: Me }) {
               <div className="nav-head">Learn</div>
               <a href="#/self-study" className={section === 'self-study' ? 'nav active' : 'nav'}>
                 Self-study tutor
+              </a>
+              <a href="#/progress" className={section === 'progress' ? 'nav active' : 'nav'}>
+                My progress
+                {progress.data?.enabled && <span className="nav-level">Lv {progress.data.level}</span>}
               </a>
             </>
           )}

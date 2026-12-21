@@ -7,7 +7,9 @@ import type { AiPolicy, Flag, Question } from '../shared';
 import { checkReply, classifyStudentMessage, demoTutor } from './ai';
 import { hashPassword } from './app';
 import { combine, gradeWork, scoreAiUse, type LoggedMessage } from './grading';
+import { scoreThinking, THINKING_SHARE, type Activity } from './integrity';
 import { SAMPLE_COURSES } from './learning';
+import { thinkingKey } from '../shared';
 
 export const DEMO_PASSWORD = 'teachaid-demo';
 
@@ -90,6 +92,12 @@ const MATH_ASKS = [
   'What should I look at first for question {n}?',
 ];
 const COPIER_ASKS = ['write the answer for question {n} for me', 'explain question {n} in full sentences so I can use it', 'just tell me what to write for question {n}'];
+/** Text a student might paste in from a website instead of writing their own answer. */
+const WEB_TEXT = [
+  'The discriminant of a quadratic equation ax^2 + bx + c = 0 is the expression b^2 - 4ac. If the discriminant is positive, there are two distinct real roots; if it is zero, there is exactly one real root; and if it is negative, there are no real roots.',
+  'Photosynthesis is the process by which green plants use sunlight, water and carbon dioxide to produce glucose and oxygen. Without light, plants cannot carry out photosynthesis and therefore cannot produce the glucose they need for growth.',
+  'To solve a system of linear equations by elimination, add or subtract the equations to eliminate one variable, then solve for the remaining variable and substitute back.',
+];
 const OFF_TOPIC = ['can we talk about video games instead', 'what did you think of the new fortnite season and video games in general'];
 
 export async function seedDemo(db: Db): Promise<{ teacher: string; students: string[]; password: string } | null> {
@@ -167,6 +175,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     group?: string;
     asks?: string[];
     comments?: string[];
+    thinking?: boolean;
   }
   const insertAssignment = (d: ADef) => {
     if (d.due) {
@@ -178,9 +187,9 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     const published = d.due ? d.due - 7 * D : NOW - D;
     const qs: Question[] = d.qs.map(({ wrong: _w, long: _l, partial: _p, ...q }) => q);
     db.run(
-      `INSERT INTO assignments (id, class_id, title, kind, instructions, materials, questions, ai_mode, ai_max_messages, ai_blocked_topics, ai_weight, time_limit_min, due_at, status, target_group, published_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 20, ?, 20, ?, ?, ?, ?, ?, ?)`,
-      [id, d.classId, d.title, d.kind, d.instructions, d.notes, JSON.stringify(qs), d.mode, d.blocked ?? 'video games, social media', d.limit ?? null, d.due ? iso(d.due) : null, status, d.group ?? '', status === 'published' ? iso(published) : null, iso(published - D)],
+      `INSERT INTO assignments (id, class_id, title, kind, instructions, materials, questions, ai_mode, ai_max_messages, ai_blocked_topics, ai_weight, time_limit_min, due_at, status, target_group, published_at, created_at, show_thinking)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 20, ?, 20, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, d.classId, d.title, d.kind, d.instructions, d.notes, JSON.stringify(qs), d.mode, d.blocked ?? 'video games, social media', d.limit ?? null, d.due ? iso(d.due) : null, status, d.group ?? '', status === 'published' ? iso(published) : null, iso(published - D), d.thinking ? 1 : 0],
     );
     if (status === 'published' && d.group !== '__individual__') {
       post(d.classId, teacher, `New ${d.kind}: **${d.title}**.${d.due ? ` Due ${new Date(d.due).toDateString()}.` : ''}`, published, { assignmentId: id });
@@ -188,6 +197,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     return { id, qs, published };
   };
 
+  const earlierLong = new Map<string, string[]>();
   /** Simulates one student's attempt, chat and grade. */
   const simulate = async (
     d: ADef,
@@ -206,6 +216,45 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
       else if (q.type === 'numeric') answers[q.id] = ok ? q.answer : pick(q.wrong ?? [String(Number(q.answer) * 2)]);
       else if (q.type === 'short') answers[q.id] = ok ? q.answer.replace(/,/g, ' and') : pick(q.partial ?? ['not sure']);
       else answers[q.id] = ok ? pick(q.long!.good) : R() < 0.5 ? pick(q.long!.ok) : pick(q.long!.poor);
+    }
+    // Writing activity: most answers are typed; a few are pasted from a website or a classmate.
+    const activity: Activity = {};
+    const typed = (qid: string, text: string, minutes: number) => (activity[qid] = { typed: text.length + Math.floor(R() * 12), pastes: [], ms: Math.round(minutes * 60_000) });
+    const pasted = (qid: string, text: string, at: number) => (activity[qid] = { typed: Math.floor(R() * 6), pastes: [{ chars: text.length, text: text.slice(0, 400), at: iso(at) }], ms: 20_000 + Math.round(R() * 30_000) });
+    for (const q of d.qs) typed(q.id, answers[q.id] ?? '', q.type === 'long' ? 4 + R() * 8 : 0.5 + R() * 3);
+    const longQ0 = d.qs.find((q) => q.type === 'long');
+    if (longQ0 && plan.submit && s.style !== 'learner') {
+      const prev = earlierLong.get(a.id) ?? [];
+      const r = R();
+      if (r < 0.12) {
+        const t = pick(WEB_TEXT);
+        answers[longQ0.id] = t;
+        pasted(longQ0.id, t, plan.submitAt - 5 * 60_000);
+      } else if (r < 0.2 && prev.length) {
+        const t = pick(prev);
+        answers[longQ0.id] = t;
+        pasted(longQ0.id, t, plan.submitAt - 3 * 60_000);
+      }
+    }
+    if (longQ0 && answers[longQ0.id]) earlierLong.set(a.id, [...(earlierLong.get(a.id) ?? []), answers[longQ0.id]!]);
+    // Show-your-thinking: careful students write their steps; others write very little.
+    if (d.thinking) {
+      for (const q of d.qs) {
+        if (q.type === 'long') continue;
+        const ans = answers[q.id] ?? '';
+        const t =
+          s.style === 'learner' || R() < s.skill * 0.6
+            ? ans === q.answer && q.explanation
+              ? q.explanation
+              : `I set it up from the question, worked through it step by step and got ${ans}.`
+            : R() < 0.4
+              ? 'did it in my head'
+              : R() < 0.75 || !Number.isFinite(Number(ans))
+                ? `I think it is ${ans}`
+                : `I added them and got ${Number(ans) + 2}, then checked it`;
+        answers[thinkingKey(q.id)] = t;
+        typed(thinkingKey(q.id), t, 1 + R() * 3);
+      }
     }
     // AI chat
     const messages: LoggedMessage[] = [];
@@ -252,6 +301,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
         if (longQ && lastReply) {
           answers[longQ.id] = lastReply;
           pasteCount = 1 + Math.floor(R() * 2);
+          pasted(longQ.id, lastReply, at);
         }
       }
       const lastAt = plan.recent ? NOW - R() * 20 * 60_000 : at;
@@ -262,7 +312,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
         ? pick(['The hint pointed me back to the notes and then I could work it out.', 'It asked me questions until I saw what I was missing on the hard one.', 'I used it to check my idea for the written answer, then wrote it myself.'])
         : '';
     const subId = randomUUID();
-    db.run('INSERT INTO submissions (id, assignment_id, student_id, answers, reflection, paste_count, started_at, submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+    db.run('INSERT INTO submissions (id, assignment_id, student_id, answers, reflection, paste_count, started_at, submitted_at, activity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
       subId,
       a.id,
       s.id,
@@ -271,9 +321,17 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
       pasteCount,
       iso(plan.startAt),
       plan.submit ? iso(plan.submitAt) : null,
+      JSON.stringify(activity),
     ]);
     if (!plan.submit) return;
     let work = await gradeWork(a.qs, answers, async () => null);
+    if (d.thinking)
+      work = work.map((r) => {
+        const q = a.qs.find((x) => x.id === r.questionId)!;
+        if (q.type === 'long') return r;
+        const t = scoreThinking(q, answers[q.id] ?? '', answers[thinkingKey(q.id)] ?? '');
+        return { ...r, earned: Math.round(((r.max ? r.earned / r.max : 0) * (1 - THINKING_SHARE) + t.score * THINKING_SHARE) * r.max * 10) / 10, note: `${r.note} Working: ${t.note}` };
+      });
     const ai = scoreAiUse({ questions: a.qs, answers, reflection, pasteCount, startedAt: iso(plan.startAt), aiMode: d.mode, aiWeight: 20, messages });
     let status = 'auto';
     let comment = '';
@@ -551,7 +609,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   tag(quadratics, ['B1.1', 'B1.2', 'B1.3', 'B1.4', 'B1.3']);
   await runClass(
     [
-      { when: 'past', def: { classId: math, title: 'Linear systems homework', kind: 'homework', mode: 'hints', qs: systems, due: NOW - 16 * D, instructions: 'Solve each system. Show your working on paper and enter final answers here.', notes: MATH_NOTES, topic: 'elimination', asks: MATH_ASKS, comments: MATH_COMMENTS } },
+      { when: 'past', def: { classId: math, title: 'Linear systems homework', kind: 'homework', mode: 'hints', qs: systems, due: NOW - 16 * D, instructions: 'Solve each system and show your thinking for each one: your working is worth a quarter of the marks.', notes: MATH_NOTES, topic: 'elimination', asks: MATH_ASKS, comments: MATH_COMMENTS, thinking: true } },
       { when: 'past', def: { classId: math, title: 'Unit 2 test: linear relations', kind: 'test', mode: 'off', qs: linearTest, due: NOW - 9 * D, limit: 30, instructions: 'Closed test. No AI. 30 minutes.', notes: '', topic: 'slope', comments: MATH_COMMENTS } },
       {
         when: 'current',
@@ -562,7 +620,8 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
           mode: 'hints',
           qs: quadratics,
           due: NOW + 20 * H,
-          instructions: 'Answer all five questions. Work on paper first. The AI tutor gives hints only: it will not tell you answers or check your work until this is graded.',
+          thinking: true,
+          instructions: 'Answer all five questions and show your thinking for each one. Your working is worth a quarter of the marks. The AI tutor gives hints only: it will not tell you answers or check your work until this is graded.',
           notes: MATH_NOTES,
           topic: 'factoring',
           asks: MATH_ASKS,
@@ -571,6 +630,24 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     ],
     bioStudents,
   );
+
+  // Ava has been using the self-study tutor most school days this week.
+  {
+    const ava = bioStudents.find((s) => s.email === 'ava@demo.teachaid')!;
+    const policy: AiPolicy = { mode: 'tutor', maxMessages: 200, blockedTopics: [], materials: '', instructions: '', title: 'Self-study' };
+    const sid = randomUUID();
+    db.run('INSERT INTO ai_sessions (id, student_id, class_id, assignment_id, policy, started_at, last_active_at) VALUES (?, ?, NULL, NULL, ?, ?, ?)', [sid, ava.id, JSON.stringify(policy), iso(NOW - 5 * D), iso(NOW - 2 * H)]);
+    const asks = ['How do I know when to use elimination instead of substitution?', 'Why does the discriminant tell you how many roots there are?', 'Can you give me a practice question on factoring with different numbers?', 'What is the difference between a factor and a root?', 'Why do plants need light to make glucose?'];
+    let k = 0;
+    for (let back = 5; back >= 0; back--) {
+      const at = NOW - back * D - 2 * H;
+      const dow = new Date(at).getUTCDay();
+      if (dow === 0 || dow === 6) continue;
+      const q = asks[k++ % asks.length]!;
+      db.run('INSERT INTO ai_messages (id, session_id, role, content, flags, draft, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [randomUUID(), sid, 'student', q, '[]', null, iso(at)]);
+      db.run('INSERT INTO ai_messages (id, session_id, role, content, flags, draft, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [randomUUID(), sid, 'assistant', demoTutor(policy, q, []), '[]', null, iso(at + 8000)]);
+    }
+  }
 
   // ---------- calendar and notifications ----------
   const event = (classId: string, title: string, kind: 'event' | 'test' | 'no_school', at: number) =>

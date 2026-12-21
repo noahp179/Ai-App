@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { AssignmentInsights, ClassSkillRow, CurriculumView, ExpectationView, LearningMap, SkillView } from '../../shared';
+import type { AssignmentInsights, ClassSkillRow, CurriculumView, ExpectationView, IntegrityView, LearningMap, ProgressView, SkillView } from '../../shared';
 import { api, fmtDate, go, useLoad } from '../api';
 import { Badge, Empty, Err, Field, pct, tone, useAction } from '../ui';
 
@@ -101,6 +101,7 @@ export function TeacherStudentMap({ classId, studentId }: { classId: string; stu
 interface SkillsData {
   curriculum: CurriculumView | null;
   autoPractice: boolean;
+  gamify: boolean;
   students: number;
   skills: ClassSkillRow[];
 }
@@ -135,6 +136,9 @@ export function ClassSkillsTab({ classId }: { classId: string }) {
             </Field>
             <label className="check">
               <input type="checkbox" checked={x.autoPractice} onChange={(e) => save({ autoPractice: e.target.checked })} /> Send personal practice after grading
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={x.gamify} onChange={(e) => save({ gamify: e.target.checked })} /> Points and badges for students
             </label>
           </div>
           <button onClick={() => setImporting((v) => !v)}>{importing ? 'Close import' : 'Import expectations'}</button>
@@ -331,6 +335,7 @@ export function SkillTags({ exps, value, onChange }: { exps: ExpectationView[]; 
 /** Class insights for one assignment: what went wrong, who to check in with, what to reteach. */
 export function InsightsCard({ assignmentId, classId }: { assignmentId: string; classId: string }) {
   const { data, error } = useLoad<AssignmentInsights>(`/assignments/${assignmentId}/insights`);
+  const integrity = useLoad<IntegrityView[]>(`/assignments/${assignmentId}/integrity`);
   if (!data) return <Err msg={error} />;
   return (
     <section className="card insights">
@@ -399,6 +404,124 @@ export function InsightsCard({ assignmentId, classId }: { assignmentId: string; 
           </div>
         </div>
       )}
+      {integrity.data && integrity.data.length > 0 && (
+        <div className="integrity">
+          <h4>Integrity checks</h4>
+          <p className="muted small">Signals worth a look, not proof. Open a student's work to see what they typed and pasted.</p>
+          {integrity.data.map((x, i) => (
+            <div key={i} className="row tight integrity-item">
+              <Badge tone={x.severity === 'high' ? 'bad' : 'warn'}>{INTEGRITY_LABEL[x.kind]}</Badge>
+              <a href={`#/work/${assignmentId}/${x.studentId}`}>{x.name}</a>
+              <span className="small">{x.detail}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   );
+}
+
+const INTEGRITY_LABEL: Record<IntegrityView['kind'], string> = {
+  paste_tutor: 'Pasted from tutor',
+  paste_classmate: 'Pasted a classmate',
+  paste_outside: 'Pasted from outside',
+  similar_answer: 'Same as a classmate',
+  too_fast: 'Very fast',
+  working_mismatch: 'Working mismatch',
+  tutor_attempts: 'Asked for answers',
+};
+
+/** Points, level, streak and badges. Students see their own; teachers see a student's on their profile. */
+export function ProgressPanel({ p, compact }: { p: ProgressView; compact?: boolean }) {
+  if (!p.enabled) return null;
+  const earned = p.badges.filter((b) => b.earned).length;
+  return (
+    <section className={compact ? 'card progress compact' : 'card progress'}>
+      <div className="progress-head">
+        <div className="level-ring" aria-label={`Level ${p.level}`}>
+          <span>{p.level}</span>
+          <small>level</small>
+        </div>
+        <div className="progress-main">
+          <div className="row between">
+            <strong>{p.xp.toLocaleString()} points</strong>
+            <span className="muted small">
+              {p.levelSize - p.levelXp} to level {p.level + 1}
+            </span>
+          </div>
+          <div className="meter good tall">
+            <span style={{ width: `${(p.levelXp / p.levelSize) * 100}%` }} />
+          </div>
+          <div className="row wrap progress-stats">
+            <span>
+              <strong>{p.streak}</strong> day streak
+            </span>
+            <span>
+              <strong>{p.bestStreak}</strong> best streak
+            </span>
+            <span>
+              <strong>+{p.weekXp}</strong> this week
+            </span>
+            <span>
+              <strong>{earned}</strong> of {p.badges.length} badges
+            </span>
+          </div>
+        </div>
+      </div>
+      <div className="badges">
+        {p.badges.map((b) => (
+          <div key={b.id} className={b.earned ? 'badge-tile earned' : 'badge-tile'} title={b.description}>
+            <div className="badge-icon">{b.icon}</div>
+            <div>
+              <strong>{b.name}</strong>
+              <div className="muted small">{b.description}</div>
+              {!b.earned && (
+                <div className="row tight">
+                  <div className="meter">
+                    <span style={{ width: `${b.progress * 100}%` }} />
+                  </div>
+                  <span className="muted small">{b.progressText}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+      {!compact && p.recent.length > 0 && (
+        <>
+          <h4>Recent points</h4>
+          <div className="stack recent-xp">
+            {p.recent.map((e, i) => (
+              <div key={i} className="row between">
+                <span>{e.label}</span>
+                <span className="row tight">
+                  <span className="muted small">{fmtDate(e.at)}</span>
+                  <Badge tone="good">+{e.points}</Badge>
+                </span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+export function ProgressPage() {
+  const { data, error } = useLoad<ProgressView>('/me/progress');
+  if (!data) return <div className="page"><Err msg={error} /></div>;
+  return (
+    <div className="page">
+      <h1>My progress</h1>
+      <p className="muted">
+        You earn points for turning work in on time, asking the tutor honest questions, finishing practice and mastering skills. Asking the tutor for answers never earns points.
+      </p>
+      {data.enabled ? <ProgressPanel p={data} /> : <Empty>Points and badges are turned off for your classes.</Empty>}
+    </div>
+  );
+}
+
+export function TeacherStudentProgress({ classId, studentId }: { classId: string; studentId: string }) {
+  const { data } = useLoad<ProgressView>(`/classes/${classId}/students/${studentId}/progress`);
+  return data ? <ProgressPanel p={data} compact /> : null;
 }
