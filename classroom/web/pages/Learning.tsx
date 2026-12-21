@@ -150,6 +150,7 @@ export function ClassSkillsTab({ classId }: { classId: string }) {
         <Empty>Pick a curriculum to see class mastery by expectation.</Empty>
       ) : (
         <>
+          <WeakSpots classId={classId} skills={x.skills} />
           <div className="row between">
             <p className="muted small">
               Average mastery across {x.students} students. Tick expectations and the co-pilot drafts an assignment for them.
@@ -194,6 +195,35 @@ export function ClassSkillsTab({ classId }: { classId: string }) {
         </>
       )}
     </div>
+  );
+}
+
+/** The three expectations the class is weakest on, with who is struggling and a one-click re-teach. */
+function WeakSpots({ classId, skills }: { classId: string; skills: ClassSkillRow[] }) {
+  const weak = skills.filter((s) => s.average !== null && s.average < 75).sort((a, b) => a.average! - b.average!).slice(0, 3);
+  if (!weak.length) return null;
+  return (
+    <section className="card weak-spots">
+      <h3>Weak spots</h3>
+      <p className="muted small">Where the class is struggling most right now. Re-teach these, or send practice on them.</p>
+      <div className="weak-grid">
+        {weak.map((s) => (
+          <div key={s.code} className="weak">
+            <div className="row between">
+              <strong>{s.code}</strong>
+              <Badge tone={s.average! < 60 ? 'bad' : 'warn'}>{s.average}%</Badge>
+            </div>
+            <div className="small">{s.description}</div>
+            <div className="muted small">
+              {s.struggling.length} of {s.assessed} students below 60%
+            </div>
+            <button className="small" onClick={() => go(`new-assignment/${classId}/${s.code}`)}>
+              Draft practice on this
+            </button>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 

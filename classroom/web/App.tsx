@@ -18,6 +18,8 @@ import { LibraryPage } from './pages/TeacherTools';
 import type { ProgressView } from '../shared';
 import { InviteParentCard, ParentShell } from './pages/Parent';
 import { ClassReportCardsPage, ReportCardLinks, ReportCardPage, RubricsPage } from './pages/Marks';
+import { TodayCard } from './pages/Daily';
+import { MessagesPage, useUnreadMessages } from './pages/Messages';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
 
 export function App() {
@@ -62,6 +64,7 @@ function Shell({ me }: { me: Me }) {
   const classes = useLoad<ClassSummary[]>('/classes', [route[0], route[1]]);
   const progress = useLoad<ProgressView>(me.role === 'student' ? '/me/progress' : null, [route[0], route[1]]);
   const notes = useNotifications();
+  const unreadMsgs = useUnreadMessages();
   const staff = me.role !== 'student';
   const signOut = async () => {
     await api('POST', `/logout?token=${encodeURIComponent(getToken() ?? '')}`).catch(() => {});
@@ -97,7 +100,8 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'rubrics' && staff) page = <RubricsPage />;
   else if (section === 'calendar') page = <CalendarPage me={me} />;
   else if (section === 'notifications') page = <NotificationsPage />;
-  else if (section === 'school' && staff) page = <SchoolPage isAdmin={me.role === 'admin'} tab={id ?? 'overview'} />;
+  else if (section === 'messages') page = <div className="page"><MessagesPage threadId={id} me={me} /></div>;
+  else if (section === 'school' && staff) page = <SchoolPage isAdmin={me.role === 'admin'} tab={id ?? 'overview'} extra={sub} meId={me.id} />;
   else page = <Home me={me} classes={classes.data} reload={classes.reload} error={classes.error} />;
 
   return (
@@ -117,6 +121,10 @@ function Shell({ me }: { me: Me }) {
           <a href="#/notifications" className={section === 'notifications' ? 'nav active' : 'nav'}>
             Notifications
             {!!notes.data?.unread && <span className="nav-count">{notes.data.unread > 99 ? '99+' : notes.data.unread}</span>}
+          </a>
+          <a href="#/messages" className={section === 'messages' ? 'nav active' : 'nav'}>
+            Messages
+            {unreadMsgs > 0 && <span className="nav-count">{unreadMsgs}</span>}
           </a>
           <div className="nav-head">Classes</div>
           {(classes.data ?? []).map((k) => (
@@ -198,6 +206,9 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
   if (staff && classes && classes.length > 0)
     return (
       <>
+        <div className="page no-bottom">
+          <TodayCard staff />
+        </div>
         <TeacherDashboard me={me} />
         <div className="page no-top">
           <div className="card narrow">
@@ -218,6 +229,7 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
     <div className="page">
       <h1>Hi, {me.name.split(' ')[0]}</h1>
       <Err msg={error} />
+      {!staff && <TodayCard staff={false} />}
       {!staff && (
         <div className="home-study">
           <TodayPlan />

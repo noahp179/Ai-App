@@ -303,6 +303,78 @@ export function migrateClassroom(db: Db): void {
       db.userVersion = 10;
     });
   }
+  if (db.userVersion < 11) {
+    db.tx(() => {
+      db.exec(`
+        CREATE TABLE class_periods (
+          id TEXT PRIMARY KEY,
+          class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+          weekday INTEGER NOT NULL CHECK (weekday BETWEEN 1 AND 7),
+          starts TEXT NOT NULL,
+          ends TEXT NOT NULL,
+          room TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE attendance (
+          class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          date TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('present', 'late', 'absent', 'excused')),
+          note TEXT NOT NULL DEFAULT '',
+          marked_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+          marked_at TEXT NOT NULL,
+          PRIMARY KEY (class_id, student_id, date)
+        );
+        CREATE TABLE lessons (
+          id TEXT PRIMARY KEY,
+          class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+          date TEXT NOT NULL,
+          title TEXT NOT NULL,
+          plan TEXT NOT NULL DEFAULT '',
+          codes TEXT NOT NULL DEFAULT '[]',
+          updated_at TEXT NOT NULL,
+          UNIQUE (class_id, date)
+        );
+        CREATE TABLE lesson_files (
+          id TEXT PRIMARY KEY,
+          lesson_id TEXT NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          url TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE msg_threads (
+          id TEXT PRIMARY KEY,
+          school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+          subject TEXT NOT NULL,
+          created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          created_at TEXT NOT NULL,
+          last_at TEXT NOT NULL
+        );
+        CREATE TABLE msg_members (
+          thread_id TEXT NOT NULL REFERENCES msg_threads(id) ON DELETE CASCADE,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          last_read_at TEXT,
+          PRIMARY KEY (thread_id, user_id)
+        );
+        CREATE TABLE messages (
+          id TEXT PRIMARY KEY,
+          thread_id TEXT NOT NULL REFERENCES msg_threads(id) ON DELETE CASCADE,
+          author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          body TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX messages_thread ON messages(thread_id, created_at);
+        CREATE TABLE class_teachers (
+          class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          role TEXT NOT NULL CHECK (role IN ('co', 'sub')),
+          until_date TEXT,
+          added_at TEXT NOT NULL,
+          PRIMARY KEY (class_id, user_id)
+        );
+      `);
+      db.userVersion = 11;
+    });
+  }
 }
 
 function migrateV1(db: Db): void {

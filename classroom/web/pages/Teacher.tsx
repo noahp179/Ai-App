@@ -9,6 +9,7 @@ import { ChatLog } from './Chat';
 import { Stream } from './Stream';
 import { ClassSkillsTab } from './Learning';
 import { UnitPlannerTab } from './TeacherTools';
+import { AttendanceTab, LessonsTab, SubTodayTab, TeachersCard } from './Daily';
 
 interface ClassDetail {
   id: string;
@@ -17,6 +18,7 @@ interface ClassDetail {
   joinCode: string;
   teacherName: string;
   students: { id: string; name: string; email: string; group: string }[];
+  myRole?: 'owner' | 'co' | 'sub';
 }
 
 export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab: string; extra?: string }) {
@@ -26,6 +28,20 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
     if (ev === 'safety' && d.classId === classId) setSafety(`${String(d.studentName)} wrote something that may mean they are at risk. Open Live monitor now.`);
   });
   if (!k.data) return <div className="page"><Err msg={k.error} /></div>;
+  if (k.data.myRole === 'sub') {
+    const t = tab === 'attendance' ? 'attendance' : 'today';
+    return (
+      <div className="page">
+        <h1>{k.data.name}</h1>
+        <div className="muted">
+          {k.data.subject} · {k.data.students.length} students · covering for {k.data.teacherName}
+        </div>
+        <Tabs active={t} onChange={(x) => go(`class/${classId}/${x}`)} tabs={[{ id: 'today', label: 'Today' }, { id: 'attendance', label: 'Attendance' }]} />
+        {t === 'today' && <SubTodayTab classId={classId} />}
+        {t === 'attendance' && <AttendanceTab classId={classId} />}
+      </div>
+    );
+  }
   return (
     <div className="page">
       <div className="row between">
@@ -57,6 +73,8 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
           { id: 'marks', label: 'Term marks' },
           { id: 'skills', label: 'Skills' },
           { id: 'planner', label: 'Unit planner' },
+          { id: 'attendance', label: 'Attendance' },
+          { id: 'lessons', label: 'Lessons' },
           { id: 'students', label: 'Students' },
           { id: 'live', label: 'Live monitor' },
           { id: 'groups', label: 'Study groups' },
@@ -72,7 +90,14 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
       {tab === 'skills' && <ClassSkillsTab classId={classId} />}
       {tab === 'planner' && <UnitPlannerTab classId={classId} />}
       {tab === 'groups' && <GroupsTab classId={classId} staff />}
-      {tab === 'students' && <StudentsTab k={k.data} reload={k.reload} />}
+      {tab === 'attendance' && <AttendanceTab classId={classId} />}
+      {tab === 'lessons' && <LessonsTab classId={classId} />}
+      {tab === 'students' && (
+        <>
+          <StudentsTab k={k.data} reload={k.reload} />
+          <TeachersCard classId={classId} canManage={k.data.myRole !== 'co'} />
+        </>
+      )}
     </div>
   );
 }

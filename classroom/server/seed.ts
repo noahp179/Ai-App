@@ -928,5 +928,101 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     }
   });
 
+  // Daily classroom: a timetable, a few weeks of attendance, this week's lessons, some messages and a substitute.
+  const ymd = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/Toronto' });
+  const wd = (d: string) => ((new Date(`${d}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
+  const day0 = ymd(NOW);
+  const timetable: [string, string, string, string][] = [
+    [bio, '08:45', '10:00', '204'],
+    [math, '10:15', '11:30', '112'],
+    [chem, '12:30', '13:45', 'Lab 2'],
+  ];
+  for (const [cid, starts, ends, room] of timetable)
+    for (let w = 1; w <= 5; w++) db.run('INSERT INTO class_periods (id, class_id, weekday, starts, ends, room) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), cid, w, starts, ends, room]);
+  const attR = rng(7714);
+  const rosterOf: Record<string, Student[]> = { [bio]: bioStudents, [math]: bioStudents, [chem]: chemStudents };
+  db.tx(() => {
+    for (let back = 21; back >= 1; back--) {
+      const d = ymd(NOW - back * D);
+      if (wd(d) > 5) continue;
+      for (const [cid] of timetable)
+        for (const st of rosterOf[cid]!) {
+          const r = attR();
+          const away = 1 - st.diligence; // less diligent students miss more
+          const status = r < 0.02 + away * 0.6 ? 'absent' : r < 0.05 + away * 0.9 ? 'late' : r < 0.06 + away * 0.9 ? 'excused' : 'present';
+          db.run('INSERT INTO attendance (class_id, student_id, date, status, note, marked_by, marked_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+            cid, st.id, d, status, status === 'excused' ? 'Appointment' : '', teacher, iso(NOW - back * D),
+          ]);
+        }
+    }
+    // Today: Biology is taken (two away), Math and Chemistry not yet.
+    if (wd(day0) <= 5)
+      bioStudents.forEach((st, i) =>
+        db.run('INSERT INTO attendance (class_id, student_id, date, status, note, marked_by, marked_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+          bio, st.id, day0, i === 3 || i === 11 ? 'absent' : i === 7 ? 'late' : 'present', '', teacher, iso(NOW - 2 * H),
+        ]),
+      );
+  });
+  const lesson = (cid: string, d: string, title: string, plan: string, codes: string[] = []) => {
+    const id = randomUUID();
+    db.run('INSERT INTO lessons (id, class_id, date, title, plan, codes, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [id, cid, d, title, plan, JSON.stringify(codes), iso(NOW - 3 * D)]);
+    return id;
+  };
+  const schoolDay = (offset: number) => {
+    let ms = NOW;
+    let n = 0;
+    const dir = Math.sign(offset);
+    while (n < Math.abs(offset)) {
+      ms += dir * D;
+      if (wd(ymd(ms)) <= 5) n++;
+    }
+    return ymd(ms);
+  };
+  const bioPlan = [
+    ['Photosynthesis review', '1. Warm-up: label the chloroplast diagram (10 min)\n2. Mini-lesson: light vs dark reactions (20 min)\n3. Leaf disk lab set-up in pairs (35 min)\n4. Exit ticket: one thing that speeds up photosynthesis (5 min)'],
+    ['Leaf disk lab', '1. Safety reminder (5 min)\n2. Run the leaf disk trials, record floating disks every minute (45 min)\n3. Start the graph in the lab report template (20 min)'],
+    ['Cellular respiration', '1. Quick quiz on photosynthesis (10 min)\n2. Compare respiration and photosynthesis with the T-chart (25 min)\n3. Practice questions in TeachAID, tutor on hints only (30 min)'],
+    ['Unit review', '1. Kahoot-style review (20 min)\n2. Students pick weak spots from their Skills page and practise (40 min)\n3. Questions about the unit test (10 min)'],
+  ];
+  const mathPlan = [
+    ['Factoring trinomials', '1. Warm-up: expand (x + 3)(x + 5) and two more (10 min)\n2. Lesson: factoring x^2 + bx + c by finding two numbers (20 min)\n3. Practice set A, questions 1 to 12 (30 min)\n4. Exit ticket: factor x^2 + 7x + 12 (5 min)'],
+    ['Factoring with a leading coefficient', '1. Review yesterday\'s exit ticket (10 min)\n2. Lesson: decomposition method for ax^2 + bx + c (25 min)\n3. Practice in pairs (30 min)'],
+    ['Solving quadratics by factoring', '1. Zero product property (15 min)\n2. Worked examples on the board (20 min)\n3. Homework time, AI tutor allowed for hints (30 min)'],
+    ['Quadratics quiz', '1. Quiz, 30 minutes, full-screen mode on\n2. Start the next unit reading'],
+  ];
+  [-1, 0, 1, 2].forEach((off, i) => {
+    const d = off === 0 ? day0 : schoolDay(off);
+    if (wd(d) > 5) return;
+    const b = lesson(bio, d, bioPlan[i]![0]!, bioPlan[i]![1]!);
+    lesson(math, d, mathPlan[i]![0]!, mathPlan[i]![1]!);
+    if (off === 0) db.run('INSERT INTO lesson_files (id, lesson_id, name, url, created_at) VALUES (?, ?, ?, ?, ?)', [randomUUID(), b, 'Leaf disk lab handout', 'https://en.wikipedia.org/wiki/Leaf_disk_assay', iso(NOW - 3 * D)]);
+  });
+  // Mr. Okafor is covering Biology today, and co-teaches Chemistry.
+  db.run("INSERT INTO class_teachers (class_id, user_id, role, until_date, added_at) VALUES (?, ?, 'sub', ?, ?)", [bio, okafor, day0, iso(NOW - D)]);
+  db.run("INSERT INTO class_teachers (class_id, user_id, role, until_date, added_at) VALUES (?, ?, 'co', NULL, ?)", [chem, okafor, iso(NOW - 30 * D)]);
+  const thread = (subject: string, members: string[], msgs: [string, string, number][]) => {
+    const tid = randomUUID();
+    const last = msgs[msgs.length - 1]!;
+    db.run('INSERT INTO msg_threads (id, school_id, subject, created_by, created_at, last_at) VALUES (?, ?, ?, ?, ?, ?)', [tid, school, subject, msgs[0]![0], iso(NOW - msgs[0]![2] * H), iso(NOW - last[2] * H)]);
+    for (const m of members) db.run('INSERT INTO msg_members (thread_id, user_id, last_read_at) VALUES (?, ?, ?)', [tid, m, m === last[0] ? iso(NOW - last[2] * H) : iso(NOW - (msgs.length > 1 ? msgs[msgs.length - 2]![2] : last[2] + 1) * H)]);
+    for (const [author, body, hAgo] of msgs) db.run('INSERT INTO messages (id, thread_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)', [randomUUID(), tid, author, body, iso(NOW - hAgo * H)]);
+  };
+  const liam = byEmail('liam@demo.teachaid');
+  const maya = byEmail('maya@demo.teachaid');
+  thread('Ava away Thursday', [parent, teacher], [
+    [parent, 'Hi Ms. Rivera, Ava has a dentist appointment on Thursday morning and will miss Biology. Is there anything she should do to catch up?', 26],
+    [teacher, "Thanks for letting me know. I'll mark her excused. The lesson plan and the lab handout are in TeachAID, and she can do the practice questions at home with the tutor on hints.", 22],
+    [parent, 'Perfect, thank you!', 3],
+  ]);
+  thread('Factoring homework', [liam.id, teacher], [
+    [liam.id, "Hi Miss, I was sick on Friday and missed the factoring lesson. Can I have an extra day for the homework?", 20],
+    [teacher, "Sure Liam. I've moved your due date to Wednesday. Look at Friday's lesson plan first, and ask the tutor for hints if you get stuck.", 19],
+  ]);
+  thread('Lab partner', [maya.id, teacher], [[maya.id, 'Can I switch lab partners for the leaf disk lab? My partner is away this week.', 1]]);
+  thread('Covering Biology today', [okafor, teacher], [
+    [teacher, "Thanks for covering Bio today. The plan is in TeachAID under Today. They're running the leaf disk lab, so just keep an eye on safety.", 18],
+    [okafor, 'No problem. I will take attendance and leave you a note.', 17],
+  ]);
+
   return { teacher: 'teacher@demo.teachaid', students: ['ava@demo.teachaid', 'liam@demo.teachaid', 'maya@demo.teachaid'], password: DEMO_PASSWORD };
 }

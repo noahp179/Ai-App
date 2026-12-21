@@ -40,6 +40,9 @@ import type {
   ReportCard,
   Rubric,
   Term,
+  TodayPeriod,
+  MessageThreadSummary,
+  MessageThreadView,
 } from '../shared';
 import { thinkingKey } from '../shared';
 import { callModel, checkReply, classifyStudentMessage, judgeMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ReviewItem, type SchoolAi } from './ai';
@@ -189,7 +192,7 @@ type RosterRowOut = { line: number; name: string; email: string; group: string; 
 /** Who is making the current request, for metering AI calls. */
 const reqCtx = new AsyncLocalStorage<{ userId: string | null }>();
 /** The only API paths a parent account can use. */
-const PARENT_OK = /^\/api\/(me|me\/timezone|logout|notifications(\/.*)?|parent\/.*|report-cards\/[^/]+\/[^/]+)$/;
+const PARENT_OK = /^\/api\/(me|me\/timezone|logout|notifications(\/.*)?|parent\/.*|report-cards\/[^/]+\/[^/]+|messages(\/.*)?)$/;
 
 export function createClassroomServer(opts: ClassroomOptions) {
   const db = new Db(opts.dbPath);
@@ -286,7 +289,21 @@ export function createClassroomServer(opts: ClassroomOptions) {
   const teacherClass = (u: UserRow, classId: string): ClassRow => {
     const k = classFor(classId);
     if (k.teacher_id === u.id || (u.role === 'admin' && k.school_id === u.school_id)) return k;
+    if (coRole(k.id, u.id)) return k;
     throw new HttpError(403, 'This is not your class.');
+  };
+  /** A co-teacher always; a substitute only up to and including their day. */
+  const coRole = (classId: string, userId: string): 'co' | 'sub' | null => {
+    const r = db.get<{ role: 'co' | 'sub'; until_date: string | null }>('SELECT role, until_date FROM class_teachers WHERE class_id = ? AND user_id = ?', [classId, userId]);
+    if (!r) return null;
+    if (r.role === 'sub' && r.until_date && r.until_date < localDate(now(opts), tzOf(userId) === 'UTC' ? 'America/Toronto' : tzOf(userId))) return null;
+    return r.role;
+  };
+  /** Classes a teacher owns, co-teaches or is covering today. */
+  const staffClassIds = (u: UserRow): string[] => {
+    const own = db.all<{ id: string }>('SELECT id FROM classes WHERE teacher_id = ?', [u.id]).map((r) => r.id);
+    const extra = db.all<{ class_id: string }>('SELECT class_id FROM class_teachers WHERE user_id = ?', [u.id]).map((r) => r.class_id).filter((id) => coRole(id, u.id));
+    return [...new Set([...own, ...extra])];
   };
   const memberClass = (u: UserRow, classId: string): ClassRow => {
     const k = classFor(classId);
@@ -729,7 +746,10 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const rows =
       u.role === 'student'
         ? db.all<Row>(`${sql} JOIN enrollments e2 ON e2.class_id = c.id WHERE e2.student_id = ? ORDER BY c.name`, [u.id])
-        : db.all<Row>(`${sql} WHERE c.teacher_id = ? ORDER BY c.name`, [u.id]);
+        : (() => {
+            const ids = staffClassIds(u);
+            return ids.length ? db.all<Row>(`${sql} WHERE c.id IN (${ids.map(() => '?').join(',')}) ORDER BY c.name`, ids) : [];
+          })();
     return rows.map(
       (r): ClassSummary => ({
         id: r.id as string,
@@ -738,6 +758,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
         joinCode: u.role === 'student' ? '' : (r.join_code as string),
         teacherName: r.teacher_name as string,
         studentCount: Number(r.n),
+        ...(u.role !== 'student' ? { myRole: r.teacher_id === u.id ? ('owner' as const) : (coRole(r.id as string, u.id) ?? 'co') } : {}),
       }),
     );
   });
@@ -770,7 +791,17 @@ export function createClassroomServer(opts: ClassroomOptions) {
       u.role === 'student'
         ? []
         : db.all<Row>('SELECT u.id, u.name, u.email, e.grp AS "group" FROM enrollments e JOIN users u ON u.id = e.student_id WHERE e.class_id = ? ORDER BY u.name', [k.id]);
-    return { id: k.id, name: k.name, subject: k.subject, joinCode: u.role === 'student' ? '' : k.join_code, teacherName: teacher?.name ?? '', students, isTeacher: u.role !== 'student', markCategories: parseCategories(k.mark_categories) };
+    return {
+      id: k.id,
+      name: k.name,
+      subject: k.subject,
+      joinCode: u.role === 'student' ? '' : k.join_code,
+      teacherName: teacher?.name ?? '',
+      students,
+      isTeacher: u.role !== 'student',
+      markCategories: parseCategories(k.mark_categories),
+      myRole: u.role === 'student' ? undefined : k.teacher_id === u.id || u.role === 'admin' ? 'owner' : coRole(k.id, u.id),
+    };
   });
   route('PUT', '/classes/:id/students/:sid', (c, [id, sid]) => {
     teacherClass(requireStaff(c), id!);
@@ -1243,7 +1274,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
   });
   route('GET', '/dashboard', (c) => {
     const u = requireStaff(c);
-    const classes = db.all<ClassRow>('SELECT * FROM classes WHERE teacher_id = ? ORDER BY name', [u.id]);
+    const myIds = staffClassIds(u);
+    const classes = myIds.length ? db.all<ClassRow>(`SELECT * FROM classes WHERE id IN (${myIds.map(() => '?').join(',')}) ORDER BY name`, myIds) : [];
     const out = {
       classes: [] as Row[],
       toReview: [] as Row[],
@@ -1831,7 +1863,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const classIds =
       u.role === 'student'
         ? db.all<{ class_id: string }>('SELECT class_id FROM enrollments WHERE student_id = ?', [u.id]).map((r) => r.class_id)
-        : db.all<{ id: string }>('SELECT id FROM classes WHERE teacher_id = ?', [u.id]).map((r) => r.id);
+        : staffClassIds(u);
     if (!classIds.length) return out;
     const marks = classIds.map(() => '?').join(',');
     if (u.role === 'student') {
@@ -3816,6 +3848,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
           completed: m.completed,
           missing: m.missing,
           late: m.late,
+          absences: attendanceOf(k.id, student.id, t.startsOn, t.endsOn).absent,
+          lateArrivals: attendanceOf(k.id, student.id, t.startsOn, t.endsOn).late,
         };
       }),
     };
@@ -3916,6 +3950,352 @@ export function createClassroomServer(opts: ClassroomOptions) {
         return [cr.id, { level, why: /commun|organ|clar|writing|present/.test(lower) ? `${words} words; ${level >= 3 ? 'clearly organized' : 'needs more structure and detail'}.` : base.note }];
       }),
     );
+  });
+
+  // ---------- daily classroom: timetable, attendance, lessons, messages, co-teaching ----------
+
+  const localTz = (userId: string) => (tzOf(userId) === 'UTC' ? 'America/Toronto' : tzOf(userId));
+  const todayOf = (userId: string) => localDate(now(opts), localTz(userId));
+  const weekdayOf = (date: string) => ((new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
+  const isDate = (d: unknown): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const isTime = (t: unknown): t is string => typeof t === 'string' && /^\d{2}:\d{2}$/.test(t);
+  type PeriodRow = { id: string; class_id: string; weekday: number; starts: string; ends: string; room: string };
+
+  route('GET', '/classes/:id/periods', (c, [id]) => {
+    memberClass(requireUser(c), id!);
+    return db.all<PeriodRow>('SELECT * FROM class_periods WHERE class_id = ? ORDER BY weekday, starts', [id!]).map((p) => ({ weekday: p.weekday, starts: p.starts, ends: p.ends, room: p.room }));
+  });
+  route('PUT', '/classes/:id/periods', (c, [id]) => {
+    const k = teacherClass(requireStaff(c), id!);
+    const list = Array.isArray(c.body.periods) ? (c.body.periods as Row[]).slice(0, 20) : [];
+    const clean = list.map((p) => {
+      const weekday = Number(p.weekday);
+      if (!(weekday >= 1 && weekday <= 7) || !isTime(p.starts) || !isTime(p.ends) || p.ends <= p.starts) throw new HttpError(400, 'Each period needs a day, a start time and a later end time.');
+      return { weekday, starts: p.starts, ends: p.ends, room: String(p.room ?? '').trim().slice(0, 30) };
+    });
+    db.tx(() => {
+      db.run('DELETE FROM class_periods WHERE class_id = ?', [k.id]);
+      for (const p of clean) db.run('INSERT INTO class_periods (id, class_id, weekday, starts, ends, room) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), k.id, p.weekday, p.starts, p.ends, p.room]);
+    });
+    return { ok: true };
+  });
+
+  type AttendanceStatus = 'present' | 'late' | 'absent' | 'excused';
+  const STATUSES: AttendanceStatus[] = ['present', 'late', 'absent', 'excused'];
+  route('GET', '/classes/:id/attendance', (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    const date = isDate(c.url.searchParams.get('date')) ? c.url.searchParams.get('date')! : todayOf(u.id);
+    const marks = new Map(db.all<{ student_id: string; status: AttendanceStatus; note: string }>('SELECT student_id, status, note FROM attendance WHERE class_id = ? AND date = ?', [k.id, date]).map((r) => [r.student_id, r]));
+    const period = db.get<PeriodRow>('SELECT * FROM class_periods WHERE class_id = ? AND weekday = ? ORDER BY starts', [k.id, weekdayOf(date)]);
+    return {
+      date,
+      period: period ? { starts: period.starts, ends: period.ends, room: period.room } : null,
+      taken: marks.size > 0,
+      students: studentsIn(k.id).map((s) => ({ id: s.id, name: s.name, status: marks.get(s.id)?.status ?? null, note: marks.get(s.id)?.note ?? '' })),
+    };
+  });
+  route('PUT', '/classes/:id/attendance', (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    const date = isDate(c.body.date) ? c.body.date : todayOf(u.id);
+    const marks = (c.body.marks ?? {}) as Record<string, { status?: unknown; note?: unknown }>;
+    const roster = studentsIn(k.id);
+    const absent: string[] = [];
+    db.tx(() => {
+      for (const s of roster) {
+        const m = marks[s.id];
+        const status = (STATUSES as unknown[]).includes(m?.status) ? (m!.status as AttendanceStatus) : 'present';
+        const prev = db.get<{ status: string }>('SELECT status FROM attendance WHERE class_id = ? AND student_id = ? AND date = ?', [k.id, s.id, date]);
+        db.run(
+          'INSERT INTO attendance (class_id, student_id, date, status, note, marked_by, marked_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(class_id, student_id, date) DO UPDATE SET status = excluded.status, note = excluded.note, marked_by = excluded.marked_by, marked_at = excluded.marked_at',
+          [k.id, s.id, date, status, String(m?.note ?? '').slice(0, 200), u.id, now(opts)],
+        );
+        if (status === 'absent') {
+          absent.push(s.name);
+          if (prev?.status !== 'absent')
+            for (const p of db.all<{ parent_id: string }>('SELECT parent_id FROM parent_links WHERE student_id = ?', [s.id]))
+              notifyOnce(p.parent_id, {
+                kind: 'absence',
+                title: `${s.name.split(' ')[0]} was marked absent from ${k.name}`,
+                body: `${new Date(`${date}T12:00:00Z`).toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })}. If this is a mistake or you already called the school, you can ignore this.`,
+                link: `parent/${s.id}`,
+                key: `absent:${k.id}:${s.id}:${date}`,
+              });
+        }
+      }
+    });
+    if (absent.length)
+      for (const ad of db.all<{ id: string }>("SELECT id FROM users WHERE school_id = ? AND role = 'admin' AND id != ?", [k.school_id, u.id]))
+        notify(ad.id, { kind: 'absence', title: `${k.name}: ${absent.length} absent`, body: absent.join(', '), link: 'school/attendance' });
+    return { ok: true, absent: absent.length };
+  });
+  /** Attendance counts for one student, optionally within a date range. */
+  const attendanceOf = (classId: string, studentId: string, from?: string, to?: string) => {
+    const rows = db.all<{ status: AttendanceStatus; date: string }>('SELECT status, date FROM attendance WHERE class_id = ? AND student_id = ?', [classId, studentId]).filter(
+      (r) => (!from || r.date >= from) && (!to || r.date <= to),
+    );
+    return { days: rows.length, absent: rows.filter((r) => r.status === 'absent').length, late: rows.filter((r) => r.status === 'late').length, excused: rows.filter((r) => r.status === 'excused').length };
+  };
+  route('GET', '/classes/:id/students/:sid/attendance', (c, [id, sid]) => {
+    const u = requireUser(c);
+    if (u.role === 'student' && u.id !== sid) throw new HttpError(403, 'Not allowed.');
+    if (u.role !== 'student') teacherClass(u, id!);
+    return {
+      ...attendanceOf(id!, sid!),
+      recent: db.all<{ date: string; status: string; note: string }>("SELECT date, status, note FROM attendance WHERE class_id = ? AND student_id = ? AND status != 'present' ORDER BY date DESC LIMIT 10", [id!, sid!]),
+    };
+  });
+  /** The office view: today's absences across the school. */
+  route('GET', '/school/attendance', (c) => {
+    const u = requireAdmin(c);
+    const date = isDate(c.url.searchParams.get('date')) ? c.url.searchParams.get('date')! : todayOf(u.id);
+    const classes = db.all<ClassRow & { teacher_name: string }>('SELECT k.*, t.name AS teacher_name FROM classes k JOIN users t ON t.id = k.teacher_id WHERE k.school_id = ? ORDER BY k.name', [u.school_id]);
+    return {
+      date,
+      classes: classes.map((k) => {
+        const rows = db.all<{ name: string; status: string; note: string; student_id: string }>('SELECT u.name, a.status, a.note, a.student_id FROM attendance a JOIN users u ON u.id = a.student_id WHERE a.class_id = ? AND a.date = ? ORDER BY u.name', [k.id, date]);
+        return { id: k.id, name: k.name, teacherName: k.teacher_name, taken: rows.length > 0, absent: rows.filter((r) => r.status === 'absent').map((r) => ({ id: r.student_id, name: r.name, note: r.note })), late: rows.filter((r) => r.status === 'late').map((r) => r.name) };
+      }),
+    };
+  });
+
+  type LessonRow = { id: string; class_id: string; date: string; title: string; plan: string; codes: string; updated_at: string };
+  const lessonFiles = (lessonId: string) => db.all<{ id: string; name: string; url: string }>('SELECT id, name, url FROM lesson_files WHERE lesson_id = ? ORDER BY created_at', [lessonId]);
+  const lessonView = (l: LessonRow) => ({ id: l.id, date: l.date, title: l.title, plan: l.plan, codes: JSON.parse(l.codes) as string[], files: lessonFiles(l.id) });
+  route('GET', '/classes/:id/lessons', (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    const from = isDate(c.url.searchParams.get('from')) ? c.url.searchParams.get('from')! : addDays(todayOf(u.id), -7);
+    const to = isDate(c.url.searchParams.get('to')) ? c.url.searchParams.get('to')! : addDays(from, 27);
+    return {
+      from,
+      to,
+      days: db.all<PeriodRow>('SELECT * FROM class_periods WHERE class_id = ?', [k.id]).map((p) => p.weekday),
+      lessons: db.all<LessonRow>('SELECT * FROM lessons WHERE class_id = ? AND date >= ? AND date <= ? ORDER BY date', [k.id, from, to]).map(lessonView),
+    };
+  });
+  route('PUT', '/classes/:id/lessons/:date', (c, [id, date]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    if (!isDate(date)) throw new HttpError(400, 'Pick a date.');
+    const title = str(c.body, 'title', { max: 120 });
+    const plan = str(c.body, 'plan', { optional: true, max: 8000 });
+    const codes = Array.isArray(c.body.codes) ? (c.body.codes as unknown[]).map((x) => String(x).slice(0, 20)).slice(0, 10) : [];
+    const old = db.get<LessonRow>('SELECT * FROM lessons WHERE class_id = ? AND date = ?', [k.id, date]);
+    if (old) db.run('UPDATE lessons SET title = ?, plan = ?, codes = ?, updated_at = ? WHERE id = ?', [title, plan, JSON.stringify(codes), now(opts), old.id]);
+    else db.run('INSERT INTO lessons (id, class_id, date, title, plan, codes, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [randomUUID(), k.id, date, title, plan, JSON.stringify(codes), now(opts)]);
+    return lessonView(db.get<LessonRow>('SELECT * FROM lessons WHERE class_id = ? AND date = ?', [k.id, date])!);
+  });
+  route('DELETE', '/classes/:id/lessons/:date', (c, [id, date]) => {
+    const k = teacherClass(requireStaff(c), id!);
+    db.run('DELETE FROM lessons WHERE class_id = ? AND date = ?', [k.id, date!]);
+    return { ok: true };
+  });
+  route('POST', '/lessons/:id/files', (c, [id]) => {
+    const u = requireStaff(c);
+    const l = db.get<LessonRow>('SELECT * FROM lessons WHERE id = ?', [id!]);
+    if (!l) throw new HttpError(404, 'Lesson not found.');
+    teacherClass(u, l.class_id);
+    const url = str(c.body, 'url', { max: 3_000_000 });
+    if (!/^https?:\/\//.test(url) && !/^data:[\w/+.-]+;base64,/.test(url)) throw new HttpError(400, 'Attach a link (https://…) or a file.');
+    const fid = randomUUID();
+    db.run('INSERT INTO lesson_files (id, lesson_id, name, url, created_at) VALUES (?, ?, ?, ?, ?)', [fid, l.id, str(c.body, 'name', { max: 120 }), url, now(opts)]);
+    return { id: fid };
+  });
+  route('DELETE', '/lesson-files/:id', (c, [id]) => {
+    const u = requireStaff(c);
+    const f = db.get<{ lesson_id: string }>('SELECT lesson_id FROM lesson_files WHERE id = ?', [id!]);
+    if (!f) return { ok: true };
+    teacherClass(u, db.get<{ class_id: string }>('SELECT class_id FROM lessons WHERE id = ?', [f.lesson_id])!.class_id);
+    db.run('DELETE FROM lesson_files WHERE id = ?', [id!]);
+    return { ok: true };
+  });
+
+  /** Today at a glance: each class period with its lesson, work due and (for staff) who's absent. */
+  route('GET', '/me/today', (c) => {
+    const u = requireUser(c);
+    const date = isDate(c.url.searchParams.get('date')) ? c.url.searchParams.get('date')! : todayOf(u.id);
+    const wd = weekdayOf(date);
+    const tz = localTz(u.id);
+    const classIds = u.role === 'student' ? db.all<{ class_id: string }>('SELECT class_id FROM enrollments WHERE student_id = ?', [u.id]).map((r) => r.class_id) : staffClassIds(u);
+    const out: TodayPeriod[] = [];
+    for (const cid of classIds) {
+      const k = classFor(cid);
+      for (const p of db.all<PeriodRow>('SELECT * FROM class_periods WHERE class_id = ? AND weekday = ? ORDER BY starts', [cid, wd])) {
+        const l = db.get<LessonRow>('SELECT * FROM lessons WHERE class_id = ? AND date = ?', [cid, date]);
+        const due = db
+          .all<{ id: string; title: string; kind: string; due_at: string | null }>("SELECT id, title, kind, due_at FROM assignments WHERE class_id = ? AND status = 'published' AND practice_for IS NULL AND due_at IS NOT NULL", [cid])
+          .filter((a) => localDate(a.due_at!, tz) === date);
+        const att = u.role === 'student' ? [] : db.all<{ name: string; status: string }>('SELECT u.name, a.status FROM attendance a JOIN users u ON u.id = a.student_id WHERE a.class_id = ? AND a.date = ?', [cid, date]);
+        out.push({
+          classId: cid,
+          className: k.name,
+          starts: p.starts,
+          ends: p.ends,
+          room: p.room,
+          role: u.role === 'student' ? 'student' : k.teacher_id === u.id ? 'owner' : (coRole(cid, u.id) ?? 'co'),
+          lesson: l ? { id: l.id, title: l.title, plan: u.role === 'student' ? '' : l.plan, files: u.role === 'student' ? [] : lessonFiles(l.id) } : null,
+          due: due.map((a) => ({ id: a.id, title: a.title, kind: a.kind })),
+          absent: att.filter((a) => a.status === 'absent').map((a) => a.name),
+          attendanceTaken: att.length > 0,
+        });
+      }
+    }
+    return { date, periods: out.sort((a, b) => a.starts.localeCompare(b.starts)) };
+  });
+
+  // Messages. Everything is kept, and the school admin can read every conversation.
+  const canMessage = (u: UserRow, otherId: string): boolean => contactsOf(u).some((x) => x.id === otherId);
+  const contactsOf = (u: UserRow): { id: string; name: string; label: string }[] => {
+    const out = new Map<string, { id: string; name: string; label: string }>();
+    const add = (id: string, name: string, label: string) => id !== u.id && !out.has(id) && out.set(id, { id, name, label });
+    if (u.role === 'student') {
+      for (const r of db.all<{ id: string; name: string; cname: string }>('SELECT t.id, t.name, k.name AS cname FROM enrollments e JOIN classes k ON k.id = e.class_id JOIN users t ON t.id = k.teacher_id WHERE e.student_id = ?', [u.id]))
+        add(r.id, r.name, `${r.cname} teacher`);
+    } else if (u.role === 'parent') {
+      for (const r of db.all<{ id: string; name: string; cname: string; child: string }>(
+        'SELECT t.id, t.name, k.name AS cname, ch.name AS child FROM parent_links l JOIN users ch ON ch.id = l.student_id JOIN enrollments e ON e.student_id = l.student_id JOIN classes k ON k.id = e.class_id JOIN users t ON t.id = k.teacher_id WHERE l.parent_id = ?',
+        [u.id],
+      ))
+        add(r.id, r.name, `${r.child.split(' ')[0]}'s ${r.cname} teacher`);
+    } else {
+      for (const cid of staffClassIds(u)) {
+        const k = classFor(cid);
+        for (const s of studentsIn(cid)) {
+          add(s.id, s.name, `Student, ${k.name}`);
+          for (const p of db.all<{ id: string; name: string }>('SELECT p.id, p.name FROM parent_links l JOIN users p ON p.id = l.parent_id WHERE l.student_id = ?', [s.id])) add(p.id, p.name, `${s.name.split(' ')[0]}'s parent`);
+        }
+      }
+      for (const t of db.all<{ id: string; name: string; role: string }>("SELECT id, name, role FROM users WHERE school_id = ? AND role IN ('teacher', 'admin')", [u.school_id]))
+        add(t.id, t.name, t.role === 'admin' ? 'School admin' : 'Teacher');
+    }
+    return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
+  };
+  route('GET', '/messages/contacts', (c) => contactsOf(requireUser(c)));
+  const threadSummary = (tid: string, meId: string): MessageThreadSummary => {
+    const t = db.get<{ id: string; subject: string; last_at: string }>('SELECT * FROM msg_threads WHERE id = ?', [tid])!;
+    const last = db.get<{ body: string; name: string }>('SELECT m.body, u.name FROM messages m JOIN users u ON u.id = m.author_id WHERE m.thread_id = ? ORDER BY m.created_at DESC LIMIT 1', [tid]);
+    const read = db.get<{ last_read_at: string | null }>('SELECT last_read_at FROM msg_members WHERE thread_id = ? AND user_id = ?', [tid, meId])?.last_read_at ?? '';
+    return {
+      id: t.id,
+      subject: t.subject,
+      with: db.all<{ name: string }>('SELECT u.name FROM msg_members m JOIN users u ON u.id = m.user_id WHERE m.thread_id = ? AND m.user_id != ? ORDER BY u.name', [tid, meId]).map((r) => r.name),
+      lastAt: t.last_at,
+      lastText: last?.body.slice(0, 140) ?? '',
+      lastAuthor: last?.name ?? '',
+      unread: Number(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE thread_id = ? AND author_id != ? AND created_at > ?', [tid, meId, read])?.n ?? 0),
+    };
+  };
+  route('GET', '/messages', (c) => {
+    const u = requireUser(c);
+    return db.all<{ thread_id: string }>('SELECT m.thread_id FROM msg_members m JOIN msg_threads t ON t.id = m.thread_id WHERE m.user_id = ? ORDER BY t.last_at DESC', [u.id]).map((r) => threadSummary(r.thread_id, u.id));
+  });
+  const postMessage = (u: UserRow, tid: string, body: string) => {
+    const at = now(opts);
+    db.run('INSERT INTO messages (id, thread_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)', [randomUUID(), tid, u.id, body, at]);
+    db.run('UPDATE msg_threads SET last_at = ? WHERE id = ?', [at, tid]);
+    db.run('UPDATE msg_members SET last_read_at = ? WHERE thread_id = ? AND user_id = ?', [at, tid, u.id]);
+    const subject = db.get<{ subject: string }>('SELECT subject FROM msg_threads WHERE id = ?', [tid])!.subject;
+    for (const m of db.all<{ user_id: string }>('SELECT user_id FROM msg_members WHERE thread_id = ? AND user_id != ?', [tid, u.id])) {
+      notify(m.user_id, { kind: 'message', title: `Message from ${u.name}: ${subject}`, body: body.slice(0, 140), link: `messages/${tid}` });
+      publish(m.user_id, 'message', { threadId: tid });
+    }
+  };
+  route('POST', '/messages', (c) => {
+    const u = requireUser(c);
+    const to = Array.isArray(c.body.to) ? [...new Set((c.body.to as unknown[]).map(String))].slice(0, 20) : [];
+    if (!to.length) throw new HttpError(400, 'Pick who to send it to.');
+    for (const id of to) if (!canMessage(u, id)) throw new HttpError(403, 'You can only message your own students, their parents, their teachers and staff.');
+    const subject = str(c.body, 'subject', { max: 120 });
+    const body = str(c.body, 'body', { max: 5000 });
+    const tid = randomUUID();
+    db.run('INSERT INTO msg_threads (id, school_id, subject, created_by, created_at, last_at) VALUES (?, ?, ?, ?, ?, ?)', [tid, u.school_id, subject, u.id, now(opts), now(opts)]);
+    for (const id of [u.id, ...to]) db.run('INSERT INTO msg_members (thread_id, user_id) VALUES (?, ?)', [tid, id]);
+    postMessage(u, tid, body);
+    return { id: tid };
+  });
+  const threadView = (tid: string, readOnly: boolean): MessageThreadView => {
+    const t = db.get<{ id: string; subject: string }>('SELECT * FROM msg_threads WHERE id = ?', [tid])!;
+    return {
+      id: t.id,
+      subject: t.subject,
+      members: db.all<{ id: string; name: string; role: string }>('SELECT u.id, u.name, u.role FROM msg_members m JOIN users u ON u.id = m.user_id WHERE m.thread_id = ? ORDER BY u.name', [tid]),
+      messages: db
+        .all<{ id: string; author_id: string; name: string; body: string; created_at: string }>('SELECT m.id, m.author_id, u.name, m.body, m.created_at FROM messages m JOIN users u ON u.id = m.author_id WHERE m.thread_id = ? ORDER BY m.created_at', [tid])
+        .map((m) => ({ id: m.id, authorId: m.author_id, authorName: m.name, body: m.body, createdAt: m.created_at })),
+      readOnly,
+    };
+  };
+  route('GET', '/messages/:id', (c, [id]) => {
+    const u = requireUser(c);
+    if (!db.get('SELECT 1 FROM msg_members WHERE thread_id = ? AND user_id = ?', [id!, u.id])) throw new HttpError(404, 'Conversation not found.');
+    db.run('UPDATE msg_members SET last_read_at = ? WHERE thread_id = ? AND user_id = ?', [now(opts), id!, u.id]);
+    return threadView(id!, false);
+  });
+  route('POST', '/messages/:id', (c, [id]) => {
+    const u = requireUser(c);
+    if (!db.get('SELECT 1 FROM msg_members WHERE thread_id = ? AND user_id = ?', [id!, u.id])) throw new HttpError(404, 'Conversation not found.');
+    postMessage(u, id!, str(c.body, 'body', { max: 5000 }));
+    return { ok: true };
+  });
+  route('GET', '/school/messages', (c) => {
+    const u = requireAdmin(c);
+    const q = (c.url.searchParams.get('q') ?? '').toLowerCase();
+    return db
+      .all<{ id: string }>('SELECT id FROM msg_threads WHERE school_id = ? ORDER BY last_at DESC LIMIT 200', [u.school_id])
+      .map((r) => ({ ...threadSummary(r.id, ''), with: db.all<{ name: string }>('SELECT u.name FROM msg_members m JOIN users u ON u.id = m.user_id WHERE m.thread_id = ? ORDER BY u.name', [r.id]).map((x) => x.name), unread: 0 }))
+      .filter((t) => !q || t.subject.toLowerCase().includes(q) || t.with.some((n) => n.toLowerCase().includes(q)));
+  });
+  route('GET', '/school/messages/:id', (c, [id]) => {
+    const u = requireAdmin(c);
+    const t = db.get<{ school_id: string }>('SELECT school_id FROM msg_threads WHERE id = ?', [id!]);
+    if (!t || t.school_id !== u.school_id) throw new HttpError(404, 'Conversation not found.');
+    return threadView(id!, !db.get('SELECT 1 FROM msg_members WHERE thread_id = ? AND user_id = ?', [id!, u.id]));
+  });
+
+  // Co-teachers and substitutes.
+  route('GET', '/classes/:id/teachers', (c, [id]) => {
+    const k = teacherClass(requireStaff(c), id!);
+    const owner = db.get<{ id: string; name: string; email: string }>('SELECT id, name, email FROM users WHERE id = ?', [k.teacher_id])!;
+    return [
+      { ...owner, role: 'owner', until: null },
+      ...db
+        .all<{ id: string; name: string; email: string; role: string; until_date: string | null }>('SELECT u.id, u.name, u.email, t.role, t.until_date FROM class_teachers t JOIN users u ON u.id = t.user_id WHERE t.class_id = ? ORDER BY t.role, u.name', [k.id])
+        .map((r) => ({ id: r.id, name: r.name, email: r.email, role: r.role, until: r.until_date })),
+    ];
+  });
+  route('POST', '/classes/:id/teachers', (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    if (k.teacher_id !== u.id && u.role !== 'admin') throw new HttpError(403, 'Only the class owner can add teachers.');
+    const email = str(c.body, 'email').toLowerCase();
+    const t = db.get<UserRow>("SELECT * FROM users WHERE email = ? AND school_id = ? AND role IN ('teacher', 'admin')", [email, k.school_id]);
+    if (!t) throw new HttpError(404, 'No teacher at your school has that email.');
+    if (t.id === k.teacher_id) throw new HttpError(400, 'That teacher already owns this class.');
+    const role = c.body.role === 'sub' ? 'sub' : 'co';
+    const until = role === 'sub' ? (isDate(c.body.date) ? c.body.date : todayOf(u.id)) : null;
+    db.run('INSERT INTO class_teachers (class_id, user_id, role, until_date, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(class_id, user_id) DO UPDATE SET role = excluded.role, until_date = excluded.until_date', [
+      k.id,
+      t.id,
+      role,
+      until,
+      now(opts),
+    ]);
+    notify(t.id, {
+      kind: 'class',
+      title: role === 'sub' ? `You're covering ${k.name} on ${new Date(`${until}T12:00:00Z`).toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' })}` : `${u.name} added you as a co-teacher of ${k.name}`,
+      body: role === 'sub' ? 'The lesson plan, class list and attendance are ready for you.' : 'You can now see and manage everything in this class.',
+      link: role === 'sub' ? `class/${k.id}/today` : `class/${k.id}`,
+    });
+    return { ok: true };
+  });
+  route('DELETE', '/classes/:id/teachers/:uid', (c, [id, uid]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    if (k.teacher_id !== u.id && u.role !== 'admin' && u.id !== uid) throw new HttpError(403, 'Only the class owner can remove teachers.');
+    db.run('DELETE FROM class_teachers WHERE class_id = ? AND user_id = ?', [k.id, uid!]);
+    return { ok: true };
   });
 
   route('GET', '/me/progress', (c) => progressFor(requireStudent(c).id));

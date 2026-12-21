@@ -3,6 +3,7 @@ import type { ChildSummary, DigestView, Me } from '../../shared';
 import { api, getToken, setToken, useLoad, useRoute } from '../api';
 import { Badge, Empty, Err, Field, pct, tone, useAction } from '../ui';
 import { ReportCardLinks, ReportCardPage } from './Marks';
+import { MessagesPage, useUnreadMessages } from './Messages';
 import { NotificationToast, NotificationsPage, useNotifications } from './Notifications';
 
 const fmtDay = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
@@ -12,6 +13,7 @@ export function ParentShell({ me }: { me: Me }) {
   const route = useRoute();
   const kids = useLoad<ChildSummary[]>('/parent/children', [route[0]]);
   const notes = useNotifications();
+  const unreadMsgs = useUnreadMessages();
   const [section, id, sub] = route;
   const signOut = async () => {
     await api('POST', `/logout?token=${encodeURIComponent(getToken() ?? '')}`).catch(() => {});
@@ -21,6 +23,7 @@ export function ParentShell({ me }: { me: Me }) {
   };
   let page;
   if (section === 'notifications') page = <NotificationsPage />;
+  else if (section === 'messages') page = <div className="page"><MessagesPage threadId={id} me={me} /></div>;
   else if (section === 'report-card' && id && sub) page = <ReportCardPage termId={id} studentId={sub} />;
   else if (section === 'parent' && id && sub === 'digest') page = <DigestPage studentId={id} name={kids.data?.find((k) => k.id === id)?.name ?? ''} />;
   else if (section === 'parent' && id) page = <ChildPage child={kids.data?.find((k) => k.id === id) ?? null} error={kids.error} />;
@@ -39,6 +42,10 @@ export function ParentShell({ me }: { me: Me }) {
           <a href="#/notifications" className={section === 'notifications' ? 'nav active' : 'nav'}>
             Notifications
             {!!notes.data?.unread && <span className="nav-count">{notes.data.unread > 99 ? '99+' : notes.data.unread}</span>}
+          </a>
+          <a href="#/messages" className={section === 'messages' ? 'nav active' : 'nav'}>
+            Messages
+            {unreadMsgs > 0 && <span className="nav-count">{unreadMsgs}</span>}
           </a>
           <div className="nav-head">Your children</div>
           {(kids.data ?? []).map((k) => (

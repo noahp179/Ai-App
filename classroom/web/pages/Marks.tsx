@@ -253,6 +253,7 @@ function Card({ card }: { card: ReportCard }) {
               <th>Work done</th>
               <th>Missing</th>
               <th>Late</th>
+              <th>Absences</th>
             </tr>
           </thead>
           <tbody>
@@ -272,6 +273,10 @@ function Card({ card }: { card: ReportCard }) {
                 <td>{k.completed}</td>
                 <td>{k.missing}</td>
                 <td>{k.late}</td>
+                <td>
+                  {k.absences}
+                  {k.lateArrivals ? <span className="muted small"> · {k.lateArrivals} late</span> : null}
+                </td>
               </tr>
             ))}
           </tbody>

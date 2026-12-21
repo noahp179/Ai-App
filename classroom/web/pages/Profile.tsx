@@ -25,6 +25,96 @@ interface Profile {
   next: string | null;
 }
 
+/** Grades in the order the work was due, with a trend line, so a slide is easy to spot. */
+function Trend({ rows }: { rows: Profile['rows'] }) {
+  const pts = rows
+    .filter((r) => r.percent !== null && !r.needsReview)
+    .sort((a, b) => (a.dueAt ?? a.submittedAt ?? '').localeCompare(b.dueAt ?? b.submittedAt ?? ''))
+    .map((r) => ({ p: r.percent!, title: r.title }));
+  if (pts.length < 2)
+    return (
+      <div className="card">
+        <h3>Trend</h3>
+        <p className="muted small">A trend shows once two pieces of work are graded.</p>
+      </div>
+    );
+  const W = 420;
+  const H = 120;
+  const x = (i: number) => 20 + (i * (W - 40)) / (pts.length - 1);
+  const lo = Math.max(0, Math.floor((Math.min(...pts.map((q) => q.p)) - 10) / 10) * 10);
+  const y = (p: number) => 10 + ((100 - Math.max(lo, Math.min(100, p))) * (H - 20)) / (100 - lo);
+  const n = pts.length;
+  const mx = (n - 1) / 2;
+  const my = pts.reduce((t, q) => t + q.p, 0) / n;
+  const slope = pts.reduce((t, q, i) => t + (i - mx) * (q.p - my), 0) / pts.reduce((t, _, i) => t + (i - mx) ** 2, 0);
+  const recent = pts.slice(-3).reduce((t, q) => t + q.p, 0) / Math.min(3, n);
+  const earlier = pts.slice(0, -3);
+  const before = earlier.length ? earlier.reduce((t, q) => t + q.p, 0) / earlier.length : null;
+  const verdict = slope > 1.5 ? { t: 'Improving', tone: 'good' as const } : slope < -1.5 ? { t: 'Slipping', tone: 'bad' as const } : { t: 'Steady', tone: 'plain' as const };
+  return (
+    <div className="card">
+      <div className="row between">
+        <h3 className="no-margin">Trend</h3>
+        <Badge tone={verdict.tone}>{verdict.t}</Badge>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="trend" role="img" aria-label={`Grades trend: ${verdict.t}`}>
+        {[25, 50, 75, 100].filter((g) => g > lo).map((g) => (
+          <g key={g}>
+            <line x1={20} x2={W - 20} y1={y(g)} y2={y(g)} className="grid-line" />
+            <text x={0} y={y(g) + 4} className="axis">
+              {g}
+            </text>
+          </g>
+        ))}
+        <line x1={x(0)} x2={x(n - 1)} y1={y(my - slope * mx)} y2={y(my + slope * mx)} className="trend-fit" />
+        <polyline points={pts.map((q, i) => `${x(i)},${y(q.p)}`).join(' ')} className="trend-line" />
+        {pts.map((q, i) => (
+          <circle key={i} cx={x(i)} cy={y(q.p)} r={3.5} className="trend-dot">
+            <title>
+              {q.title}: {Math.round(q.p)}%
+            </title>
+          </circle>
+        ))}
+      </svg>
+      <p className="muted small">
+        Last {Math.min(3, n)} graded: {pct(recent)}
+        {before !== null ? `, compared with ${pct(before)} before` : ''}.
+      </p>
+    </div>
+  );
+}
+
+function AttendanceSummary({ classId, studentId }: { classId: string; studentId: string }) {
+  const { data } = useLoad<{ days: number; absent: number; late: number; excused: number; recent: { date: string; status: string; note: string }[] }>(`/classes/${classId}/students/${studentId}/attendance`);
+  if (!data) return null;
+  const rate = data.days ? Math.round(((data.days - data.absent) / data.days) * 100) : null;
+  return (
+    <div className="card">
+      <div className="row between">
+        <h3 className="no-margin">Attendance</h3>
+        {rate !== null && <Badge tone={rate >= 95 ? 'good' : rate >= 85 ? 'warn' : 'bad'}>{rate}% here</Badge>}
+      </div>
+      {data.days === 0 ? (
+        <p className="muted small">No attendance taken yet.</p>
+      ) : (
+        <>
+          <p className="small">
+            {data.absent} absent · {data.late} late · {data.excused} excused, out of {data.days} classes
+          </p>
+          <ul className="plain small">
+            {data.recent.slice(0, 5).map((r) => (
+              <li key={r.date}>
+                {new Date(`${r.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}: <span className="cap">{r.status}</span>
+                {r.note ? ` (${r.note})` : ''}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
 const STATE: Record<string, { label: string; tone: 'plain' | 'good' | 'warn' | 'bad' | 'info' }> = {
   assigned: { label: 'Assigned', tone: 'plain' },
   started: { label: 'Working', tone: 'warn' },
@@ -80,6 +170,10 @@ export function StudentProfilePage({ classId, studentId }: { classId: string; st
             {s.missing} · {s.late} · {s.toReview}
           </div>
         </div>
+      </div>
+      <div className="profile-insights">
+        <Trend rows={data.rows} />
+        <AttendanceSummary classId={classId} studentId={data.student.id} />
       </div>
       <TeacherStudentMap classId={classId} studentId={data.student.id} />
       <TeacherStudentProgress classId={classId} studentId={data.student.id} />

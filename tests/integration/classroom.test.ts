@@ -1022,3 +1022,120 @@ describe('marks, report cards and rubrics', () => {
 });
 
 type GroupMessageT = { role: string; content: string; flags: { kind: string }[] };
+
+describe('daily classroom: attendance, timetable, lessons, messages and co-teaching', () => {
+  const sid = async (token: string) => ((await call('GET', '/me', token)) as { id: string }).id;
+  const parentOf = async (s: string) => {
+    const { code } = (await call('POST', '/me/parent-code', s)) as { code: string };
+    return ((await call('POST', '/signup/parent', null, { code, name: 'Dana', email: 'dana@x.test', password: 'password1' })) as { token: string }).token;
+  };
+
+  it('takes attendance, tells parents and the office once, and counts absences on the report card', async () => {
+    const { t, classId, s1, s2, teacherCode } = await setup();
+    const p = await parentOf(s1);
+    const t2 = ((await call('POST', '/signup/teacher', null, { teacherCode, name: 'Mr. B', email: 'b@x.test', password: 'password1' })) as { token: string }).token;
+    await expect(call('PUT', `/classes/${classId}/attendance`, t2, { marks: {} })).rejects.toThrow(/not your class/);
+    const ava = await sid(s1);
+    const liam = await sid(s2);
+    let att = (await call('GET', `/classes/${classId}/attendance`, t)) as { date: string; taken: boolean; students: { id: string; status: string | null }[] };
+    expect(att.date).toBe('2026-12-21');
+    expect(att.taken).toBe(false);
+    const out = (await call('PUT', `/classes/${classId}/attendance`, t, { marks: { [ava]: { status: 'absent' }, [liam]: { status: 'late' } } })) as { absent: number };
+    expect(out.absent).toBe(1);
+    await call('PUT', `/classes/${classId}/attendance`, t, { marks: { [ava]: { status: 'absent' }, [liam]: { status: 'present' } } });
+    att = (await call('GET', `/classes/${classId}/attendance`, t)) as typeof att;
+    expect(att.taken).toBe(true);
+    expect(att.students.find((s) => s.id === liam)!.status).toBe('present');
+    const pn = (await call('GET', '/notifications', p)) as { items: { kind: string; title: string }[] };
+    expect(pn.items.filter((n) => n.kind === 'absence')).toHaveLength(1);
+    expect(pn.items[0]!.title).toMatch(/Ava was marked absent from Bio/);
+    const counts = (await call('GET', `/classes/${classId}/students/${ava}/attendance`, s1)) as { days: number; absent: number };
+    expect(counts).toMatchObject({ days: 1, absent: 1 });
+    await expect(call('GET', `/classes/${classId}/students/${ava}/attendance`, s2)).rejects.toThrow(/Not allowed/);
+    const office = (await call('GET', '/school/attendance', t)) as { classes: { taken: boolean; absent: { name: string }[] }[] };
+    expect(office.classes[0]!.absent.map((x) => x.name)).toEqual(['Ava']);
+    await call('PUT', '/school/marks', t, { scale: 'percent', terms: [{ name: 'S1', startsOn: '2026-09-01', endsOn: '2027-01-31' }] });
+    const { terms } = (await call('GET', '/school/marks', t)) as { terms: { id: string }[] };
+    const card = (await call('GET', `/report-cards/${terms[0]!.id}/${ava}`, t)) as { classes: { absences: number; lateArrivals: number }[] };
+    expect(card.classes[0]).toMatchObject({ absences: 1, lateArrivals: 0 });
+  });
+
+  it('builds today from the timetable, lessons and work due, and hides the plan from students', async () => {
+    const { t, classId, s1 } = await setup();
+    await expect(call('PUT', `/classes/${classId}/periods`, t, { periods: [{ weekday: 1, starts: '10:00', ends: '09:00' }] })).rejects.toThrow(/later end time/);
+    await call('PUT', `/classes/${classId}/periods`, t, { periods: [{ weekday: 1, starts: '09:00', ends: '10:15', room: '204' }, { weekday: 3, starts: '09:00', ends: '10:15', room: '204' }] });
+    const l = (await call('PUT', `/classes/${classId}/lessons/2026-12-21`, t, { title: 'Photosynthesis', plan: '1. Warm-up\n2. Lab' })) as { id: string };
+    await call('POST', `/lessons/${l.id}/files`, t, { name: 'Handout', url: 'https://example.com/h.pdf' });
+    await expect(call('POST', `/lessons/${l.id}/files`, t, { name: 'Bad', url: 'javascript:alert(1)' })).rejects.toThrow(/link/);
+    await call('POST', `/classes/${classId}/assignments`, t, { title: 'Lab sheet', kind: 'homework', questions: QUESTIONS, aiMode: 'hints', publish: true, dueAt: '2026-12-21T22:00:00Z' });
+    const mine = (await call('GET', '/me/today', t)) as { periods: { room: string; lesson: { plan: string; files: unknown[] } | null; due: { title: string }[]; attendanceTaken: boolean }[] };
+    expect(mine.periods).toHaveLength(1);
+    expect(mine.periods[0]).toMatchObject({ room: '204', attendanceTaken: false });
+    expect(mine.periods[0]!.lesson!.plan).toMatch(/Warm-up/);
+    expect(mine.periods[0]!.lesson!.files).toHaveLength(1);
+    expect(mine.periods[0]!.due.map((d) => d.title)).toEqual(['Lab sheet']);
+    const theirs = (await call('GET', '/me/today', s1)) as typeof mine;
+    expect(theirs.periods[0]!.lesson!.plan).toBe('');
+    expect(theirs.periods[0]!.lesson!.files).toHaveLength(0);
+    const week = (await call('GET', `/classes/${classId}/lessons?from=2026-12-14`, t)) as { days: number[]; lessons: { title: string }[] };
+    expect(week.days).toEqual([1, 3]);
+    expect(week.lessons.map((x) => x.title)).toEqual(['Photosynthesis']);
+    await expect(call('GET', `/classes/${classId}/lessons`, s1)).rejects.toThrow();
+  });
+
+  it('only lets people message the people they work with, and keeps every conversation for the admin', async () => {
+    const { t, s1, s2, teacherCode } = await setup();
+    const p = await parentOf(s1);
+    const teacher = await sid(t);
+    const t2 = ((await call('POST', '/signup/teacher', null, { teacherCode, name: 'Mr. B', email: 'b@x.test', password: 'password1' })) as { token: string }).token;
+    const studentContacts = (await call('GET', '/messages/contacts', s1)) as { name: string }[];
+    expect(studentContacts.map((c) => c.name)).toEqual(['Ms. T']);
+    await expect(call('POST', '/messages', s1, { to: [await sid(s2)], subject: 'hi', body: 'hey' })).rejects.toThrow(/only message/);
+    await expect(call('POST', '/messages', s1, { to: [await sid(t2)], subject: 'hi', body: 'hey' })).rejects.toThrow(/only message/);
+    const parentContacts = (await call('GET', '/messages/contacts', p)) as { name: string; label: string }[];
+    expect(parentContacts).toEqual([expect.objectContaining({ name: 'Ms. T', label: "Ava's Bio teacher" })]);
+    const { id } = (await call('POST', '/messages', p, { to: [teacher], subject: 'Ava away Thursday', body: 'Dentist appointment.' })) as { id: string };
+    let inbox = (await call('GET', '/messages', t)) as { id: string; unread: number; with: string[] }[];
+    expect(inbox[0]).toMatchObject({ id, unread: 1, with: ['Dana'] });
+    const note = (await call('GET', '/notifications', t)) as { items: { kind: string; link: string }[] };
+    expect(note.items.find((n) => n.kind === 'message')!.link).toBe(`messages/${id}`);
+    await call('GET', `/messages/${id}`, t);
+    inbox = (await call('GET', '/messages', t)) as typeof inbox;
+    expect(inbox[0]!.unread).toBe(0);
+    await call('POST', `/messages/${id}`, t, { body: 'Thanks, I will excuse her.' });
+    const thread = (await call('GET', `/messages/${id}`, p)) as { messages: { body: string }[] };
+    expect(thread.messages.map((m) => m.body)).toEqual(['Dentist appointment.', 'Thanks, I will excuse her.']);
+    await expect(call('GET', `/messages/${id}`, s2)).rejects.toThrow(/not found/);
+    // The teacher is also the admin here: a thread between others shows read-only in the log.
+    const { id: other } = (await call('POST', '/messages', s1, { to: [teacher], subject: 'Question', body: 'Can I...' })) as { id: string };
+    await call('POST', `/messages/${other}`, t, { body: 'Yes.' });
+    const log = (await call('GET', '/school/messages?q=dana', t)) as { id: string }[];
+    expect(log.map((x) => x.id)).toEqual([id]);
+    await expect(call('GET', '/school/messages', t2)).rejects.toThrow();
+  });
+
+  it('gives co-teachers the whole class and substitutes only their day', async () => {
+    const { t, classId, s1, teacherCode } = await setup();
+    const t2 = ((await call('POST', '/signup/teacher', null, { teacherCode, name: 'Mr. B', email: 'b@x.test', password: 'password1' })) as { token: string }).token;
+    await expect(call('POST', `/classes/${classId}/teachers`, t, { email: 'nobody@x.test', role: 'co' })).rejects.toThrow(/No teacher/);
+    await call('POST', `/classes/${classId}/teachers`, t, { email: 'b@x.test', role: 'sub', date: '2026-12-21' });
+    let k = (await call('GET', `/classes/${classId}`, t2)) as { myRole: string };
+    expect(k.myRole).toBe('sub');
+    expect(((await call('GET', '/classes', t2)) as unknown[]).length).toBe(1);
+    const n = (await call('GET', '/notifications', t2)) as { items: { title: string; link: string }[] };
+    expect(n.items[0]!.title).toMatch(/covering Bio/);
+    await call('PUT', `/classes/${classId}/attendance`, t2, { marks: {} });
+    await expect(call('POST', `/classes/${classId}/teachers`, t2, { email: 't@x.test', role: 'co' })).rejects.toThrow(/owner/);
+    // The next day the cover is over.
+    clock = new Date('2026-12-22T15:00:00Z');
+    await expect(call('GET', `/classes/${classId}`, t2)).rejects.toThrow(/not your class/);
+    expect(((await call('GET', '/classes', t2)) as unknown[]).length).toBe(0);
+    await call('POST', `/classes/${classId}/teachers`, t, { email: 'b@x.test', role: 'co' });
+    k = (await call('GET', `/classes/${classId}`, t2)) as typeof k;
+    expect(k.myRole).toBe('co');
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t2, { title: 'Co-written', kind: 'homework', questions: QUESTIONS, aiMode: 'hints', publish: true })) as { id: string };
+    expect(((await call('GET', `/assignments/${aid}`, s1)) as { title: string }).title).toBe('Co-written');
+    await call('DELETE', `/classes/${classId}/teachers/${await sid(t2)}`, t);
+    await expect(call('GET', `/classes/${classId}`, t2)).rejects.toThrow(/not your class/);
+  });
+});

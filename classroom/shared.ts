@@ -87,6 +87,8 @@ export interface ReportCard {
     completed: number;
     missing: number;
     late: number;
+    absences: number;
+    lateArrivals: number;
   }[];
 }
 
@@ -115,6 +117,39 @@ export interface ClassSummary {
   joinCode: string;
   teacherName: string;
   studentCount: number;
+  /** For staff: whether they own the class, co-teach it, or are covering it as a substitute. */
+  myRole?: 'owner' | 'co' | 'sub';
+}
+
+export interface TodayPeriod {
+  classId: string;
+  className: string;
+  starts: string;
+  ends: string;
+  room: string;
+  role: 'owner' | 'co' | 'sub' | 'student';
+  lesson: { id: string; title: string; plan: string; files: { id: string; name: string; url: string }[] } | null;
+  due: { id: string; title: string; kind: string }[];
+  absent: string[];
+  attendanceTaken: boolean;
+}
+
+export interface MessageThreadSummary {
+  id: string;
+  subject: string;
+  with: string[];
+  lastAt: string;
+  lastText: string;
+  lastAuthor: string;
+  unread: number;
+}
+
+export interface MessageThreadView {
+  id: string;
+  subject: string;
+  members: { id: string; name: string; role: string }[];
+  messages: { id: string; authorId: string; authorName: string; body: string; createdAt: string }[];
+  readOnly: boolean;
 }
 
 export interface Assignment {
