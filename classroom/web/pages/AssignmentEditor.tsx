@@ -4,7 +4,7 @@ import { api, go, useLoad } from '../api';
 import { Err, Field, useAction } from '../ui';
 import { WorkloadStrip } from './Calendar';
 import { CopilotCard, SkillTags } from './Learning';
-import type { CurriculumView } from '../../shared';
+import type { CurriculumView, MarkCategory, Rubric } from '../../shared';
 
 const TYPE_LABELS: Record<QuestionType, string> = { mc: 'Multiple choice', numeric: 'Number', short: 'Short answer', long: 'Written answer' };
 const ANSWER_HINT: Record<QuestionType, string> = {
@@ -59,6 +59,9 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
   const cls = classId ?? existing.data?.classId;
   const cur = useLoad<{ curriculum: CurriculumView | null }>(cls ? `/classes/${cls}/curriculum` : null, [cls]);
   const exps = cur.data?.curriculum?.expectations ?? [];
+  const klass = useLoad<{ markCategories: MarkCategory[] }>(cls ? `/classes/${cls}` : null, [cls]);
+  const cats = klass.data?.markCategories ?? [];
+  const rubrics = useLoad<Rubric[]>('/rubrics');
   const canSchedule = !assignmentId || existing.data?.status === 'draft';
   const pickDue = (date: string) => setF({ ...f, dueAt: `${date}T${f.dueAt.slice(11, 16) || '23:59'}` });
   const setQ = (i: number, patch: Partial<Question>) => setQuestions(questions.map((q, j) => (j === i ? { ...q, ...patch } : q)));
@@ -184,6 +187,36 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
               </div>
               <textarea rows={2} placeholder="Question" value={q.prompt} onChange={(e) => setQ(i, { prompt: e.target.value })} />
               <SkillTags exps={exps} value={q.skills ?? []} onChange={(skills) => setQ(i, { skills })} />
+              {(cats.length > 0 || ((q.type === 'short' || q.type === 'long') && (rubrics.data ?? []).length > 0)) && (
+                <div className="row wrap q-tags">
+                  {cats.length > 0 && (
+                    <label className="inline-field">
+                      Category
+                      <select value={q.category ?? ''} onChange={(e) => setQ(i, { category: e.target.value || undefined })}>
+                        <option value="">None</option>
+                        {cats.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {(q.type === 'short' || q.type === 'long') && (rubrics.data ?? []).length > 0 && (
+                    <label className="inline-field">
+                      Grade with rubric
+                      <select value={q.rubricId ?? ''} onChange={(e) => setQ(i, { rubricId: e.target.value || undefined })}>
+                        <option value="">No rubric</option>
+                        {(rubrics.data ?? []).map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.title}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+              )}
               {q.type === 'mc' && (
                 <div className="choices">
                   {(q.choices ?? []).map((c, ci) => (

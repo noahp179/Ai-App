@@ -36,11 +36,16 @@ import type {
   StudyGroupView,
   StudyPlan,
   WorkPhoto,
+  ClassMarks,
+  ReportCard,
+  Rubric,
+  Term,
 } from '../shared';
 import { thinkingKey } from '../shared';
 import { callModel, checkReply, classifyStudentMessage, judgeMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ReviewItem, type SchoolAi } from './ai';
 import { combine, gradeWork, scoreAiUse, type LoggedMessage, type WrittenGrader } from './grading';
 import { migrateClassroom } from './schema';
+import { cleanCategories, cleanRubric, DEFAULT_CATEGORIES, formatMark, isScale, parseCategories, rubricPoints, SCALE_LABELS, termMark, type TermItem } from './marks';
 import { cleanActivity, scoreThinking, similarAnswers, THINKING_SHARE, tooFast, writingReport, type Activity, type IntegrityItem } from './integrity';
 import { computeProgress, type SubFact } from './progress';
 import { bankQuestions, generateQuestion, hasGenerator, parseExpectations, questionInsights, questionRefs, SAMPLE_COURSES, skillStates, summarize, type Attempt, type Expectation, type SkillState } from './learning';
@@ -82,7 +87,7 @@ type AssignmentRow = {
   practice_for?: string | null;
   show_thinking?: number;
 };
-type ClassRow = { id: string; school_id: string; teacher_id: string; name: string; subject: string; join_code: string };
+type ClassRow = { id: string; school_id: string; teacher_id: string; name: string; subject: string; join_code: string; mark_categories?: string };
 type SessionRow = { id: string; student_id: string; class_id: string | null; assignment_id: string | null; policy: string; paused: number; started_at: string; last_active_at: string; kind: 'work' | 'review' };
 type MsgRow = { id: string; session_id: string; role: ChatMessage['role']; content: string; flags: string; draft: string | null; created_at: string };
 
@@ -173,6 +178,8 @@ function parseQuestions(v: unknown): Question[] {
       ...(choices ? { choices } : {}),
       ...(typeof q.explanation === 'string' && q.explanation.trim() ? { explanation: q.explanation.trim().slice(0, 4000) } : {}),
       ...(Array.isArray(q.skills) && q.skills.length ? { skills: q.skills.map((x) => String(x).trim().slice(0, 20)).filter(Boolean).slice(0, 6) } : {}),
+      ...(typeof q.category === 'string' && q.category.trim() ? { category: q.category.trim().slice(0, 8) } : {}),
+      ...(typeof q.rubricId === 'string' && q.rubricId && (type === 'short' || type === 'long') ? { rubricId: q.rubricId.slice(0, 40) } : {}),
     };
   });
 }
@@ -182,7 +189,7 @@ type RosterRowOut = { line: number; name: string; email: string; group: string; 
 /** Who is making the current request, for metering AI calls. */
 const reqCtx = new AsyncLocalStorage<{ userId: string | null }>();
 /** The only API paths a parent account can use. */
-const PARENT_OK = /^\/api\/(me|me\/timezone|logout|notifications(\/.*)?|parent\/.*)$/;
+const PARENT_OK = /^\/api\/(me|me\/timezone|logout|notifications(\/.*)?|parent\/.*|report-cards\/[^/]+\/[^/]+)$/;
 
 export function createClassroomServer(opts: ClassroomOptions) {
   const db = new Db(opts.dbPath);
@@ -763,7 +770,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       u.role === 'student'
         ? []
         : db.all<Row>('SELECT u.id, u.name, u.email, e.grp AS "group" FROM enrollments e JOIN users u ON u.id = e.student_id WHERE e.class_id = ? ORDER BY u.name', [k.id]);
-    return { id: k.id, name: k.name, subject: k.subject, joinCode: u.role === 'student' ? '' : k.join_code, teacherName: teacher?.name ?? '', students, isTeacher: u.role !== 'student' };
+    return { id: k.id, name: k.name, subject: k.subject, joinCode: u.role === 'student' ? '' : k.join_code, teacherName: teacher?.name ?? '', students, isTeacher: u.role !== 'student', markCategories: parseCategories(k.mark_categories) };
   });
   route('PUT', '/classes/:id/students/:sid', (c, [id, sid]) => {
     teacherClass(requireStaff(c), id!);
@@ -1099,7 +1106,19 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const g = gradeOf(s.id);
     if (!g) throw new HttpError(400, 'This submission has not been graded yet.');
     const earned = (c.body.earned ?? {}) as Record<string, unknown>;
+    const rubricPicks = (c.body.rubric ?? {}) as Record<string, Record<string, unknown>>;
+    const questions = JSON.parse(a.questions) as Question[];
     const work = g.workDetail.map((r) => {
+      const q = questions.find((x) => x.id === r.questionId);
+      const picks = rubricPicks[r.questionId];
+      if (q?.rubricId && picks && typeof picks === 'object') {
+        const rb = rubricRow(q.rubricId);
+        if (rb) {
+          const clean = Object.fromEntries(rb.criteria.map((cr) => [cr.id, Math.max(0, Math.min(4, Math.round(Number(picks[cr.id]) || 0)))]));
+          if (Object.values(clean).every((x) => x > 0))
+            return { ...r, rubric: clean, earned: rubricPoints(rb, clean, r.max), needsReview: false, note: `Rubric: ${rb.criteria.map((cr) => `${cr.name} level ${clean[cr.id]}`).join(', ')}.` };
+        }
+      }
       const v = earned[r.questionId];
       if (v === undefined || v === null || v === '') return r;
       const n = Number(v);
@@ -3614,6 +3633,291 @@ export function createClassroomServer(opts: ClassroomOptions) {
     return true;
   };
 
+  // ---------- marks, report cards and rubrics ----------
+
+  const schoolScale = (schoolId: string) => {
+    const v = db.get<{ grade_scale: string }>('SELECT grade_scale FROM schools WHERE id = ?', [schoolId])?.grade_scale;
+    return isScale(v) ? v : 'percent';
+  };
+  const termsOf = (schoolId: string): Term[] =>
+    db.all<{ id: string; name: string; starts_on: string; ends_on: string }>('SELECT * FROM terms WHERE school_id = ? ORDER BY starts_on', [schoolId]).map((t) => ({ id: t.id, name: t.name, startsOn: t.starts_on, endsOn: t.ends_on }));
+  /** The term containing today, else the most recent one that started. */
+  const pickTerm = (terms: Term[], id: string | null): Term | null => {
+    if (id) return terms.find((t) => t.id === id) ?? null;
+    const today = now(opts).slice(0, 10);
+    return terms.find((t) => t.startsOn <= today && today <= t.endsOn) ?? [...terms].reverse().find((t) => t.startsOn <= today) ?? terms[0] ?? null;
+  };
+  const inTerm = (iso: string | null, t: Term | null) => !t || !iso || (iso.slice(0, 10) >= t.startsOn && iso.slice(0, 10) <= t.endsOn);
+  /** Graded, non-practice work for one student in a term, plus missing and late counts. */
+  const termWork = (classId: string, studentId: string, t: Term | null) => {
+    const items: TermItem[] = [];
+    let missing = 0;
+    let late = 0;
+    let completed = 0;
+    for (const a of publishedIn(classId).filter((x) => x.kind !== 'practice')) {
+      const cell = cellFor(a, studentId);
+      if (!cell || !inTerm(cell.dueAt ?? cell.submittedAt, t)) continue;
+      if (cell.state === 'missing') missing++;
+      if (cell.late) late++;
+      if (cell.state !== 'submitted' || cell.needsReview || !cell.submissionId) continue;
+      const g = gradeOf(cell.submissionId);
+      if (!g) continue;
+      completed++;
+      items.push({ finalPercent: g.finalPercent, aiScore: g.aiScore, detail: g.workDetail, questions: JSON.parse(assignmentRow(a.id).questions) as Question[] });
+    }
+    return { items, missing, late, completed };
+  };
+  const markFor = (classId: string, studentId: string, t: Term | null) => {
+    const k = classFor(classId);
+    const cats = parseCategories(k.mark_categories);
+    const w = termWork(classId, studentId, t);
+    const tm = termMark(w.items, cats);
+    // Missing work counts as zero once it's due, the same rule as the gradebook.
+    const calculated = tm.percent === null ? (w.missing ? 0 : null) : (tm.percent * w.items.length) / (w.items.length + w.missing);
+    const ov = t ? db.get<{ percent: number; note: string }>('SELECT percent, note FROM term_overrides WHERE class_id = ? AND student_id = ? AND term_id = ?', [classId, studentId, t.id]) : undefined;
+    return { tm, calculated, override: ov?.percent ?? null, note: ov?.note ?? '', percent: ov?.percent ?? calculated, ...w };
+  };
+
+  route('GET', '/school/marks', (c) => {
+    const u = requireStaff(c);
+    return { scale: schoolScale(u.school_id), scales: SCALE_LABELS, terms: termsOf(u.school_id) };
+  });
+  route('PUT', '/school/marks', (c) => {
+    const u = requireAdmin(c);
+    if (c.body.scale !== undefined) {
+      if (!isScale(c.body.scale)) throw new HttpError(400, 'Pick percentages, letter grades or achievement levels.');
+      db.run('UPDATE schools SET grade_scale = ? WHERE id = ?', [c.body.scale, u.school_id]);
+    }
+    if (Array.isArray(c.body.terms)) {
+      const terms = (c.body.terms as Row[]).slice(0, 8).map((t) => {
+        const name = str(t, 'name', { max: 60 });
+        const startsOn = String(t.startsOn ?? '');
+        const endsOn = String(t.endsOn ?? '');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(startsOn) || !/^\d{4}-\d{2}-\d{2}$/.test(endsOn) || endsOn < startsOn) throw new HttpError(400, `${name}: give a start and end date, with the end after the start.`);
+        return { id: typeof t.id === 'string' && t.id ? t.id : randomUUID(), name, startsOn, endsOn };
+      });
+      db.tx(() => {
+        const keep = terms.map((t) => t.id);
+        for (const old of termsOf(u.school_id)) if (!keep.includes(old.id)) db.run('DELETE FROM terms WHERE id = ?', [old.id]);
+        for (const t of terms)
+          db.run('INSERT INTO terms (id, school_id, name, starts_on, ends_on) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, starts_on = excluded.starts_on, ends_on = excluded.ends_on', [
+            t.id,
+            u.school_id,
+            t.name,
+            t.startsOn,
+            t.endsOn,
+          ]);
+      });
+    }
+    return { ok: true };
+  });
+  route('PUT', '/classes/:id/categories', (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    const cats = c.body.useDefault === true ? DEFAULT_CATEGORIES : cleanCategories(c.body.categories);
+    db.run('UPDATE classes SET mark_categories = ? WHERE id = ?', [cats.length ? JSON.stringify(cats) : '', k.id]);
+    return { categories: cats };
+  });
+  route('GET', '/classes/:id/marks', (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    const terms = termsOf(k.school_id);
+    const t = pickTerm(terms, c.url.searchParams.get('term'));
+    const scale = schoolScale(k.school_id);
+    const out: ClassMarks = {
+      term: t,
+      terms,
+      scale,
+      categories: parseCategories(k.mark_categories),
+      released: t ? (db.get<{ released_at: string }>('SELECT released_at FROM term_releases WHERE class_id = ? AND term_id = ?', [k.id, t.id])?.released_at ?? null) : null,
+      students: studentsIn(k.id).map((s) => {
+        const m = markFor(k.id, s.id, t);
+        return {
+          id: s.id,
+          name: s.name,
+          calculated: m.calculated === null ? null : Math.round(m.calculated * 10) / 10,
+          override: m.override,
+          note: m.note,
+          percent: m.percent === null ? null : Math.round(m.percent * 10) / 10,
+          display: formatMark(m.percent, scale, scale !== 'percent'),
+          byCategory: m.tm.byCategory.map((b) => ({ ...b, percent: b.percent === null ? null : Math.round(b.percent * 10) / 10 })),
+          aiAverage: m.tm.aiAverage === null ? null : Math.round(m.tm.aiAverage),
+          graded: m.items.length,
+          missing: m.missing,
+        };
+      }),
+    };
+    return out;
+  });
+  route('PUT', '/classes/:id/marks/:sid', (c, [id, sid]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    if (!isEnrolled(k.id, sid!)) throw new HttpError(404, 'Student not in this class.');
+    const termId = str(c.body, 'termId');
+    if (!termsOf(k.school_id).some((t) => t.id === termId)) throw new HttpError(404, 'Term not found.');
+    if (c.body.percent === null || c.body.percent === '') {
+      db.run('DELETE FROM term_overrides WHERE class_id = ? AND student_id = ? AND term_id = ?', [k.id, sid!, termId]);
+      return { ok: true };
+    }
+    const p = num(c.body, 'percent', null, 0, 100);
+    db.run(
+      'INSERT INTO term_overrides (class_id, student_id, term_id, percent, note, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(class_id, student_id, term_id) DO UPDATE SET percent = excluded.percent, note = excluded.note, updated_at = excluded.updated_at',
+      [k.id, sid!, termId, p, str(c.body, 'note', { optional: true, max: 300 }), now(opts)],
+    );
+    return { ok: true };
+  });
+  route('POST', '/classes/:id/report-cards/release', (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    const t = termsOf(k.school_id).find((x) => x.id === str(c.body, 'termId'));
+    if (!t) throw new HttpError(404, 'Term not found.');
+    if (c.body.release === false) {
+      db.run('DELETE FROM term_releases WHERE class_id = ? AND term_id = ?', [k.id, t.id]);
+      return { ok: true };
+    }
+    db.run('INSERT OR IGNORE INTO term_releases (class_id, term_id, released_at) VALUES (?, ?, ?)', [k.id, t.id, now(opts)]);
+    for (const s of studentsIn(k.id)) {
+      notifyOnce(s.id, { kind: 'report', title: `${t.name} report card: ${k.name} mark is ready`, body: 'Open it from My progress.', link: `report-card/${t.id}`, key: `report:${t.id}:${k.id}` });
+      for (const p of db.all<{ parent_id: string }>('SELECT parent_id FROM parent_links WHERE student_id = ?', [s.id]))
+        notifyOnce(p.parent_id, { kind: 'report', title: `${s.name.split(' ')[0]}'s ${t.name} report card: ${k.name}`, body: 'The mark for this class is ready.', link: `report-card/${t.id}/${s.id}`, key: `report:${t.id}:${k.id}:${s.id}` });
+    }
+    return { ok: true };
+  });
+  route('GET', '/report-cards/:tid/:sid', (c, [tid, sid]) => {
+    const u = requireUser(c);
+    const student = db.get<UserRow>("SELECT * FROM users WHERE id = ? AND role = 'student'", [sid!]);
+    if (!student) throw new HttpError(404, 'Student not found.');
+    const staff = (u.role === 'teacher' || u.role === 'admin') && u.school_id === student.school_id;
+    const allowed = staff || u.id === student.id || (u.role === 'parent' && !!db.get('SELECT 1 FROM parent_links WHERE parent_id = ? AND student_id = ?', [u.id, student.id]));
+    if (!allowed) throw new HttpError(403, 'You can’t see this report card.');
+    const t = termsOf(student.school_id).find((x) => x.id === tid);
+    if (!t) throw new HttpError(404, 'Term not found.');
+    const scale = schoolScale(student.school_id);
+    const classes = db.all<ClassRow & { teacher_name: string }>(
+      'SELECT k.*, t.name AS teacher_name FROM enrollments e JOIN classes k ON k.id = e.class_id JOIN users t ON t.id = k.teacher_id WHERE e.student_id = ? ORDER BY k.name',
+      [student.id],
+    ).filter((k) => staff || db.get('SELECT 1 FROM term_releases WHERE class_id = ? AND term_id = ?', [k.id, t.id]));
+    const card: ReportCard = {
+      school: db.get<{ name: string }>('SELECT name FROM schools WHERE id = ?', [student.school_id])!.name,
+      student: { id: student.id, name: student.name },
+      term: t,
+      scale,
+      issuedOn: now(opts).slice(0, 10),
+      classes: classes.map((k) => {
+        const m = markFor(k.id, student.id, t);
+        return {
+          id: k.id,
+          name: k.name,
+          teacherName: k.teacher_name,
+          mark: formatMark(m.percent, scale, scale !== 'percent'),
+          percent: m.percent === null ? null : Math.round(m.percent),
+          byCategory: m.tm.byCategory.filter((b) => b.id !== 'other').map((b) => ({ name: b.name, mark: formatMark(b.percent, scale) })),
+          aiSkill: m.tm.aiAverage === null ? '–' : `${Math.round(m.tm.aiAverage)}/100`,
+          completed: m.completed,
+          missing: m.missing,
+          late: m.late,
+        };
+      }),
+    };
+    return card;
+  });
+  route('GET', '/me/report-cards', (c) => {
+    const u = requireStudent(c);
+    return termsOf(u.school_id).filter((t) => db.get('SELECT 1 FROM term_releases r JOIN enrollments e ON e.class_id = r.class_id WHERE r.term_id = ? AND e.student_id = ?', [t.id, u.id]));
+  });
+  route('GET', '/parent/report-cards/:sid', (c, [sid]) => {
+    const u = requireParent(c);
+    childOf(u.id, sid!);
+    const sc = db.get<{ school_id: string }>('SELECT school_id FROM users WHERE id = ?', [sid!])!.school_id;
+    return termsOf(sc).filter((t) => db.get('SELECT 1 FROM term_releases r JOIN enrollments e ON e.class_id = r.class_id WHERE r.term_id = ? AND e.student_id = ?', [t.id, sid!]));
+  });
+
+  type RubricRow = { id: string; school_id: string; owner_id: string; title: string; criteria: string; created_at: string };
+  const rubricRow = (id: string): (Rubric & { schoolId: string }) | null => {
+    const r = db.get<RubricRow & { owner_name: string }>('SELECT r.*, u.name AS owner_name FROM rubrics r JOIN users u ON u.id = r.owner_id WHERE r.id = ?', [id]);
+    return r ? { id: r.id, title: r.title, criteria: JSON.parse(r.criteria) as Rubric['criteria'], ownerName: r.owner_name, mine: false, schoolId: r.school_id } : null;
+  };
+  route('GET', '/rubrics', (c) => {
+    const u = requireUser(c);
+    return db
+      .all<RubricRow & { owner_name: string }>('SELECT r.*, u.name AS owner_name FROM rubrics r JOIN users u ON u.id = r.owner_id WHERE r.school_id = ? ORDER BY r.title', [u.school_id])
+      .map((r): Rubric => ({ id: r.id, title: r.title, criteria: JSON.parse(r.criteria) as Rubric['criteria'], ownerName: r.owner_name, mine: r.owner_id === u.id }));
+  });
+  const saveRubric = (c: Ctx, id: string | null) => {
+    const u = requireStaff(c);
+    const r = cleanRubric(c.body);
+    if (!r.title) throw new HttpError(400, 'Give the rubric a title.');
+    if (!r.criteria.length) throw new HttpError(400, 'Add at least one criterion.');
+    if (id) {
+      const old = db.get<RubricRow>('SELECT * FROM rubrics WHERE id = ?', [id]);
+      if (!old || old.school_id !== u.school_id) throw new HttpError(404, 'Rubric not found.');
+      if (old.owner_id !== u.id && u.role !== 'admin') throw new HttpError(403, 'Only the teacher who made this rubric can change it. Make a copy instead.');
+      db.run('UPDATE rubrics SET title = ?, criteria = ? WHERE id = ?', [r.title, JSON.stringify(r.criteria), id]);
+      return { id };
+    }
+    const nid = randomUUID();
+    db.run('INSERT INTO rubrics (id, school_id, owner_id, title, criteria, created_at) VALUES (?, ?, ?, ?, ?, ?)', [nid, u.school_id, u.id, r.title, JSON.stringify(r.criteria), now(opts)]);
+    return { id: nid };
+  };
+  route('POST', '/rubrics', (c) => saveRubric(c, null));
+  route('PUT', '/rubrics/:id', (c, [id]) => saveRubric(c, id!));
+  route('DELETE', '/rubrics/:id', (c, [id]) => {
+    const u = requireStaff(c);
+    const old = db.get<RubricRow>('SELECT * FROM rubrics WHERE id = ?', [id!]);
+    if (!old || old.school_id !== u.school_id) throw new HttpError(404, 'Rubric not found.');
+    if (old.owner_id !== u.id && u.role !== 'admin') throw new HttpError(403, 'Only the teacher who made this rubric can delete it.');
+    db.run('DELETE FROM rubrics WHERE id = ?', [id!]);
+    return { ok: true };
+  });
+  /** Suggests a level for each rubric row. Uses the school's model when it has one, otherwise the key-idea check. */
+  route('GET', '/submissions/:id/rubric-suggestions', async (c, [id]) => {
+    const u = requireStaff(c);
+    const s = db.get<{ id: string; assignment_id: string; answers: string }>('SELECT id, assignment_id, answers FROM submissions WHERE id = ?', [id!]);
+    if (!s) throw new HttpError(404, 'Submission not found.');
+    const a = assignmentRow(s.assignment_id);
+    teacherClass(u, a.class_id);
+    const q = (JSON.parse(a.questions) as Question[]).find((x) => x.id === c.url.searchParams.get('question'));
+    if (!q?.rubricId) throw new HttpError(400, 'That question has no rubric.');
+    const rb = rubricRow(q.rubricId);
+    if (!rb) throw new HttpError(404, 'Rubric not found.');
+    const answer = (JSON.parse(s.answers) as Record<string, string>)[q.id] ?? '';
+    const ai = schoolAi(u.school_id, 'grading');
+    if (ai.provider !== 'demo') {
+      const text = await callModel(ai, {
+        system:
+          'You help a secondary-school teacher grade a written answer with a rubric. For each criterion pick the level (1 to 4) whose descriptor fits best. Reply with JSON only: {"levels": {"<criterion id>": {"level": 1-4, "why": "one short sentence quoting the answer"}}}.',
+        history: [
+          {
+            role: 'user',
+            content: `Question: ${q.prompt}\nModel answer or key ideas: ${q.answer}\nRubric:\n${rb.criteria.map((cr) => `${cr.id} (${cr.name}): ${cr.levels.map((l, i) => `level ${i + 1}: ${l}`).join(' | ')}`).join('\n')}\nStudent answer: ${answer}`,
+          },
+        ],
+      }).catch(() => '');
+      const m = text.match(/\{[\s\S]*\}/);
+      try {
+        const j = m ? (JSON.parse(m[0]) as { levels?: Record<string, { level?: number; why?: string }> }) : null;
+        if (j?.levels)
+          return Object.fromEntries(
+            rb.criteria.map((cr) => [cr.id, { level: Math.max(1, Math.min(4, Math.round(Number(j.levels![cr.id]?.level) || 2))), why: String(j.levels![cr.id]?.why ?? '').slice(0, 300) }]),
+          );
+      } catch {
+        // fall back below
+      }
+    }
+    const base = await suggestGrade(u.school_id, q, answer);
+    const fraction = q.points ? base.earned / q.points : 0;
+    const words = answer.trim().split(/\s+/).filter(Boolean).length;
+    return Object.fromEntries(
+      rb.criteria.map((cr) => {
+        const lower = cr.name.toLowerCase();
+        // Communication-type rows lean on length and structure; the others on the key ideas covered.
+        const f = /commun|organ|clar|writing|present/.test(lower) ? Math.min(1, words / 80) * 0.6 + fraction * 0.4 : fraction;
+        const level = Math.max(1, Math.min(4, Math.round(1 + f * 3)));
+        return [cr.id, { level, why: /commun|organ|clar|writing|present/.test(lower) ? `${words} words; ${level >= 3 ? 'clearly organized' : 'needs more structure and detail'}.` : base.note }];
+      }),
+    );
+  });
+
   route('GET', '/me/progress', (c) => progressFor(requireStudent(c).id));
   route('GET', '/classes/:id/students/:sid/progress', (c, [id, sid]) => {
     teacherClass(requireStaff(c), id!);
@@ -3649,11 +3953,21 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const miss = keys.filter((k) => !hit.includes(k));
     const words = answer.trim().split(/\s+/).filter(Boolean).length;
     let fraction = keys.length ? hit.length / keys.length : Math.min(1, words / 40);
+    // A model answer written as sentences: compare the important words instead of whole key ideas.
+    let ov: number | null = null;
+    if (keys.some((k) => k.split(/\s+/).length > 6)) {
+      const stem = (w: string) => w.replace(/[^a-z0-9]/g, '').replace(/(ing|ed|es|s)$/, '');
+      const content = [...new Set(q.answer.toLowerCase().split(/\s+/).map(stem).filter((w) => w.length >= 4 && !STOP.has(w)))];
+      const have = new Set(lower.split(/\s+/).map(stem));
+      const overlap = content.length ? content.filter((w) => have.has(w)).length / content.length : 0;
+      fraction = Math.max(fraction, Math.min(1, overlap * 1.25));
+      ov = overlap;
+    }
     if (words < 8) fraction = Math.min(fraction, 0.5);
     const earned = Math.round(fraction * q.points * 2) / 2;
     return {
       earned,
-      note: keys.length ? `Covers ${hit.length} of ${keys.length} key ideas${miss.length ? `; missing: ${miss.slice(0, 3).join(', ')}` : ''}.` : `${words} words; no rubric key ideas to compare against.`,
+      note: ov !== null ? `Uses ${Math.round(ov * 100)}% of the model answer's key words${words < 8 ? '; very short' : ''}.` : keys.length ? `Covers ${hit.length} of ${keys.length} key ideas${miss.length ? `; missing: ${miss.slice(0, 3).join(', ')}` : ''}.` : `${words} words; no rubric key ideas to compare against.`,
       feedback:
         fraction >= 0.9
           ? 'Clear and complete answer. Well explained.'
@@ -3662,6 +3976,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
             : `This needs more detail. Go back to your notes and explain ${miss.length ? quoteList(miss) : 'the main idea'} in your own words.`,
     };
   };
+  const STOP = new Set(['that', 'this', 'with', 'from', 'they', 'them', 'their', 'there', 'were', 'which', 'what', 'when', 'have', 'into', 'than', 'then', 'because', 'would', 'could', 'should', 'about', 'more', 'less', 'some', 'also']);
   /** "a", "a" and "b": rubric key points quoted so they read naturally whatever their grammar. */
   const quoteList = (xs: string[]): string => xs.slice(0, 2).map((x) => `"${x}"`).join(' and ');
   route('GET', '/assignments/:id/suggestions', async (c, [id]) => {

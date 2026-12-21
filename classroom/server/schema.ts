@@ -264,6 +264,45 @@ export function migrateClassroom(db: Db): void {
       db.exec('PRAGMA foreign_keys = ON');
     }
   }
+  if (db.userVersion < 10) {
+    db.tx(() => {
+      db.exec(`
+        ALTER TABLE schools ADD COLUMN grade_scale TEXT NOT NULL DEFAULT 'percent';
+        ALTER TABLE classes ADD COLUMN mark_categories TEXT NOT NULL DEFAULT '';
+        CREATE TABLE terms (
+          id TEXT PRIMARY KEY,
+          school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          starts_on TEXT NOT NULL,
+          ends_on TEXT NOT NULL
+        );
+        CREATE TABLE term_overrides (
+          class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          term_id TEXT NOT NULL REFERENCES terms(id) ON DELETE CASCADE,
+          percent REAL NOT NULL,
+          note TEXT NOT NULL DEFAULT '',
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (class_id, student_id, term_id)
+        );
+        CREATE TABLE term_releases (
+          class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+          term_id TEXT NOT NULL REFERENCES terms(id) ON DELETE CASCADE,
+          released_at TEXT NOT NULL,
+          PRIMARY KEY (class_id, term_id)
+        );
+        CREATE TABLE rubrics (
+          id TEXT PRIMARY KEY,
+          school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+          owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          criteria TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+      `);
+      db.userVersion = 10;
+    });
+  }
 }
 
 function migrateV1(db: Db): void {

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ChildSummary, DigestView, Me } from '../../shared';
 import { api, getToken, setToken, useLoad, useRoute } from '../api';
 import { Badge, Empty, Err, Field, pct, tone, useAction } from '../ui';
+import { ReportCardLinks, ReportCardPage } from './Marks';
 import { NotificationToast, NotificationsPage, useNotifications } from './Notifications';
 
 const fmtDay = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
@@ -20,6 +21,7 @@ export function ParentShell({ me }: { me: Me }) {
   };
   let page;
   if (section === 'notifications') page = <NotificationsPage />;
+  else if (section === 'report-card' && id && sub) page = <ReportCardPage termId={id} studentId={sub} />;
   else if (section === 'parent' && id && sub === 'digest') page = <DigestPage studentId={id} name={kids.data?.find((k) => k.id === id)?.name ?? ''} />;
   else if (section === 'parent' && id) page = <ChildPage child={kids.data?.find((k) => k.id === id) ?? null} error={kids.error} />;
   else page = <ParentHome me={me} kids={kids.data} error={kids.error} reload={kids.reload} />;
@@ -193,6 +195,7 @@ function ChildPage({ child, error }: { child: ChildSummary | null; error: string
     <div className="page">
       <h1>{child.name}</h1>
       <p className="muted">Grades and work for each class. Comments are from the teacher.</p>
+      <ReportCardLinks studentId={child.id} parent />
       {child.classes.map((k) => (
         <div key={k.id} className="card">
           <div className="row between">

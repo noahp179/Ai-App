@@ -1,4 +1,5 @@
 import { RosterImport } from './Roster';
+import { MarksTab } from './Marks';
 import { GroupsTab } from './Study';
 import { useState } from 'react';
 import { AI_MODE_LABELS, type Assignment, type ChatMessage, type LiveSession } from '../../shared';
@@ -53,6 +54,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
           { id: 'stream', label: 'Stream' },
           { id: 'assignments', label: 'Assignments' },
           { id: 'grades', label: 'Gradebook' },
+          { id: 'marks', label: 'Term marks' },
           { id: 'skills', label: 'Skills' },
           { id: 'planner', label: 'Unit planner' },
           { id: 'students', label: 'Students' },
@@ -66,6 +68,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
       {tab === 'auto' && <RulesTab classId={classId} />}
       {tab === 'live' && <LiveTab classId={classId} initial={extra ?? null} />}
       {tab === 'grades' && <Gradebook classId={classId} />}
+      {tab === 'marks' && <MarksTab classId={classId} />}
       {tab === 'skills' && <ClassSkillsTab classId={classId} />}
       {tab === 'planner' && <UnitPlannerTab classId={classId} />}
       {tab === 'groups' && <GroupsTab classId={classId} staff />}

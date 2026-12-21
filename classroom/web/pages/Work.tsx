@@ -4,6 +4,7 @@ import { api, ago, fmtDate, go, useLoad } from '../api';
 import { Badge, Err, Md, pct, useAction } from '../ui';
 import { ChatLog } from './Chat';
 import { PhotoWork } from './StudyTools';
+import { RubricGrader } from './Marks';
 
 interface WorkView {
   student: { id: string; name: string; email: string; group: string };
@@ -28,6 +29,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
   const { data, error, reload } = useLoad<WorkView>(`/assignments/${assignmentId}/students/${studentId}/work`);
   const writing = useLoad<WritingView[]>(`/assignments/${assignmentId}/students/${studentId}/writing`, [data?.submission?.submittedAt]);
   const [earned, setEarned] = useState<Record<string, string>>({});
+  const [rubric, setRubric] = useState<Record<string, Record<string, number>>>({});
   const [ai, setAi] = useState('');
   const [comment, setComment] = useState('');
   const [editing, setEditing] = useState(false);
@@ -40,6 +42,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
   useEffect(() => {
     if (!data) return;
     setEarned(Object.fromEntries((data.grade?.workDetail ?? []).map((r) => [r.questionId, String(r.earned)])));
+    setRubric(Object.fromEntries((data.grade?.workDetail ?? []).filter((r) => r.rubric).map((r) => [r.questionId, r.rubric!])));
     setAi(data.grade?.aiScore === null || data.grade?.aiScore === undefined ? '' : String(Math.round(data.grade.aiScore)));
     setComment(data.grade?.teacherComment ?? '');
     setAnswers(data.submission?.answers ?? {});
@@ -58,7 +61,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
   };
   const saveGrade = () =>
     a.run(async () => {
-      await api('PUT', `/submissions/${sub!.id}/grade`, { earned, aiScore: ai === '' ? null : Number(ai), teacherComment: comment });
+      await api('PUT', `/submissions/${sub!.id}/grade`, { earned, rubric, aiScore: ai === '' ? null : Number(ai), teacherComment: comment });
       done('Grade saved.');
     });
   const saveAnswers = () =>
@@ -185,6 +188,17 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
               )}
               {!editing && <PhotoWork assignmentId={x.id} questionId={q.id} photos={data.photos ?? []} editable={false} onChange={() => {}} />}
               {!editing && <WritingLine w={writing.data?.find((y) => y.questionId === q.id)} />}
+              {g && !editing && sub && q.rubricId && (
+                <RubricGrader
+                  submissionId={sub.id}
+                  question={q}
+                  picks={rubric[q.id] ?? {}}
+                  onChange={(p) => {
+                    setRubric({ ...rubric, [q.id]: p });
+                    setEarned({ ...earned, [q.id]: '' });
+                  }}
+                />
+              )}
               <div className="muted small">
                 Answer key: {q.answer} {r && `· ${r.note}`}
               </div>
@@ -238,7 +252,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
                   disabled={a.busy}
                   onClick={() =>
                     a.run(async () => {
-                      await api('PUT', `/submissions/${sub!.id}/grade`, { earned, aiScore: ai === '' ? null : Number(ai), teacherComment: comment });
+                      await api('PUT', `/submissions/${sub!.id}/grade`, { earned, rubric, aiScore: ai === '' ? null : Number(ai), teacherComment: comment });
                       setSaved('');
                       go(`work/${x.id}/${data.next}`);
                     })

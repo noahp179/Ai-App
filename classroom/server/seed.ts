@@ -828,6 +828,42 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     ['ava@demo.teachaid', 'yes, the air gets pulled out so they are denser than the water'],
   ]);
 
+  // Marks: achievement levels, two semesters, the four Ontario categories, and a lab report rubric.
+  db.run("UPDATE schools SET grade_scale = 'levels' WHERE id = ?", [school]);
+  const year = new Date(NOW).getUTCMonth() >= 7 ? new Date(NOW).getUTCFullYear() : new Date(NOW).getUTCFullYear() - 1;
+  db.run('INSERT INTO terms (id, school_id, name, starts_on, ends_on) VALUES (?, ?, ?, ?, ?)', [randomUUID(), school, 'Semester 1', `${year}-09-02`, `${year + 1}-01-29`]);
+  db.run('INSERT INTO terms (id, school_id, name, starts_on, ends_on) VALUES (?, ?, ?, ?, ?)', [randomUUID(), school, 'Semester 2', `${year + 1}-02-01`, `${year + 1}-06-25`]);
+  const cats = JSON.stringify([
+    { id: 'K', name: 'Knowledge and understanding', weight: 25 },
+    { id: 'T', name: 'Thinking and investigation', weight: 25 },
+    { id: 'C', name: 'Communication', weight: 25 },
+    { id: 'A', name: 'Application', weight: 25 },
+  ]);
+  for (const k of [bio, math, chem]) db.run('UPDATE classes SET mark_categories = ? WHERE id = ?', [cats, k]);
+  const labRubric = randomUUID();
+  db.run('INSERT INTO rubrics (id, school_id, owner_id, title, criteria, created_at) VALUES (?, ?, ?, ?, ?, ?)', [
+    labRubric,
+    school,
+    teacher,
+    'Lab report',
+    JSON.stringify([
+      { id: 'know', name: 'Scientific understanding', levels: ['Few ideas are correct', 'Some correct ideas with gaps', 'Mostly correct and complete', 'Correct, complete and precise'] },
+      { id: 'evid', name: 'Use of evidence', levels: ['No data used', 'Mentions data without linking it to the claim', 'Uses data to support the claim', 'Uses specific data and explains why it supports the claim'] },
+      { id: 'reas', name: 'Reasoning', levels: ['Restates the result', 'Partial explanation', 'Clear cause and effect', 'Clear cause and effect, and considers other explanations'] },
+      { id: 'comm', name: 'Communication', levels: ['Hard to follow', 'Some structure', 'Clear and organized', 'Clear, organized and uses correct terms throughout'] },
+    ]),
+    iso(NOW - 30 * D),
+  ]);
+  const catFor: Record<string, string> = { mc: 'K', numeric: 'A', short: 'T', long: 'C' };
+  for (const a of db.all<{ id: string; title: string; questions: string }>('SELECT id, title, questions FROM assignments WHERE class_id IN (?, ?, ?)', [bio, math, chem])) {
+    const qs = (JSON.parse(a.questions) as { type: string; category?: string; rubricId?: string }[]).map((q) => ({
+      ...q,
+      category: catFor[q.type] ?? 'K',
+      ...(a.title.startsWith('Lab report') && q.type === 'long' ? { rubricId: labRubric } : {}),
+    }));
+    db.run('UPDATE assignments SET questions = ? WHERE id = ?', [JSON.stringify(qs), a.id]);
+  }
+
   // A parent linked to Ava, with last Friday's weekly summary waiting in their inbox.
   const parent = randomUUID();
   db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at, timezone) VALUES (?, ?, 'parent@demo.teachaid', 'Dana Chen', 'parent', ?, ?, 'America/Toronto')", [parent, school, hash, t0]);

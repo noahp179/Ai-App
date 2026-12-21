@@ -17,6 +17,7 @@ import { ProgressPage } from './pages/Learning';
 import { LibraryPage } from './pages/TeacherTools';
 import type { ProgressView } from '../shared';
 import { InviteParentCard, ParentShell } from './pages/Parent';
+import { ClassReportCardsPage, ReportCardLinks, ReportCardPage, RubricsPage } from './pages/Marks';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
 
 export function App() {
@@ -85,11 +86,15 @@ function Shell({ me }: { me: Me }) {
       <>
         <ProgressPage />
         <div className="page no-top narrow-page">
+          <ReportCardLinks studentId={me.id} />
           <InviteParentCard />
         </div>
       </>
     );
   else if (section === 'library' && staff) page = <LibraryPage meId={me.id} isAdmin={me.role === 'admin'} />;
+  else if (section === 'report-card' && id) page = <ReportCardPage termId={id} studentId={sub ?? me.id} />;
+  else if (section === 'report-cards' && id && sub && staff) page = <ClassReportCardsPage classId={id} termId={sub} />;
+  else if (section === 'rubrics' && staff) page = <RubricsPage />;
   else if (section === 'calendar') page = <CalendarPage me={me} />;
   else if (section === 'notifications') page = <NotificationsPage />;
   else if (section === 'school' && staff) page = <SchoolPage isAdmin={me.role === 'admin'} tab={id ?? 'overview'} />;
@@ -136,6 +141,9 @@ function Shell({ me }: { me: Me }) {
               <div className="nav-head">School</div>
               <a href="#/library" className={section === 'library' ? 'nav active' : 'nav'}>
                 Library
+              </a>
+              <a href="#/rubrics" className={section === 'rubrics' ? 'nav active' : 'nav'}>
+                Rubrics
               </a>
               <a href="#/school" className={section === 'school' ? 'nav active' : 'nav'}>
                 {me.role === 'admin' ? 'School' : 'Settings and AI'}

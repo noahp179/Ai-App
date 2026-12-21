@@ -18,6 +18,76 @@ export interface Question {
   explanation?: string;
   /** Curriculum expectation codes this question assesses, e.g. ["B1.2"]. They feed the learning map and class insights. */
   skills?: string[];
+  /** Mark category (e.g. "K" for knowledge) this question counts toward in term marks. */
+  category?: string;
+  /** Rubric used to grade this question by levels. */
+  rubricId?: string;
+}
+
+export type GradeScale = 'percent' | 'letter' | 'levels';
+
+export interface MarkCategory {
+  id: string;
+  name: string;
+  /** Share of the term mark, out of the class's total weight. */
+  weight: number;
+}
+
+export interface Rubric {
+  id: string;
+  title: string;
+  /** Each criterion has four level descriptors: index 0 = level 1 … index 3 = level 4. */
+  criteria: { id: string; name: string; levels: string[] }[];
+  ownerName: string;
+  mine: boolean;
+}
+
+export interface Term {
+  id: string;
+  name: string;
+  startsOn: string;
+  endsOn: string;
+}
+
+export interface ClassMarks {
+  term: Term | null;
+  terms: Term[];
+  scale: GradeScale;
+  categories: MarkCategory[];
+  released: string | null;
+  students: {
+    id: string;
+    name: string;
+    calculated: number | null;
+    override: number | null;
+    note: string;
+    percent: number | null;
+    display: string;
+    byCategory: { id: string; name: string; weight: number; percent: number | null }[];
+    aiAverage: number | null;
+    graded: number;
+    missing: number;
+  }[];
+}
+
+export interface ReportCard {
+  school: string;
+  student: { id: string; name: string };
+  term: Term;
+  scale: GradeScale;
+  issuedOn: string;
+  classes: {
+    id: string;
+    name: string;
+    teacherName: string;
+    mark: string;
+    percent: number | null;
+    byCategory: { name: string; mark: string }[];
+    aiSkill: string;
+    completed: number;
+    missing: number;
+    late: number;
+  }[];
 }
 
 export interface AiPolicy {
@@ -119,6 +189,8 @@ export interface QuestionResult {
   max: number;
   note: string;
   needsReview: boolean;
+  /** Rubric levels picked by criterion id, when the question is graded with a rubric. */
+  rubric?: Record<string, number>;
 }
 
 export interface GradeView {

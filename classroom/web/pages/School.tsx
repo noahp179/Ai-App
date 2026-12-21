@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { AiUsageView, SchoolOverview } from '../../shared';
 import { api, go, useLoad } from '../api';
 import { Badge, Empty, Err, Field, Tabs, pct, tone, useAction } from '../ui';
+import { MarksSettings } from './Marks';
 
 interface School {
   name: string;
@@ -31,7 +32,12 @@ export function SchoolPage({ isAdmin, tab }: { isAdmin: boolean; tab: string }) 
       {t === 'overview' && <OverviewTab />}
       {t === 'ai-usage' && <AiUsageTab />}
       {t === 'sign-in' && <SignInTab />}
-      {t === 'settings' && <SettingsPage embedded />}
+      {t === 'settings' && (
+        <>
+          <SettingsPage embedded />
+          <MarksSettings />
+        </>
+      )}
     </div>
   );
 }

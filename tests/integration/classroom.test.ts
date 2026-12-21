@@ -952,4 +952,73 @@ describe('parents and schools', () => {
   });
 });
 
+describe('marks, report cards and rubrics', () => {
+  const sid = async (token: string) => ((await call('GET', '/me', token)) as { id: string }).id;
+
+  it('works out term marks by category, shows them in the school scale, and releases report cards', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    await call('PUT', '/school/marks', t, { scale: 'levels', terms: [{ name: 'Semester 1', startsOn: '2026-09-01', endsOn: '2027-01-31' }] });
+    const { terms } = (await call('GET', '/school/marks', t)) as { terms: { id: string }[] };
+    const termId = terms[0]!.id;
+    await call('PUT', `/classes/${classId}/categories`, t, { useDefault: true });
+    const qs = [
+      { ...QUESTIONS[0], category: 'K' },
+      { ...QUESTIONS[1], category: 'A' },
+    ];
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Quiz', kind: 'test', questions: qs, aiMode: 'off', publish: true, dueAt: '2026-12-22T23:00:00Z' })) as { id: string };
+    await call('POST', `/assignments/${aid}/start`, s1);
+    await call('POST', `/assignments/${aid}/submit`, s1, { answers: { q1: 'Chloroplast', q2: '3' } });
+    let marks = (await call('GET', `/classes/${classId}/marks`, t)) as { term: { id: string }; students: { name: string; percent: number | null; display: string; byCategory: { id: string; percent: number | null }[] }[] };
+    expect(marks.term.id).toBe(termId);
+    const ava = marks.students.find((x) => x.name === 'Ava')!;
+    expect(ava.byCategory.find((b) => b.id === 'K')!.percent).toBe(100);
+    expect(ava.byCategory.find((b) => b.id === 'A')!.percent).toBe(0);
+    expect(ava.percent).toBe(50);
+    expect(ava.display).toBe('1- (50%)');
+    // Overrides replace the calculated mark.
+    await call('PUT', `/classes/${classId}/marks/${await sid(s1)}`, t, { termId, percent: 78 });
+    marks = (await call('GET', `/classes/${classId}/marks`, t)) as typeof marks;
+    expect(marks.students.find((x) => x.name === 'Ava')!.display).toBe('3+ (78%)');
+    // Students and parents only see released classes.
+    let card = (await call('GET', `/report-cards/${termId}/${await sid(s1)}`, s1)) as { classes: { mark: string }[] };
+    expect(card.classes).toHaveLength(0);
+    await expect(call('GET', `/report-cards/${termId}/${await sid(s1)}`, s2)).rejects.toThrow(/can’t see/);
+    await call('POST', `/classes/${classId}/report-cards/release`, t, { termId });
+    card = (await call('GET', `/report-cards/${termId}/${await sid(s1)}`, s1)) as typeof card;
+    expect(card.classes[0]!.mark).toBe('3+ (78%)');
+    expect(((await call('GET', '/me/report-cards', s1)) as unknown[]).length).toBe(1);
+    const notes = (await call('GET', '/notifications', s1)) as { items: { kind: string }[] };
+    expect(notes.items.some((n) => n.kind === 'report')).toBe(true);
+    const { code } = (await call('POST', '/me/parent-code', s1)) as { code: string };
+    const p = ((await call('POST', '/signup/parent', null, { code, name: 'Dana', email: 'dana@x.test', password: 'password1' })) as { token: string }).token;
+    expect(((await call('GET', `/report-cards/${termId}/${await sid(s1)}`, p)) as typeof card).classes).toHaveLength(1);
+  });
+
+  it('grades a written answer with a rubric and suggests levels', async () => {
+    const { t, classId, s1 } = await setup();
+    const { id: rid } = (await call('POST', '/rubrics', t, {
+      title: 'Explain it',
+      criteria: [
+        { id: 'k', name: 'Understanding', levels: ['a', 'b', 'c', 'd'] },
+        { id: 'c', name: 'Communication', levels: ['a', 'b', 'c', 'd'] },
+      ],
+    })) as { id: string };
+    await expect(call('POST', '/rubrics', s1, { title: 'x', criteria: [{ name: 'y' }] })).rejects.toThrow(/teachers/);
+    const q = { id: 'q9', type: 'long', prompt: 'Explain photosynthesis.', answer: 'light energy, carbon dioxide, water, glucose', points: 8, rubricId: rid };
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Essay', kind: 'homework', questions: [q], aiMode: 'off', publish: true })) as { id: string };
+    expect(((await call('GET', `/assignments/${aid}`, t)) as { questions: { rubricId?: string }[] }).questions[0]!.rubricId).toBe(rid);
+    await call('POST', `/assignments/${aid}/start`, s1);
+    await call('POST', `/assignments/${aid}/submit`, s1, { answers: { q9: 'Plants use light energy with carbon dioxide and water to make glucose. Oxygen is released as a product of the reaction.' } });
+    const work = (await call('GET', `/assignments/${aid}/students/${await sid(s1)}/work`, t)) as { submission: { id: string } };
+    const sug = (await call('GET', `/submissions/${work.submission.id}/rubric-suggestions?question=q9`, t)) as Record<string, { level: number; why: string }>;
+    expect(Object.keys(sug).sort()).toEqual(['c', 'k']);
+    expect(sug.k!.level).toBeGreaterThanOrEqual(3);
+    await call('PUT', `/submissions/${work.submission.id}/grade`, t, { rubric: { q9: { k: 4, c: 2 } } });
+    const g = ((await call('GET', `/assignments/${aid}/students/${await sid(s1)}/work`, t)) as { grade: { workDetail: { earned: number; rubric: Record<string, number>; note: string }[] } }).grade;
+    expect(g.workDetail[0]!.earned).toBe(6);
+    expect(g.workDetail[0]!.rubric).toEqual({ k: 4, c: 2 });
+    expect(g.workDetail[0]!.note).toMatch(/Understanding level 4/);
+  });
+});
+
 type GroupMessageT = { role: string; content: string; flags: { kind: string }[] };

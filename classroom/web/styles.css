@@ -513,3 +513,33 @@ tr.row-error td { background: var(--bad-soft, #fdecec); }
 .two-up .row input { flex: 1; min-width: 0; }
 .two-up .row { flex-wrap: nowrap; }
 .skills-list li { margin: 2px 0; } .page.no-top.narrow-page { padding-top: 0; margin-top: calc(-1 * var(--space-5, 24px)); }
+
+/* Marks, report cards, rubrics */
+.marks-table td, .marks-table th { white-space: nowrap; }
+.q-tags { gap: var(--space-4); margin: var(--space-2) 0; }
+.inline-field { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+.inline-field select { width: auto; }
+.term-row { margin-bottom: var(--space-2); }
+.term-row input[type=date] { width: 160px; }
+.rubric-grid td, .rubric-grid th { vertical-align: top; font-size: 13px; }
+.rubric-grid td:first-child { min-width: 160px; }
+.rubric-grid textarea { width: 100%; min-width: 140px; font-size: 13px; }
+.rubric-grid.pickable td:not(:first-child) { cursor: pointer; }
+.rubric-grid.pickable td:not(:first-child):hover { background: var(--accent-soft); }
+.rubric-grid td.picked { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); font-weight: 600; }
+.rubric-grid td.suggested { box-shadow: inset 0 0 0 2px var(--warn); }
+.rubric-grader { margin-top: var(--space-3); border-top: 1px solid var(--line); padding-top: var(--space-3); }
+.report-page .report-card { max-width: 1000px; margin: var(--space-4) auto; }
+.report-head { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid var(--ink, #1a2233); padding-bottom: var(--space-3); margin-bottom: var(--space-3); }
+.report-head .right { text-align: right; }
+.report-title { font-size: 18px; font-weight: 700; }
+.report-mark { font-size: 16px; }
+.report-key { margin-top: var(--space-3); }
+@media print {
+  .sidebar, .no-print, .toast { display: none !important; }
+  .app { display: block; }
+  .main { padding: 0; overflow: visible; }
+  .report-page .report-card { break-after: page; box-shadow: none; border: none; margin: 0; }
+  body { background: #fff; }
+}
+.report-mark { white-space: nowrap; }
