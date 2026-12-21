@@ -700,6 +700,14 @@ export function migrateClassroom(db: Db): void {
       db.userVersion = 16;
     });
   }
+  if (db.userVersion < 17) {
+    db.tx(() => {
+      // Onboarding progress. People who already use the app count as onboarded.
+      db.exec("ALTER TABLE users ADD COLUMN onboarding TEXT NOT NULL DEFAULT ''");
+      db.run('UPDATE users SET onboarding = ?', [JSON.stringify({ welcomed: true, dismissed: true })]);
+      db.userVersion = 17;
+    });
+  }
 }
 
 function migrateV1(db: Db): void {

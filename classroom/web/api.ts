@@ -112,3 +112,8 @@ export function ago(iso: string): string {
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   return fmtDate(iso);
 }
+
+/** "Ms. Patel" → "Ms. Patel", "Ava Chen" → "Ava": a friendly name for greetings. */
+export function greetName(name: string): string {
+  return /^(Mr|Mrs|Ms|Dr|Mx)\.?\s/i.test(name) ? name : (name.split(' ')[0] ?? name);
+}

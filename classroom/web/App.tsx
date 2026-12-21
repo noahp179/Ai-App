@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ClassSummary, Me } from '../shared';
-import { api, go, setToken, getToken, useLoad, useRoute } from './api';
+import { api, go, greetName, setToken, getToken, useLoad, useRoute } from './api';
 import { AssignmentEditor } from './pages/AssignmentEditor';
 import { AuthPage } from './pages/Auth';
 import { SchoolPage } from './pages/School';
@@ -25,6 +25,7 @@ import { AdaptiveListPage, AdaptivePage } from './pages/Tutoring';
 import { AiPolicyPage, AnnouncementsBar, AnnouncementsPage, DistrictPage, FormsPage, GuidesPage, InterviewsTeacherPage } from './pages/Community';
 import { CheckinsPage, GoalsCard, MoodCheckInCard, StudyHubPage } from './pages/Growth';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
+import { GettingStartedCard, HelpMenu, JoinClassPage, OnboardingLayer, onboardingChanged, TutorArenaPage, useOnboarding } from './pages/Onboarding';
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
@@ -69,11 +70,13 @@ function Shell({ me }: { me: Me }) {
   const progress = useLoad<ProgressView>(me.role === 'student' ? '/me/progress' : null, [route[0], route[1]]);
   const notes = useNotifications();
   const unreadMsgs = useUnreadMessages();
+  const ob = useOnboarding();
   const staff = me.role !== 'student';
   const signOut = async () => {
     await api('POST', `/logout?token=${encodeURIComponent(getToken() ?? '')}`).catch(() => {});
     setToken(null);
-    location.hash = '#/';
+    // No hashchange: that would make open pages reload their data without a token.
+    history.replaceState(null, '', '#/');
     location.reload();
   };
   const [section, id, sub, extra] = route;
@@ -114,6 +117,8 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'district' && me.isDistrict) page = <DistrictPage />;
   else if (section === 'ai-policy') page = <AiPolicyPage />;
   else if (section === 'calendar') page = <CalendarPage me={me} />;
+  else if (section === 'tutor-arena' && !staff) page = <TutorArenaPage />;
+  else if (section === 'join' && id && !staff) page = <JoinClassPage code={id.toUpperCase()} onJoined={classes.reload} />;
   else if (section === 'notifications') page = <NotificationsPage />;
   else if (section === 'messages') page = <div className="page"><MessagesPage threadId={id} me={me} /></div>;
   else if (section === 'school' && staff) page = <SchoolPage isAdmin={me.role === 'admin'} tab={id ?? 'overview'} extra={sub} meId={me.id} />;
@@ -127,21 +132,21 @@ function Shell({ me }: { me: Me }) {
         </a>
         <div className="school">{me.schoolName}</div>
         <nav>
-          <a href="#/" className={!section ? 'nav active' : 'nav'}>
+          <a href="#/" className={!section ? 'nav active' : 'nav'} data-tour="home">
             Home
           </a>
-          <a href="#/calendar" className={section === 'calendar' ? 'nav active' : 'nav'}>
+          <a href="#/calendar" className={section === 'calendar' ? 'nav active' : 'nav'} data-tour="calendar">
             Calendar
           </a>
-          <a href="#/notifications" className={section === 'notifications' ? 'nav active' : 'nav'}>
+          <a href="#/notifications" className={section === 'notifications' ? 'nav active' : 'nav'} data-tour="notifications">
             Notifications
             {!!notes.data?.unread && <span className="nav-count">{notes.data.unread > 99 ? '99+' : notes.data.unread}</span>}
           </a>
-          <a href="#/messages" className={section === 'messages' ? 'nav active' : 'nav'}>
+          <a href="#/messages" className={section === 'messages' ? 'nav active' : 'nav'} data-tour="messages">
             Messages
             {unreadMsgs > 0 && <span className="nav-count">{unreadMsgs}</span>}
           </a>
-          <div className="nav-head">Classes</div>
+          <div className="nav-head" data-tour="classes">Classes</div>
           {(classes.data ?? []).map((k) => (
             <a key={k.id} href={`#/class/${k.id}`} className={section === 'class' && id === k.id ? 'nav active' : 'nav'}>
               {k.name}
@@ -149,11 +154,11 @@ function Shell({ me }: { me: Me }) {
           ))}
           {!staff && (
             <>
-              <div className="nav-head">Learn</div>
+              <div className="nav-head" data-tour="learn">Learn</div>
               <a href="#/self-study" className={section === 'self-study' ? 'nav active' : 'nav'}>
                 Self-study tutor
               </a>
-              <a href="#/progress" className={section === 'progress' ? 'nav active' : 'nav'}>
+              <a href="#/progress" className={section === 'progress' ? 'nav active' : 'nav'} data-tour="progress">
                 My progress
                 {progress.data?.enabled && <span className="nav-level">Lv {progress.data.level}</span>}
               </a>
@@ -170,7 +175,7 @@ function Shell({ me }: { me: Me }) {
           )}
           {staff && (
             <>
-              <div className="nav-head">Community</div>
+              <div className="nav-head" data-tour="community">Community</div>
               <a href="#/announcements" className={section === 'announcements' ? 'nav active' : 'nav'}>
                 Announcements
               </a>
@@ -180,7 +185,7 @@ function Shell({ me }: { me: Me }) {
               <a href="#/forms" className={section === 'forms' ? 'nav active' : 'nav'}>
                 Forms and fees
               </a>
-              <div className="nav-head">School</div>
+              <div className="nav-head" data-tour="school-tools">School</div>
               <a href="#/library" className={section === 'library' ? 'nav active' : 'nav'}>
                 Library
               </a>
@@ -203,13 +208,15 @@ function Shell({ me }: { me: Me }) {
                   District
                 </a>
               )}
-              <a href="#/school" className={section === 'school' ? 'nav active' : 'nav'}>
+              <a href="#/school" className={section === 'school' ? 'nav active' : 'nav'} data-tour="school">
                 {me.role === 'admin' ? 'School' : 'Settings and AI'}
               </a>
             </>
           )}
         </nav>
+        <HelpMenu staff={staff} />
         <div className="me">
+          {ob.data?.answers.emoji && <span className="me-avatar">{ob.data.answers.emoji}</span>}
           <div>
             <strong>{me.name}</strong>
             <div className="muted small">{me.role === 'admin' ? 'School admin' : me.role === 'teacher' ? 'Teacher' : 'Student'}</div>
@@ -221,6 +228,7 @@ function Shell({ me }: { me: Me }) {
       </aside>
       <main className="main">{page}</main>
       <NotificationToast items={notes.data?.items} />
+      <OnboardingLayer me={me} />
     </div>
   );
 }
@@ -238,6 +246,7 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
       setName('');
       setSubject('');
       reload();
+      onboardingChanged();
       go(`class/${id}`);
     } catch (e) {
       setErr((e as Error).message);
@@ -248,6 +257,7 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
     try {
       const { id } = await api<{ id: string }>('POST', '/classes/join', { joinCode });
       reload();
+      onboardingChanged();
       go(`class/${id}`);
     } catch (e) {
       setErr((e as Error).message);
@@ -257,6 +267,7 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
     return (
       <>
         <div className="page no-bottom">
+          <GettingStartedCard me={me} />
           <AnnouncementsBar />
           <TodayCard staff />
         </div>
@@ -278,8 +289,9 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
     );
   return (
     <div className="page">
-      <h1>Hi, {me.name.split(' ')[0]}</h1>
+      <h1>Hi, {greetName(me.name)}</h1>
       <Err msg={error} />
+      <GettingStartedCard me={me} />
       <AnnouncementsBar />
       {!staff && <TodayCard staff={false} />}
       {!staff && <MoodCheckInCard />}

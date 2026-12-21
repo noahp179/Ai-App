@@ -3,13 +3,24 @@ import { useLoad } from '../api';
 import type { Me } from '../../shared';
 import { api } from '../api';
 import { Err, Field, Tabs, useAction } from '../ui';
+import { inviteFromHash } from './Onboarding';
 
 type Mode = 'signin' | 'student' | 'parent' | 'teacher' | 'school';
 
 export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string, me: Me) => void; initialError?: string | null }) {
   const sso = useLoad<{ google: boolean; microsoft: boolean }>('/auth/providers');
-  const [mode, setMode] = useState<Mode>('signin');
-  const [f, setF] = useState({ email: '', password: '', name: '', joinCode: '', teacherCode: '', schoolName: '', over13: false, code: '' });
+  const [invite] = useState(inviteFromHash);
+  const [mode, setMode] = useState<Mode>(invite?.mode ?? 'signin');
+  const [f, setF] = useState({
+    email: '',
+    password: '',
+    name: '',
+    joinCode: invite?.mode === 'student' ? invite.code : '',
+    teacherCode: invite?.mode === 'teacher' ? invite.code : '',
+    schoolName: '',
+    over13: false,
+    code: invite?.mode === 'parent' ? invite.code : '',
+  });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const a = useAction();
   const submit = (e: React.FormEvent) => {
@@ -36,6 +47,11 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
         </ul>
       </div>
       <form className="card auth-card" onSubmit={submit}>
+        {invite && mode === invite.mode && (
+          <div className="invite-note">
+            {invite.mode === 'student' ? '🎒 You’ve been invited to join a class.' : invite.mode === 'teacher' ? '🤝 You’ve been invited to join your school’s staff.' : '👪 Your child invited you to follow their progress.'} Make your account below.
+          </div>
+        )}
         <Tabs
           active={mode}
           onChange={(m) => setMode(m as Mode)}

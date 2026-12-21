@@ -1,8 +1,9 @@
 import { AiPolicyPage, AnnouncementsBar, InterviewsParentPage, LanguagePicker, ParentFormsPage, PayPage } from './Community';
+import { GettingStartedCard, HelpMenu, OnboardingLayer, onboardingChanged } from './Onboarding';
 import { StudentPortfolioCard } from './Growth';
 import { useState } from 'react';
 import type { ChildSummary, DigestView, Me } from '../../shared';
-import { api, getToken, setToken, useLoad, useRoute } from '../api';
+import { api, getToken, greetName, setToken, useLoad, useRoute } from '../api';
 import { Badge, Empty, Err, Field, pct, tone, useAction } from '../ui';
 import { ReportCardLinks, ReportCardPage } from './Marks';
 import { MessagesPage, useUnreadMessages } from './Messages';
@@ -20,7 +21,8 @@ export function ParentShell({ me }: { me: Me }) {
   const signOut = async () => {
     await api('POST', `/logout?token=${encodeURIComponent(getToken() ?? '')}`).catch(() => {});
     setToken(null);
-    location.hash = '#/';
+    // No hashchange: that would make open pages reload their data without a token.
+    history.replaceState(null, '', '#/');
     location.reload();
   };
   let page;
@@ -42,27 +44,27 @@ export function ParentShell({ me }: { me: Me }) {
         </a>
         <div className="school">{me.schoolName}</div>
         <nav>
-          <a href="#/" className={!section ? 'nav active' : 'nav'}>
+          <a href="#/" className={!section ? 'nav active' : 'nav'} data-tour="home">
             Home
           </a>
           <a href="#/notifications" className={section === 'notifications' ? 'nav active' : 'nav'}>
             Notifications
             {!!notes.data?.unread && <span className="nav-count">{notes.data.unread > 99 ? '99+' : notes.data.unread}</span>}
           </a>
-          <a href="#/messages" className={section === 'messages' ? 'nav active' : 'nav'}>
+          <a href="#/messages" className={section === 'messages' ? 'nav active' : 'nav'} data-tour="messages">
             Messages
             {unreadMsgs > 0 && <span className="nav-count">{unreadMsgs}</span>}
           </a>
           <a href="#/interviews" className={section === 'interviews' ? 'nav active' : 'nav'}>
             Interviews
           </a>
-          <a href="#/forms" className={section === 'forms' || section === 'pay' ? 'nav active' : 'nav'}>
+          <a href="#/forms" className={section === 'forms' || section === 'pay' ? 'nav active' : 'nav'} data-tour="forms">
             Forms and fees
           </a>
           <a href="#/ai-policy" className={section === 'ai-policy' ? 'nav active' : 'nav'}>
             AI rules
           </a>
-          <div className="nav-head">Your children</div>
+          <div className="nav-head" data-tour="children">Your children</div>
           {(kids.data ?? []).map((k) => (
             <a key={k.id} href={`#/parent/${k.id}`} className={section === 'parent' && id === k.id && !sub ? 'nav active' : 'nav'}>
               {k.name}
@@ -74,6 +76,7 @@ export function ParentShell({ me }: { me: Me }) {
             </a>
           ))}
         </nav>
+        <HelpMenu staff={false} />
         <div className="me">
           <div>
             <strong>{me.name}</strong>
@@ -86,6 +89,7 @@ export function ParentShell({ me }: { me: Me }) {
       </aside>
       <main className="main">{page}</main>
       <NotificationToast items={notes.data?.items} />
+      <OnboardingLayer me={me} />
     </div>
   );
 }
@@ -96,9 +100,10 @@ function ParentHome({ me, kids, error, reload }: { me: Me; kids: ChildSummary[] 
   const a = useAction();
   return (
     <div className="page">
-      <h1>Hi, {me.name.split(' ')[0]}</h1>
+      <h1>Hi, {greetName(me.name)}</h1>
       <p className="muted">You can see grades, due dates and a weekly summary for each child. Their AI tutor chats stay between them and their teachers.</p>
       <Err msg={error} />
+      <GettingStartedCard me={me} />
       <AnnouncementsBar />
       {kids && kids.length === 0 && <Empty>No children linked yet. Ask your child for a parent code from My progress, then add it below.</Empty>}
       {(kids ?? []).map((k) => (
@@ -118,6 +123,7 @@ function ParentHome({ me, kids, error, reload }: { me: Me; kids: ChildSummary[] 
                   await api('POST', '/parent/link', { code });
                   setCode('');
                   reload();
+                  onboardingChanged();
                 })
               }
             >

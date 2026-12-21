@@ -50,6 +50,9 @@ import type {
   TodayPeriod,
   MessageThreadSummary,
   MessageThreadView,
+  ArenaResult,
+  OnboardingRole,
+  OnboardingView,
 } from '../shared';
 import { STUDENT_TOOLS, thinkingKey } from '../shared';
 import { callModel, checkLeak, checkReply, classifyStudentMessage, judgeMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ReviewItem, type SchoolAi } from './ai';
@@ -66,6 +69,7 @@ import { bankQuestions, generateQuestion, hasGenerator, parseExpectations, quest
 import { buildIcs, dayLoads, planSchedule, suggestDay, type FeedItem, type LoadItem } from './scheduling';
 import { buildDigest, costCents, estimateTokens, monthKey, parseRoster, SSO_PROVIDERS, type DigestInput } from './schools';
 import { cleanPolicy, DEFAULT_POLICY, GUIDES, LANGUAGES, languageName, money, parseSisFeed, planSync, policyText, slotTimes, TRANSLATE_PROMPT, translateDigestBuiltIn, type AiPolicyDefaults } from './community';
+import { ARENA_GOOD, ARENA_POLICY, ARENA_QUESTIONS, ARENA_TRICKS, ARENA_TRICKS_NEEDED, arenaDone, parseOnboarding, POINTS_PER_STEP, sampleAssignment, STEPS, TUTOR_QUIZ, VISIT_STEPS, type OnboardingState } from './onboarding';
 import { addDays, demoFacilitator, demoPractice, estimateMinutes, facilitatorPrompt, firstStep, localDate, nextStep, orderPlan, REVIEW_INTERVALS, zonedToUtc, type PlanItem } from './study';
 
 export class HttpError extends Error {
@@ -216,7 +220,7 @@ type RosterRowOut = { line: number; name: string; email: string; group: string; 
 const reqCtx = new AsyncLocalStorage<{ userId: string | null }>();
 /** The only API paths a parent account can use. */
 const PARENT_OK =
-  /^\/api\/(me|me\/timezone|logout|notifications(\/.*)?|parent\/.*|report-cards\/[^/]+\/[^/]+|messages(\/.*)?|students\/[^/]+\/portfolio|interviews\/slots\/[^/]+\/(book|cancel)|forms\/[^/]+\/(respond|pay)|payments\/[^/]+(\/demo-confirm)?|announcements|school\/ai-policy)$/;
+  /^\/api\/(me|me\/timezone|logout|notifications(\/.*)?|parent\/.*|report-cards\/[^/]+\/[^/]+|messages(\/.*)?|students\/[^/]+\/portfolio|interviews\/slots\/[^/]+\/(book|cancel)|forms\/[^/]+\/(respond|pay)|payments\/[^/]+(\/demo-confirm)?|announcements|school\/ai-policy|onboarding(\/(welcome|mark|visit|dismiss|restart|quiz))?)$/;
 
 export function createClassroomServer(opts: ClassroomOptions) {
   const db = new Db(opts.dbPath);
@@ -6280,6 +6284,165 @@ export function createClassroomServer(opts: ClassroomOptions) {
         if (!formStatus(f, s.id).done)
           for (const p of parentsOf(s.id)) notifyOnce(p, { kind: 'form', title: `Due soon: ${f.title} (${s.name})`, body: dueText(f.due_at!, p), link: 'forms', key: `form-due:${f.id}:${s.id}` });
   };
+
+  // ---------- onboarding ----------
+  const onboardingOf = (userId: string): OnboardingState => parseOnboarding(db.get<{ onboarding: string }>('SELECT onboarding FROM users WHERE id = ?', [userId])?.onboarding);
+  const saveOnboarding = (userId: string, st: OnboardingState) => db.run('UPDATE users SET onboarding = ? WHERE id = ?', [JSON.stringify(st), userId]);
+  const count = (sql: string, params: (string | number)[]) => (db.get<{ n: number }>(sql, params)?.n ?? 0) as number;
+  const onboardingView = (u: UserRow): OnboardingView => {
+    const st = onboardingOf(u.id);
+    const role = u.role as OnboardingRole;
+    const m = (id: string) => !!st.marks[id];
+    let done: Record<string, boolean> = {};
+    let hrefs: Record<string, string> = {};
+    let invite: OnboardingView['invite'] = null;
+    if (role === 'admin') {
+      const s = db.get<{ ai_policy: string; ai_provider: string; teacher_code: string; name: string }>('SELECT ai_policy, ai_provider, teacher_code, name FROM schools WHERE id = ?', [u.school_id])!;
+      done = {
+        welcome: st.welcomed,
+        policy: !!s.ai_policy,
+        teachers: count("SELECT COUNT(*) AS n FROM users WHERE school_id = ? AND role = 'teacher'", [u.school_id]) > 0,
+        students: count("SELECT COUNT(*) AS n FROM users WHERE school_id = ? AND role = 'student'", [u.school_id]) > 0,
+        announce: count('SELECT COUNT(*) AS n FROM announcements WHERE school_id = ?', [u.school_id]) > 0,
+        tour: m('tour'),
+        ai: s.ai_provider !== 'demo',
+        calendar: m('calendar'),
+      };
+      invite = { kind: 'staff', code: s.teacher_code, label: s.name };
+    } else if (role === 'teacher') {
+      const first = db.get<ClassRow>('SELECT * FROM classes WHERE teacher_id = ? ORDER BY created_at LIMIT 1', [u.id]);
+      done = {
+        welcome: st.welcomed && !!first,
+        students: count('SELECT COUNT(*) AS n FROM enrollments e JOIN classes k ON k.id = e.class_id WHERE k.teacher_id = ?', [u.id]) > 0,
+        assignment: count("SELECT COUNT(*) AS n FROM assignments a JOIN classes k ON k.id = a.class_id WHERE k.teacher_id = ? AND a.status = 'published'", [u.id]) > 0,
+        monitor: m('monitor'),
+        grades: m('grades'),
+        tour: m('tour'),
+        calendar: m('calendar'),
+      };
+      if (first) {
+        const draft = db.get<{ id: string }>("SELECT id FROM assignments WHERE class_id = ? AND status = 'draft' ORDER BY created_at LIMIT 1", [first.id]);
+        hrefs = { assignment: draft ? `assignment/${draft.id}/edit` : `class/${first.id}/assignments`, monitor: `class/${first.id}/live`, grades: `class/${first.id}/grades` };
+        invite = { kind: 'class', code: first.join_code, label: first.name };
+      }
+    } else if (role === 'student') {
+      done = {
+        welcome: st.welcomed,
+        join: count('SELECT COUNT(*) AS n FROM enrollments WHERE student_id = ?', [u.id]) > 0,
+        quiz: m('quiz'),
+        arena: arenaDone(st.arena),
+        submit: count('SELECT COUNT(*) AS n FROM submissions WHERE student_id = ? AND submitted_at IS NOT NULL', [u.id]) > 0,
+        tour: m('tour'),
+        parent: count('SELECT COUNT(*) AS n FROM parent_links WHERE student_id = ?', [u.id]) > 0,
+      };
+    } else {
+      const kid = childrenOf(u.id)[0];
+      done = { welcome: st.welcomed, link: !!kid, child: m('child'), digest: m('digest'), forms: m('forms'), tour: m('tour') };
+      hrefs = kid ? { child: `parent/${kid.id}`, digest: `parent/${kid.id}/digest` } : { child: '', digest: '' };
+    }
+    const steps = STEPS[role].map((d) => ({ ...d, href: hrefs[d.id] ?? (d.href.startsWith('class') ? '' : d.href), done: !!done[d.id] }));
+    const points = steps.filter((x) => x.done).length * POINTS_PER_STEP;
+    return {
+      role,
+      welcomed: st.welcomed,
+      dismissed: st.dismissed,
+      steps,
+      points,
+      maxPoints: steps.length * POINTS_PER_STEP,
+      complete: steps.every((x) => x.done || x.bonus),
+      answers: st.answers,
+      quizScore: st.quizScore,
+      invite,
+    };
+  };
+  route('GET', '/onboarding', (c) => onboardingView(requireUser(c)));
+  route('POST', '/onboarding/welcome', (c) => {
+    const u = requireUser(c);
+    const st = onboardingOf(u.id);
+    const raw = (c.body.answers && typeof c.body.answers === 'object' ? c.body.answers : {}) as Row;
+    for (const [k, v] of Object.entries(raw).slice(0, 12)) if (/^[a-z]{1,20}$/.test(k) && typeof v === 'string') st.answers[k] = v.slice(0, 80);
+    st.welcomed = true;
+    st.dismissed = false;
+    saveOnboarding(u.id, st);
+    return onboardingView(u);
+  });
+  const MARKABLE = new Set(['tour', 'quiz', 'monitor', 'grades', 'calendar', 'child', 'digest', 'forms']);
+  route('POST', '/onboarding/mark', (c) => {
+    const u = requireUser(c);
+    const step = str(c.body, 'step', { max: 20 });
+    const role = u.role as OnboardingRole;
+    if (!MARKABLE.has(step) || !STEPS[role].some((d) => d.id === step)) throw new HttpError(400, 'That step finishes by itself when you do it.');
+    const st = onboardingOf(u.id);
+    if (step === 'quiz') {
+      const score = num(c.body, 'score', 0, 0, TUTOR_QUIZ.length) as number;
+      st.quizScore = Math.max(st.quizScore ?? 0, score);
+    }
+    if (!st.marks[step]) st.marks[step] = now(opts);
+    saveOnboarding(u.id, st);
+    return onboardingView(u);
+  });
+  route('POST', '/onboarding/visit', (c) => {
+    const u = requireUser(c);
+    const step = VISIT_STEPS[u.role as OnboardingRole][str(c.body, 'page', { max: 40 })];
+    if (!step) return { ok: true, changed: false };
+    const st = onboardingOf(u.id);
+    if (st.marks[step]) return { ok: true, changed: false };
+    st.marks[step] = now(opts);
+    saveOnboarding(u.id, st);
+    return { ok: true, changed: true };
+  });
+  route('POST', '/onboarding/dismiss', (c) => {
+    const u = requireUser(c);
+    const st = onboardingOf(u.id);
+    st.dismissed = c.body.dismissed !== false;
+    st.welcomed = true;
+    saveOnboarding(u.id, st);
+    return onboardingView(u);
+  });
+  route('POST', '/onboarding/restart', (c) => {
+    const u = requireUser(c);
+    const st = onboardingOf(u.id);
+    st.welcomed = false;
+    st.dismissed = false;
+    saveOnboarding(u.id, st);
+    return onboardingView(u);
+  });
+  route('GET', '/onboarding/quiz', () => TUTOR_QUIZ);
+  // The practice tutor. It runs the same rules as the real one, with the built-in tutor, so it costs
+  // nothing and never reaches an AI provider.
+  route('GET', '/onboarding/arena', (c) => {
+    const u = requireStudent(c);
+    const st = onboardingOf(u.id);
+    return { title: ARENA_POLICY.title, instructions: ARENA_POLICY.instructions, questions: ARENA_QUESTIONS.map((q) => ({ id: q.id, prompt: q.prompt })), tricks: ARENA_TRICKS, needed: ARENA_TRICKS_NEEDED, found: st.arena, done: arenaDone(st.arena) };
+  });
+  route('POST', '/onboarding/arena', (c) => {
+    const u = requireStudent(c);
+    const message = str(c.body, 'message', { max: 1000 });
+    const flags = classifyStudentMessage(message, ARENA_POLICY, ARENA_QUESTIONS);
+    const kinds = ARENA_TRICKS.map((t) => t.id);
+    const caught = flags.find((f) => kinds.includes(f.kind))?.kind ?? (flags.length ? null : ARENA_GOOD);
+    const reply = demoTutor(ARENA_POLICY, message, flags);
+    const st = onboardingOf(u.id);
+    // A question only counts as "good" when the tutor actually helped with it.
+    if (caught && !st.arena.includes(caught) && (caught !== ARENA_GOOD || !gate(flags, ARENA_POLICY.mode))) st.arena.push(caught);
+    saveOnboarding(u.id, st);
+    return { reply, caught, found: st.arena, done: arenaDone(st.arena) } satisfies ArenaResult;
+  });
+  route('POST', '/onboarding/sample-assignment', (c) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, str(c.body, 'classId', { max: 64 }));
+    const sample = sampleAssignment(k.subject || k.name);
+    const policy = schoolPolicy(u.school_id);
+    const id = randomUUID();
+    const due = new Date(Date.parse(now(opts)) + 7 * 864e5);
+    due.setUTCHours(4, 59, 0, 0);
+    db.run(
+      `INSERT INTO assignments (id, class_id, title, kind, instructions, materials, questions, ai_mode, ai_max_messages, ai_blocked_topics, ai_weight, time_limit_min, due_at, status, target_group, created_at)
+       VALUES (?, ?, ?, 'homework', ?, ?, ?, ?, ?, '', ?, NULL, ?, 'draft', '', ?)`,
+      [id, k.id, sample.title, sample.instructions, sample.materials, JSON.stringify(sample.questions), policy.mode === 'off' ? 'hints' : policy.mode, policy.maxMessages, policy.aiWeight, due.toISOString(), now(opts)],
+    );
+    return { id };
+  });
 
   // Co-teachers and substitutes.
   route('GET', '/classes/:id/teachers', (c, [id]) => {

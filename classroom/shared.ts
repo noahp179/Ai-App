@@ -622,3 +622,43 @@ export interface AiUsageView {
   byDay: { date: string; calls: number; cents: number }[];
   topStudents: { name: string; calls: number }[];
 }
+
+// ---------- onboarding ----------
+
+export type OnboardingRole = 'admin' | 'teacher' | 'student' | 'parent';
+
+export interface OnboardingStep {
+  id: string;
+  title: string;
+  why: string;
+  /** Hash route for the step's "Do it" button, already filled in (e.g. "class/abc/live"). */
+  href: string;
+  action?: 'welcome' | 'tour' | 'quiz' | 'arena' | 'invite';
+  badge: string;
+  badgeName: string;
+  bonus?: boolean;
+  done: boolean;
+}
+
+export interface OnboardingView {
+  role: OnboardingRole;
+  welcomed: boolean;
+  dismissed: boolean;
+  steps: OnboardingStep[];
+  points: number;
+  maxPoints: number;
+  /** Required steps all done. */
+  complete: boolean;
+  answers: Record<string, string>;
+  quizScore: number | null;
+  /** For the invite step: the link and code to share (school staff code for admins, class code for teachers). */
+  invite: { kind: 'staff' | 'class'; code: string; label: string } | null;
+}
+
+export interface ArenaResult {
+  reply: string;
+  /** The trick this message used, if any, or "good_question". */
+  caught: string | null;
+  found: string[];
+  done: boolean;
+}

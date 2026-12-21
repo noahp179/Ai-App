@@ -1493,5 +1493,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     db.run("INSERT INTO ai_usage (id, school_id, feature, provider, input_tokens, output_tokens, cost_cents, created_at) VALUES (?, ?, 'tutor', 'anthropic', 0, 0, ?, ?)", [randomUUID(), sid, nb.spend, iso(NOW - D)]);
   });
 
+  // Demo accounts have used the app for a term already, so they skip onboarding.
+  db.run('UPDATE users SET onboarding = ?', [JSON.stringify({ welcomed: true, dismissed: true })]);
   return { teacher: 'teacher@demo.teachaid', students: ['ava@demo.teachaid', 'liam@demo.teachaid', 'maya@demo.teachaid'], password: DEMO_PASSWORD };
 }
