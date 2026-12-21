@@ -67,6 +67,29 @@ export function migrateClassroom(db: Db): void {
       db.userVersion = 4;
     });
   }
+  if (db.userVersion < 5) {
+    db.tx(() => {
+      db.exec(`
+        -- Curriculum expectations a school uses (Ontario-style codes such as B1.2). Expectations are a JSON array.
+        CREATE TABLE curricula (
+          id TEXT PRIMARY KEY,
+          school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+          code TEXT NOT NULL,
+          name TEXT NOT NULL,
+          note TEXT NOT NULL DEFAULT '',
+          expectations TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL,
+          UNIQUE (school_id, code)
+        );
+        ALTER TABLE classes ADD COLUMN curriculum_id TEXT REFERENCES curricula(id) ON DELETE SET NULL;
+        -- After grading, students get personal practice on the skills they missed.
+        ALTER TABLE classes ADD COLUMN auto_practice INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE assignments ADD COLUMN practice_of TEXT;
+        ALTER TABLE assignments ADD COLUMN practice_for TEXT;
+      `);
+      db.userVersion = 5;
+    });
+  }
 }
 
 function migrateV1(db: Db): void {

@@ -58,7 +58,7 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'work' && id && sub && staff) page = <WorkPage assignmentId={id} studentId={sub} />;
   else if (section === 'class' && id) page = staff ? <TeacherClassPage classId={id} tab={sub ?? 'stream'} extra={extra} /> : <StudentClassPage classId={id} tab={sub ?? 'work'} />;
   else if (section === 'assignment' && id && sub === 'edit') page = <AssignmentEditor assignmentId={id} />;
-  else if (section === 'new-assignment' && id) page = <AssignmentEditor classId={id} />;
+  else if (section === 'new-assignment' && id) page = <AssignmentEditor classId={id} initialCodes={sub ? sub.split(',') : undefined} />;
   else if (section === 'assignment' && id) page = staff ? <AssignmentResultsPage assignmentId={id} /> : <StudentAssignmentPage assignmentId={id} />;
   else if (section === 'submission' && id) page = <SubmissionPage submissionId={id} />;
   else if (section === 'self-study') page = <SelfStudyPage />;

@@ -3,6 +3,7 @@ import { AI_MODE_LABELS, type GradeView, type StudentAssignment } from '../../sh
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
 import { Badge, Empty, Err, Md, Tabs, pct, tone, useAction } from '../ui';
 import { TutorPanel } from './Chat';
+import { StudentMap } from './Learning';
 import { Stream } from './Stream';
 
 interface WorkItem {
@@ -30,11 +31,14 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
         onChange={(t) => go(`class/${classId}/${t}`)}
         tabs={[
           { id: 'work', label: 'My work' },
+          { id: 'skills', label: 'My skills' },
           { id: 'stream', label: 'Stream' },
         ]}
       />
       {tab === 'stream' ? (
         <Stream classId={classId} canPost={false} />
+      ) : tab === 'skills' ? (
+        <StudentMap classId={classId} />
       ) : (
         <div>
           <Err msg={work.error} />
@@ -121,8 +125,9 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
       setConfirming(false);
       reload();
     });
-  const released = submitted && !!data.grade && (!data.grade.needsReview || data.grade.status === 'reviewed');
-  const showTutor = (data.aiMode !== 'off' && started) || released;
+  const graded = submitted && !!data.grade && (!data.grade.needsReview || data.grade.status === 'reviewed');
+  const released = graded && (!data.reviewOpensAt || Date.parse(data.reviewOpensAt) <= Date.now());
+  const showTutor = (data.aiMode !== 'off' && started) || graded;
 
   return (
     <div className={showTutor ? 'page work-layout' : 'page'}>
@@ -210,6 +215,11 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
         <div className="work-side">
           {released ? (
             <TutorPanel key="review" assignmentId={assignmentId} review />
+          ) : graded ? (
+            <div className="card">
+              <strong>Answer review</strong>
+              <p className="muted small">Your work is graded. The tutor can walk you through every answer after {fmtDate(data.reviewOpensAt)}, once everyone in the class has handed in.</p>
+            </div>
           ) : (
             <TutorPanel key="work" assignmentId={assignmentId} getDraft={() => answersRef.current} closed={submitted} />
           )}

@@ -15,10 +15,11 @@ const port = Number(arg('port', process.env.PORT ?? '8080'));
 const host = arg('host', process.env.HOST ?? '127.0.0.1');
 const dbPath = path.resolve(arg('db', process.env.TEACHAID_DB ?? 'classroom.db'));
 const staticDir = path.resolve(__dirname, '../classroom-web');
-const { server, db, close, tickSchedule } = createClassroomServer({ dbPath, staticDir, log: (l) => console.log(`${new Date().toISOString()} ${l}`) });
+const { server, db, close, tickSchedule, backfillPractice } = createClassroomServer({ dbPath, staticDir, log: (l) => console.log(`${new Date().toISOString()} ${l}`) });
 async function start() {
   if (process.argv.includes('--seed-demo')) {
     const r = await seedDemo(db);
+    if (r) console.log(`Personal practice made for ${backfillPractice()} students.`);
     if (r) console.log(`Demo school created. Teacher: ${r.teacher} / ${r.password}. Students include ${r.students.join(', ')} / ${r.password}.`);
     else console.log('Demo school already exists.');
   }

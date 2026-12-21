@@ -7,6 +7,7 @@ import type { AiPolicy, Flag, Question } from '../shared';
 import { checkReply, classifyStudentMessage, demoTutor } from './ai';
 import { hashPassword } from './app';
 import { combine, gradeWork, scoreAiUse, type LoggedMessage } from './grading';
+import { SAMPLE_COURSES } from './learning';
 
 export const DEMO_PASSWORD = 'teachaid-demo';
 
@@ -55,6 +56,9 @@ const CHEM_NOTES =
   'The periodic table is arranged by atomic number. Elements in the same group have the same number of outer electrons and similar reactions. ' +
   'A chemical equation is balanced when there are the same number of each kind of atom on both sides. Only change the numbers in front of formulas, never the small numbers inside them. ' +
   'A mole is 6.02 x 10^23 particles. Moles = mass divided by molar mass. The molar mass of water is 18 g/mol and of carbon dioxide 44 g/mol.';
+
+/** Tags each question with the curriculum expectation it assesses, by position. */
+const tag = (qs: Question[], codes: string[]) => qs.forEach((q, i) => codes[i] && (q.skills = [codes[i]!]));
 
 interface QSpec extends Question {
   wrong?: string[];
@@ -338,12 +342,14 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     { id: 'q3', type: 'short', prompt: 'Name two structures found in plant cells but not animal cells.', answer: 'cell wall, chloroplast', partial: ['cell wall and nucleus', 'chloroplast and membrane', 'vacuole'], points: 2 },
     { id: 'q4', type: 'numeric', prompt: 'A microscope has a 10x eyepiece and a 40x objective lens. What is the total magnification?', answer: '400', wrong: ['50', '40', '4000'], points: 2 },
   ];
+  tag(cells, ['B1.1', 'B1.1', 'B1.1', 'B1.2']);
   const quiz: QSpec[] = [
     { id: 'q1', type: 'mc', prompt: 'What controls what enters and leaves the cell?', choices: ['Cell membrane', 'Nucleus', 'Cytoplasm', 'Cell wall'], answer: 'Cell membrane', points: 1 },
     { id: 'q2', type: 'mc', prompt: 'What are plant cell walls made of?', choices: ['Cellulose', 'Starch', 'Protein', 'Glucose'], answer: 'Cellulose', points: 1 },
     { id: 'q3', type: 'mc', prompt: 'Which pigment absorbs light for photosynthesis?', choices: ['Chlorophyll', 'Haemoglobin', 'Melanin', 'Carotene'], answer: 'Chlorophyll', points: 1 },
     { id: 'q4', type: 'numeric', prompt: 'How many molecules of oxygen are made from 6 molecules of carbon dioxide?', answer: '6', wrong: ['12', '3', '1'], points: 2 },
   ];
+  tag(quiz, ['B1.1', 'B1.1', 'B2.1', 'B2.1']);
   const labQs: QSpec[] = [
     {
       id: 'q1',
@@ -371,6 +377,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     },
     { id: 'q3', type: 'short', prompt: 'What did the sodium bicarbonate solution provide?', answer: 'carbon dioxide', partial: ['oxygen', 'water', 'food'], points: 2 },
   ];
+  tag(labQs, ['B2.2', 'B2.2', 'B2.2']);
   const reading = (prompt: string): QSpec[] => [
     {
       id: 'r1',
@@ -402,6 +409,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
       },
     },
   ];
+  tag(photo, ['B2.1', 'B2.1', 'B2.1', 'B2.2']);
   const bioNotes = BIO_NOTES;
   const bioDefs: { def: ADef; when: 'past' | 'current' | 'reviewing' }[] = [
     { when: 'past', def: { classId: bio, title: 'Cells and organelles', kind: 'homework', mode: 'hints', qs: cells, due: NOW - 24 * D, instructions: 'Answer all four questions. Use the tutor for hints if you get stuck.', notes: bioNotes, topic: 'the nucleus' } },
@@ -445,6 +453,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     { id: 'q2', type: 'mc', prompt: 'What does the atomic number tell you?', choices: ['Number of protons', 'Number of neutrons', 'Mass of the atom', 'Number of shells'], answer: 'Number of protons', points: 2 },
     { id: 'q3', type: 'short', prompt: 'Why do elements in the same group react in similar ways?', answer: 'same number of outer electrons', partial: ['same mass', 'they are close together'], points: 2 },
   ];
+  tag(atoms, ['C1.1', 'C1.1', 'C1.1']);
   const balancing: QSpec[] = [
     { id: 'q1', type: 'numeric', prompt: 'Balance: _H2 + O2 gives 2H2O. What number goes in front of H2?', answer: '2', wrong: ['1', '4'], points: 2 },
     { id: 'q2', type: 'numeric', prompt: 'Balance: N2 + _H2 gives 2NH3. What number goes in front of H2?', answer: '3', wrong: ['2', '6'], points: 2 },
@@ -461,11 +470,13 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
       },
     },
   ];
+  tag(balancing, ['C1.2', 'C1.2', 'C1.2']);
   const moles: QSpec[] = [
     { id: 'q1', type: 'numeric', prompt: 'How many moles are in 36 g of water (molar mass 18 g/mol)?', answer: '2', wrong: ['0.5', '18'], points: 2 },
     { id: 'q2', type: 'numeric', prompt: 'What is the mass of 0.5 mol of carbon dioxide (44 g/mol)?', answer: '22', wrong: ['88', '44'], points: 2 },
     { id: 'q3', type: 'short', prompt: 'Write the formula that links moles, mass and molar mass.', answer: 'moles, mass, molar mass', partial: ['mass times moles', 'moles'], points: 2 },
   ];
+  tag(moles, ['C1.3', 'C1.3', 'C1.3']);
   await runClass(
     [
       { when: 'past', def: { classId: chem, title: 'Atoms and the periodic table', kind: 'homework', mode: 'hints', qs: atoms, due: NOW - 12 * D, instructions: 'Answer all three questions.', notes: CHEM_NOTES, topic: 'protons' } },
@@ -511,12 +522,14 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
       },
     },
   ];
+  tag(systems, ['A1.1', 'A1.1', 'A1.1', 'A1.2']);
   const linearTest: QSpec[] = [
     { id: 'q1', type: 'numeric', prompt: 'What is the slope of the line through (1, 2) and (3, 8)?', answer: '3', wrong: ['6', '2'], points: 2, explanation: 'Slope = change in y ÷ change in x = (8 − 2) ÷ (3 − 1) = 6 ÷ 2 = 3. Giving 6 means you forgot to divide by the change in x.' },
     { id: 'q2', type: 'numeric', prompt: 'Solve for x: 3x − 7 = 11', answer: '6', wrong: ['4', '18'], points: 2, explanation: 'Add 7 to both sides: 3x = 18. Divide both sides by 3: x = 6.' },
     { id: 'q3', type: 'mc', prompt: 'Which equation has a y-intercept of −2?', choices: ['y = 3x − 2', 'y = −2x + 3', 'y = 2x', 'y = x + 2'], answer: 'y = 3x − 2', points: 2, explanation: 'In y = mx + b, b is the y-intercept. Only y = 3x − 2 has b = −2. In y = −2x + 3, −2 is the slope.' },
     { id: 'q4', type: 'numeric', prompt: 'Solve the system y = x + 1 and y = 3x − 5. What is x?', answer: '3', wrong: ['2', '-2'], points: 2, explanation: 'Both equal y, so x + 1 = 3x − 5. Subtract x and add 5: 6 = 2x, so x = 3 (and y = 4).' },
   ];
+  tag(linearTest, ['A2.1', 'A2.3', 'A2.2', 'A1.1']);
   const quadratics: QSpec[] = [
     { id: 'q1', type: 'short', prompt: 'Factor fully: x^2 + 5x + 6', answer: 'x + 2, x + 3', partial: ['(x + 6)(x + 1)', '(x + 2)(x + 4)'], points: 2, explanation: 'Find two numbers that multiply to 6 and add to 5: 2 and 3. So x^2 + 5x + 6 = (x + 2)(x + 3).' },
     { id: 'q2', type: 'numeric', prompt: 'Solve x^2 − 2x − 15 = 0. What is the positive solution?', answer: '5', wrong: ['3', '15'], points: 2, explanation: 'Factor: (x − 5)(x + 3) = 0, so x = 5 or x = −3. The positive solution is 5.' },
@@ -535,6 +548,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
       },
     },
   ];
+  tag(quadratics, ['B1.1', 'B1.2', 'B1.3', 'B1.4', 'B1.3']);
   await runClass(
     [
       { when: 'past', def: { classId: math, title: 'Linear systems homework', kind: 'homework', mode: 'hints', qs: systems, due: NOW - 16 * D, instructions: 'Solve each system. Show your working on paper and enter final answers here.', notes: MATH_NOTES, topic: 'elimination', asks: MATH_ASKS, comments: MATH_COMMENTS } },
@@ -572,6 +586,15 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   event(bio, 'Lab day: leaf disks (wear closed shoes)', 'event', weekday(4));
   event(chem, 'Moles quiz', 'test', weekday(6));
   for (const k of [bio, chem, math]) event(k, 'PD day', 'no_school', weekday(5));
+
+  // Sample Ontario-style curriculum expectations; each class is linked to one so questions feed the learning map.
+  const course: Record<string, string> = {};
+  for (const c of SAMPLE_COURSES) {
+    course[c.code] = randomUUID();
+    db.run('INSERT INTO curricula (id, school_id, code, name, note, expectations, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [course[c.code], school, c.code, c.name, c.note, JSON.stringify(c.expectations), iso(NOW - 30 * D)]);
+  }
+  db.run('UPDATE classes SET curriculum_id = ? WHERE id = ?', [course['MATH10-SAMPLE'], math]);
+  db.run('UPDATE classes SET curriculum_id = ? WHERE id IN (?, ?)', [course['SCI10-SAMPLE'], bio, chem]);
 
   // A scheduled draft, and drafts ready for the auto-scheduler.
   const mathDraft = (title: string, qs: QSpec[], publishIn: number | null, dueIn: number | null) => {

@@ -16,6 +16,8 @@ export interface Question {
   points: number;
   /** Optional worked explanation. The tutor only uses it once the student's work is graded. */
   explanation?: string;
+  /** Curriculum expectation codes this question assesses, e.g. ["B1.2"]. They feed the learning map and class insights. */
+  skills?: string[];
 }
 
 export interface AiPolicy {
@@ -72,6 +74,8 @@ export type StudentAssignment = Omit<Assignment, 'questions'> & {
   questions: Omit<Question, 'answer'>[];
   submission: { startedAt: string; submittedAt: string | null; answers: Record<string, string>; reflection: string } | null;
   grade: GradeView | null;
+  /** Answer review opens after this time (the last due date, extensions included). Null: no due date. */
+  reviewOpensAt: string | null;
 };
 
 export interface Flag {
@@ -178,4 +182,63 @@ export interface CalendarItem {
   link: string;
   /** Students: assigned, started, submitted, graded, missing, excused. Teachers: "12 / 24 turned in" or "scheduled". */
   status: string;
+}
+
+export interface ExpectationView {
+  code: string;
+  strand: string;
+  description: string;
+}
+export interface CurriculumView {
+  id: string;
+  code: string;
+  name: string;
+  note: string;
+  expectations: ExpectationView[];
+}
+export interface SkillView {
+  code: string;
+  description: string;
+  strand: string;
+  mastery: number;
+  attempts: number;
+  trend: number;
+  lastAt: string;
+  slips: string[];
+  tutorQuestions: number;
+}
+export interface LearningMap {
+  studentName: string;
+  course: string | null;
+  summary: string[];
+  skills: SkillView[];
+  untested: ExpectationView[];
+  practice: { id: string; title: string; status: 'todo' | 'turned_in' | 'graded'; createdAt: string; percent: number | null }[];
+}
+export interface ClassSkillRow {
+  code: string;
+  description: string;
+  strand: string;
+  average: number | null;
+  assessed: number;
+  struggling: { id: string; name: string; mastery: number }[];
+}
+export interface QuestionInsightView {
+  n: number;
+  questionId: string;
+  prompt: string;
+  skills: string[];
+  correctPct: number;
+  commonWrong: { answer: string; count: number }[];
+  tutorAsks: number;
+  explanation: string;
+}
+export interface AssignmentInsights {
+  graded: number;
+  assigned: number;
+  headline: string[];
+  questions: QuestionInsightView[];
+  checkIn: { id: string; name: string; reason: string }[];
+  reteach: { code: string; description: string; correctPct: number }[];
+  practiceSent: number;
 }

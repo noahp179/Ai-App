@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { AI_MODE_LABELS, type Assignment, type GradeView } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
 import { Badge, Empty, Err, pct, tone, useAction } from '../ui';
+import { InsightsCard } from './Learning';
 
 interface SubRow {
   studentId: string;
@@ -62,6 +63,7 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
               <div className="mid-num">{aiAvg === null ? '–' : Math.round(aiAvg)}</div>
             </div>
           </div>
+          <InsightsCard assignmentId={x.id} classId={x.classId} />
           <table>
             <thead>
               <tr>

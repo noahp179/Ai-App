@@ -4,6 +4,7 @@ import { ago, api, fmtDate, go, useEvents, useLoad } from '../api';
 import { Badge, Empty, Err, Tabs, pct, tone, useAction } from '../ui';
 import { ChatLog } from './Chat';
 import { Stream } from './Stream';
+import { ClassSkillsTab } from './Learning';
 
 interface ClassDetail {
   id: string;
@@ -49,6 +50,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
           { id: 'stream', label: 'Stream' },
           { id: 'assignments', label: 'Assignments' },
           { id: 'grades', label: 'Gradebook' },
+          { id: 'skills', label: 'Skills' },
           { id: 'students', label: 'Students' },
           { id: 'live', label: 'Live monitor' },
           { id: 'auto', label: 'Auto-assign' },
@@ -59,6 +61,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
       {tab === 'auto' && <RulesTab classId={classId} />}
       {tab === 'live' && <LiveTab classId={classId} initial={extra ?? null} />}
       {tab === 'grades' && <Gradebook classId={classId} />}
+      {tab === 'skills' && <ClassSkillsTab classId={classId} />}
       {tab === 'students' && <StudentsTab k={k.data} reload={k.reload} />}
     </div>
   );

@@ -313,3 +313,46 @@ table.plan { margin: 0 0 var(--space-4); }
 .strip-bar { width: 10px; height: 28px; border-radius: 3px; background: var(--line); display: flex; align-items: flex-end; overflow: hidden; }
 .strip-bar span { width: 100%; border-radius: 3px; }
 @media (max-width: 900px) { .cal-day { min-height: 80px; } .agenda-day { grid-template-columns: 1fr; } .strip { grid-template-columns: repeat(7, minmax(0, 1fr)); } }
+
+/* Learning map, class skills, co-pilot and insights */
+.meter { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; min-width: 90px; flex: 1; }
+.meter span { display: block; height: 100%; background: var(--muted); border-radius: 4px; }
+.meter.good span { background: var(--good); }
+.meter.warn span { background: var(--warn); }
+.meter.bad span { background: var(--bad); }
+.summary { margin: var(--space-2) 0 var(--space-3); padding-left: 20px; line-height: 1.55; }
+.summary li + li { margin-top: 4px; }
+.strand { margin-top: var(--space-4); }
+.strand-name { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: var(--space-2); }
+.skill-row { display: grid; grid-template-columns: 1fr 290px; gap: var(--space-4); align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.skill-score { display: flex; align-items: center; gap: var(--space-3); }
+.skill-score .badge { white-space: nowrap; }
+.untested { margin-top: var(--space-3); }
+.untested ul { margin: var(--space-2) 0 0; padding-left: 20px; }
+.learning-map h4, .insights h4 { margin: var(--space-4) 0 var(--space-2); }
+.practice-item { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); }
+.practice-item:hover { background: var(--bg); text-decoration: none; }
+.skills-table td { vertical-align: middle; }
+.skills-table td.pick { width: 28px; }
+.meter-cell { width: 220px; }
+.meter-cell .meter { margin-bottom: 4px; }
+td.struggling { width: 280px; }
+.pill { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; margin: 2px 4px 2px 0; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--ink); line-height: 1.5; }
+.pill:hover { text-decoration: none; background: var(--bg); }
+button.pill { min-height: 0; height: auto; font-weight: 500; }
+.pill.on { background: color-mix(in srgb, var(--accent) 12%, white); border-color: color-mix(in srgb, var(--accent) 40%, white); }
+.skill-tags { margin: var(--space-2) 0; }
+.small-select { width: auto; max-width: 320px; padding: 3px 8px; font-size: 12px; height: auto; }
+.copilot { border-color: color-mix(in srgb, var(--accent) 35%, white); background: color-mix(in srgb, var(--accent) 3%, white); }
+.exp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-4); margin: var(--space-4) 0; }
+label.check.exp { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; margin: 6px 0; font-weight: 400; }
+label.check.exp input { margin-top: 3px; }
+.import { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--line); }
+.insight-grid { display: grid; grid-template-columns: 3fr 2fr; gap: var(--space-5, 24px); }
+table.compact td, table.compact th { padding: 8px 10px; }
+@media (max-width: 900px) { .skill-row, .insight-grid { grid-template-columns: 1fr; } }
+label.check { display: inline-flex; gap: 8px; align-items: center; font-weight: 500; }
+
+.skill-score .meter { flex: 0 0 140px; }
+.skill-score .badge { min-width: 120px; text-align: center; }
+.copilot-opts { grid-template-columns: repeat(2, 220px); margin-bottom: var(--space-4); }

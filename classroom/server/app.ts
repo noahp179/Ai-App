@@ -8,6 +8,10 @@ import { Db } from '../../src/core/db/database';
 import type {
   AiPolicy,
   Assignment,
+  AssignmentInsights,
+  ClassSkillRow,
+  CurriculumView,
+  LearningMap,
   CalendarItem,
   NotificationItem,
   ChatMessage,
@@ -22,6 +26,7 @@ import type {
 import { callModel, checkReply, classifyStudentMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ReviewItem, type SchoolAi } from './ai';
 import { combine, gradeWork, scoreAiUse, type LoggedMessage, type WrittenGrader } from './grading';
 import { migrateClassroom } from './schema';
+import { bankQuestions, generateQuestion, hasGenerator, parseExpectations, questionInsights, questionRefs, SAMPLE_COURSES, skillStates, summarize, type Attempt, type Expectation, type SkillState } from './learning';
 import { buildIcs, dayLoads, planSchedule, suggestDay, type FeedItem, type LoadItem } from './scheduling';
 
 export class HttpError extends Error {
@@ -54,6 +59,8 @@ type AssignmentRow = {
   published_at: string | null;
   publish_at: string | null;
   created_at: string;
+  practice_of?: string | null;
+  practice_for?: string | null;
 };
 type ClassRow = { id: string; school_id: string; teacher_id: string; name: string; subject: string; join_code: string };
 type SessionRow = { id: string; student_id: string; class_id: string | null; assignment_id: string | null; policy: string; paused: number; started_at: string; last_active_at: string; kind: 'work' | 'review' };
@@ -137,6 +144,7 @@ function parseQuestions(v: unknown): Question[] {
       points: Number.isFinite(points) && points > 0 ? Math.min(points, 100) : 1,
       ...(choices ? { choices } : {}),
       ...(typeof q.explanation === 'string' && q.explanation.trim() ? { explanation: q.explanation.trim().slice(0, 4000) } : {}),
+      ...(Array.isArray(q.skills) && q.skills.length ? { skills: q.skills.map((x) => String(x).trim().slice(0, 20)).filter(Boolean).slice(0, 6) } : {}),
     };
   });
 }
@@ -407,6 +415,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (!g || (g.needs_review && g.status !== 'reviewed')) return;
     const a = assignmentRow(assignmentId);
     notify(studentId, { kind: 'graded', title: `Grade ready: ${a.title}`, body: `You got ${Math.round(g.final_percent)}%. Open it to see feedback and review answers with the tutor.`, link: `assignment/${a.id}`, key: `graded:${a.id}` });
+    autoPractice(assignmentId, studentId);
   };
 
   // ---------- grading ----------
@@ -755,7 +764,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
         };
       });
     }
-    const rows = db.all<AssignmentRow>('SELECT * FROM assignments WHERE class_id = ? ORDER BY created_at DESC', [id!]);
+    const rows = db.all<AssignmentRow>('SELECT * FROM assignments WHERE class_id = ? AND practice_for IS NULL ORDER BY created_at DESC', [id!]);
     return rows.map((a) => ({
       ...toAssignment(a),
       assigned: Number(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM assignment_targets WHERE assignment_id = ?', [a.id])?.n ?? 0),
@@ -807,6 +816,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       questions: full.questions.map(({ answer: _answer, explanation: _explanation, ...q }) => q),
       submission: s ? { startedAt: s.started_at, submittedAt: s.submitted_at, answers: JSON.parse(s.answers), reflection: s.reflection } : null,
       grade: g,
+      reviewOpensAt: reviewOpensAt(a.id),
     };
     return out;
   });
@@ -1017,7 +1027,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
   };
   const publishedIn = (classId: string) =>
     db.all<{ id: string; title: string; kind: string; due_at: string | null; ai_mode: string }>(
-      "SELECT id, title, kind, due_at, ai_mode FROM assignments WHERE class_id = ? AND status = 'published' ORDER BY COALESCE(due_at, published_at), created_at",
+      "SELECT id, title, kind, due_at, ai_mode FROM assignments WHERE class_id = ? AND status = 'published' AND practice_for IS NULL ORDER BY COALESCE(due_at, published_at), created_at",
       [classId],
     );
   const studentsIn = (classId: string) =>
@@ -1315,6 +1325,22 @@ export function createClassroomServer(opts: ClassroomOptions) {
     return { id: s.id, kind: s.kind, assignmentId: s.assignment_id, mode: policy.mode, paused: !!s.paused, maxMessages: policy.maxMessages, remaining: Math.max(0, policy.maxMessages - used), messages };
   };
   /** The student's submission once it is submitted and its grade is released (auto-graded, or reviewed by the teacher). */
+  /**
+   * When answer review opens for everyone: after the last due date any student has, extensions included,
+   * so nobody can pass answers to a classmate who is still working. Null when the assignment has no due date.
+   */
+  const reviewOpensAt = (assignmentId: string): string | null => {
+    const r = db.get<{ last: string | null; due: string | null }>(
+      `SELECT MAX(COALESCE(t.due_override, a.due_at)) AS last, a.due_at AS due FROM assignments a LEFT JOIN assignment_targets t ON t.assignment_id = a.id AND t.excused = 0 WHERE a.id = ?`,
+      [assignmentId],
+    );
+    if (!r?.due) return null;
+    return r.last && r.last > r.due ? r.last : r.due;
+  };
+  const reviewIsOpen = (assignmentId: string) => {
+    const at = reviewOpensAt(assignmentId);
+    return !at || at <= now(opts);
+  };
   const releasedSubmission = (assignmentId: string, studentId: string) => {
     const sub = db.get<{ id: string; answers: string; submitted_at: string | null }>('SELECT id, answers, submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [assignmentId, studentId]);
     if (!sub?.submitted_at) return null;
@@ -1334,6 +1360,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       const a = assignmentRow(assignmentId);
       if (!isAssigned(a.id, u.id)) throw new HttpError(404, 'Assignment not found.');
       if (!releasedSubmission(a.id, u.id)) throw new HttpError(409, 'Answer review opens once your work is submitted and graded.');
+      if (!reviewIsOpen(a.id)) throw new HttpError(409, `Answer review opens after the due date, once everyone has handed in (${reviewOpensAt(a.id)}).`);
       const existing = db.get<SessionRow>("SELECT * FROM ai_sessions WHERE assignment_id = ? AND student_id = ? AND kind = 'review'", [a.id, u.id]);
       if (existing) return sessionView(existing);
       const policy: AiPolicy = { mode: 'tutor', maxMessages: 40, blockedTopics: [], materials: a.materials, instructions: '', title: a.title };
@@ -1474,6 +1501,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
   async function reviewMessage(c: Ctx, u: UserRow, s: SessionRow, policy: AiPolicy, a: AssignmentRow) {
     const rel = releasedSubmission(a.id, u.id);
     if (!rel) throw new HttpError(409, 'Answer review is closed because this work is not graded right now.');
+    if (!reviewIsOpen(a.id)) throw new HttpError(409, 'Answer review is closed until the due date has passed for everyone.');
     if (s.paused) throw new HttpError(423, 'Your teacher has paused AI help for you.');
     const content = str(c.body, 'content', { max: 4000 });
     const used = Number(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM ai_messages WHERE session_id = ? AND role = 'student'", [s.id])?.n ?? 0);
@@ -1899,6 +1927,404 @@ export function createClassroomServer(opts: ClassroomOptions) {
     res.end(readFileSync(file));
   };
 
+  // ---------- curriculum, learning map, practice from mistakes, co-pilot and class insights ----------
+  type CurRow = { id: string; school_id: string; code: string; name: string; note: string; expectations: string };
+  const toCurriculum = (r: CurRow): CurriculumView => ({ id: r.id, code: r.code, name: r.name, note: r.note, expectations: JSON.parse(r.expectations) as Expectation[] });
+  const ensureSampleCurricula = (schoolId: string) => {
+    for (const c of SAMPLE_COURSES)
+      db.run('INSERT OR IGNORE INTO curricula (id, school_id, code, name, note, expectations, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+        randomUUID(),
+        schoolId,
+        c.code,
+        c.name,
+        c.note,
+        JSON.stringify(c.expectations),
+        now(opts),
+      ]);
+  };
+  const classSettings = (classId: string) => db.get<{ curriculum_id: string | null; auto_practice: number }>('SELECT curriculum_id, auto_practice FROM classes WHERE id = ?', [classId]);
+  const classCurriculum = (classId: string): CurriculumView | null => {
+    const id = classSettings(classId)?.curriculum_id;
+    const r = id ? db.get<CurRow>('SELECT * FROM curricula WHERE id = ?', [id]) : null;
+    return r ? toCurriculum(r) : null;
+  };
+  const expectationsFor = (classId: string): Expectation[] => classCurriculum(classId)?.expectations ?? [];
+
+  /** Counts student tutor messages that mention a question by number ("question 3", "#2"), keyed `${assignmentId}:${questionId}`. */
+  const tutorCounts = (assignmentIds: string[], studentId?: string): Map<string, number> => {
+    const out = new Map<string, number>();
+    if (!assignmentIds.length) return out;
+    const qs = new Map<string, Question[]>();
+    for (const id of assignmentIds) qs.set(id, JSON.parse(db.get<{ questions: string }>('SELECT questions FROM assignments WHERE id = ?', [id])?.questions ?? '[]') as Question[]);
+    const marks = assignmentIds.map(() => '?').join(',');
+    for (const m of db.all<{ assignment_id: string; content: string }>(
+      `SELECT s.assignment_id, m.content FROM ai_messages m JOIN ai_sessions s ON s.id = m.session_id
+       WHERE m.role = 'student' AND s.kind = 'work' AND s.assignment_id IN (${marks}) ${studentId ? 'AND s.student_id = ?' : ''}`,
+      studentId ? [...assignmentIds, studentId] : assignmentIds,
+    )) {
+      const list = qs.get(m.assignment_id) ?? [];
+      for (const n of questionRefs(m.content, list.length)) {
+        const key = `${m.assignment_id}:${list[n - 1]!.id}`;
+        out.set(key, (out.get(key) ?? 0) + 1);
+      }
+    }
+    return out;
+  };
+
+  /** Every released, graded question a student answered in a class that is tagged with an expectation. */
+  const attemptsFor = (classId: string, studentId: string, forStudent = false): Attempt[] => {
+    const out: Attempt[] = [];
+    for (const r of db.all<{ id: string; title: string; questions: string; answers: string; submitted_at: string; sub_id: string }>(
+      `SELECT a.id, a.title, a.questions, s.answers, s.submitted_at, s.id AS sub_id FROM submissions s JOIN assignments a ON a.id = s.assignment_id
+       LEFT JOIN assignment_targets t ON t.assignment_id = a.id AND t.student_id = s.student_id
+       WHERE a.class_id = ? AND s.student_id = ? AND s.submitted_at IS NOT NULL AND COALESCE(t.excused, 0) = 0`,
+      [classId, studentId],
+    )) {
+      const g = gradeOf(r.sub_id);
+      if (!g || (g.needsReview && g.status !== 'reviewed')) continue;
+      // A student never sees an expected answer before answer review opens (after the last due date).
+      const hide = forStudent && !reviewIsOpen(r.id);
+      const answers = hide ? {} : (JSON.parse(r.answers) as Record<string, string>);
+      for (const q of JSON.parse(r.questions) as Question[]) {
+        if (!q.skills?.length) continue;
+        const d = g.workDetail.find((x) => x.questionId === q.id);
+        if (!d) continue;
+        out.push({ assignmentId: r.id, assignmentTitle: r.title, at: r.submitted_at, question: q, earned: d.earned, max: d.max, answer: answers[q.id] ?? '' });
+      }
+    }
+    return out;
+  };
+  const statesFor = (classId: string, studentId: string, forStudent = false): SkillState[] => {
+    const attempts = attemptsFor(classId, studentId, forStudent);
+    return skillStates(attempts, expectationsFor(classId), tutorCounts([...new Set(attempts.map((a) => a.assignmentId))], studentId));
+  };
+  const practiceList = (classId: string, studentId: string): LearningMap['practice'] =>
+    db
+      .all<{ id: string; title: string; created_at: string }>('SELECT id, title, created_at FROM assignments WHERE class_id = ? AND practice_for = ? ORDER BY created_at DESC LIMIT 8', [classId, studentId])
+      .map((p) => {
+        const sub = db.get<{ id: string; submitted_at: string | null }>('SELECT id, submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [p.id, studentId]);
+        const g = sub?.submitted_at ? gradeOf(sub.id) : null;
+        return { id: p.id, title: p.title, createdAt: p.created_at, status: g ? 'graded' : sub?.submitted_at ? 'turned_in' : 'todo', percent: g ? g.finalPercent : null };
+      });
+  const learningMap = (classId: string, studentId: string, forStudent = false): LearningMap => {
+    const states = statesFor(classId, studentId, forStudent);
+    const cur = classCurriculum(classId);
+    const name = db.get<{ name: string }>('SELECT name FROM users WHERE id = ?', [studentId])?.name ?? 'Student';
+    return {
+      studentName: name,
+      course: cur?.name ?? null,
+      summary: summarize(states, name.split(' ')[0]!),
+      skills: states,
+      untested: (cur?.expectations ?? []).filter((e) => !states.some((s) => s.code === e.code)),
+      practice: practiceList(classId, studentId),
+    };
+  };
+  const shortSkill = (code: string, exps: Expectation[]) => {
+    const d = exps.find((e) => e.code === code)?.description ?? '';
+    return d ? `${code} (${d.replace(/\.$/, '').replace(/^(Determine|Solve|Identify|Use|Describe|Explain|Investigate|Balance|Factor) /, (m) => m.toLowerCase())})` : code;
+  };
+
+  /** Builds questions for a skill: fresh numbers where a generator exists, otherwise ready-made bank questions. */
+  const questionsForSkill = (code: string, count: number, seed: string, avoid: Set<string>): Question[] => {
+    const out: Question[] = [];
+    if (hasGenerator(code)) {
+      for (let i = 0; out.length < count && i < count * 4; i++) {
+        const q = generateQuestion(code, `${seed}:${i}`, randomUUID().slice(0, 8));
+        if (q && !avoid.has(q.prompt)) {
+          avoid.add(q.prompt);
+          out.push(q);
+        }
+      }
+      return out;
+    }
+    for (const q of bankQuestions(code)) {
+      if (out.length >= count) break;
+      if (!avoid.has(q.prompt)) {
+        avoid.add(q.prompt);
+        out.push({ ...q, id: randomUUID().slice(0, 8) });
+      }
+    }
+    return out;
+  };
+  const insertAssignment = (row: Omit<AssignmentRow, 'created_at' | 'published_at' | 'publish_at'> & { practice_of?: string | null; practice_for?: string | null }) => {
+    db.run(
+      `INSERT INTO assignments (id, class_id, title, kind, instructions, materials, questions, ai_mode, ai_max_messages, ai_blocked_topics, ai_weight, time_limit_min, due_at, status, target_group, created_at, practice_of, practice_for)
+       VALUES (:id, :class_id, :title, :kind, :instructions, :materials, :questions, :ai_mode, :ai_max_messages, :ai_blocked_topics, :ai_weight, :time_limit_min, :due_at, :status, :target_group, :created_at, :practice_of, :practice_for)`,
+      { ...row, created_at: now(opts), practice_of: row.practice_of ?? null, practice_for: row.practice_for ?? null },
+    );
+    return assignmentRow(row.id);
+  };
+
+  /** After a grade is released: personal practice on the skills the student missed. Once per assignment and student. */
+  const autoPractice = (assignmentId: string, studentId: string): string | null => {
+    const a = assignmentRow(assignmentId);
+    if (a.practice_for || a.status !== 'published' || !classSettings(a.class_id)?.auto_practice) return null;
+    if (db.get('SELECT 1 FROM assignments WHERE practice_of = ? AND practice_for = ?', [a.id, studentId])) return null;
+    const rel = releasedSubmission(a.id, studentId);
+    if (!rel) return null;
+    const missed: string[] = [];
+    for (const q of JSON.parse(a.questions) as Question[]) {
+      const d = rel.grade.workDetail.find((x) => x.questionId === q.id);
+      if (d && d.earned < d.max && q.skills?.length && !missed.includes(q.skills[0]!)) missed.push(q.skills[0]!);
+    }
+    if (!missed.length) return null;
+    const avoid = new Set((JSON.parse(a.questions) as Question[]).map((q) => q.prompt));
+    const questions = missed.slice(0, 3).flatMap((code) => questionsForSkill(code, 2, `${studentId}:${a.id}:${code}`, avoid));
+    if (!questions.length) return null;
+    const exps = expectationsFor(a.class_id);
+    const codes = [...new Set(questions.flatMap((q) => q.skills?.slice(0, 1) ?? []))];
+    const row = insertAssignment({
+      id: randomUUID(),
+      class_id: a.class_id,
+      title: `Practice: ${a.title}`,
+      kind: 'practice',
+      instructions: `Personal practice on what you missed in "${a.title}": ${codes.map((c) => shortSkill(c, exps)).join('; ')}. The numbers are new, so work each one out. This doesn't count toward your grade, and you'll see every answer as soon as you turn it in.`,
+      materials: a.materials,
+      questions: JSON.stringify(questions),
+      ai_mode: 'hints',
+      ai_max_messages: 20,
+      ai_blocked_topics: '',
+      ai_weight: 0,
+      time_limit_min: null,
+      due_at: null,
+      status: 'draft',
+      target_group: '__individual__',
+      practice_of: a.id,
+      practice_for: studentId,
+    });
+    publishAssignment(row, classFor(a.class_id).teacher_id, 'practice');
+    assignToStudents(row, [studentId], 'practice');
+    publish(studentId, 'assigned', { assignmentId: row.id });
+    notify(studentId, {
+      kind: 'assigned',
+      title: `Practice ready: ${questions.length} questions`,
+      body: `Based on what you missed in ${a.title}. It doesn't count toward your grade.`,
+      link: `assignment/${row.id}`,
+      key: `practice:${row.id}`,
+    });
+    const sent = db.get<{ n: number }>('SELECT COUNT(*) AS n FROM assignments WHERE practice_of = ?', [a.id])?.n ?? 0;
+    const k = classFor(a.class_id);
+    notify(k.teacher_id, {
+      kind: 'practice',
+      title: `Practice sent to ${sent} student${sent === 1 ? '' : 's'}`,
+      body: `After ${a.title}, each one got new questions on the skills they missed.`,
+      link: `assignment/${a.id}`,
+      key: `practice-sent:${a.id}`,
+    });
+    return row.id;
+  };
+
+  route('GET', '/curricula', (c) => {
+    const u = requireStaff(c);
+    ensureSampleCurricula(u.school_id);
+    return db.all<CurRow>('SELECT * FROM curricula WHERE school_id = ? ORDER BY name', [u.school_id]).map(toCurriculum);
+  });
+  route('POST', '/curricula', (c) => {
+    const u = requireStaff(c);
+    const name = str(c.body, 'name', { max: 120 });
+    const code = (str(c.body, 'code', { max: 40, optional: true }) || name.toUpperCase().replace(/[^A-Z0-9]+/g, '-')).slice(0, 40);
+    const expectations = parseExpectations(str(c.body, 'text', { max: 100_000 }));
+    if (!expectations.length) throw new HttpError(400, 'No expectations found. Put one per line, starting with its code, like "B1.2 Solve quadratic equations by factoring."');
+    const existing = db.get<{ id: string }>('SELECT id FROM curricula WHERE school_id = ? AND code = ?', [u.school_id, code]);
+    if (existing) db.run('UPDATE curricula SET name = ?, expectations = ? WHERE id = ?', [name, JSON.stringify(expectations), existing.id]);
+    else db.run('INSERT INTO curricula (id, school_id, code, name, note, expectations, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [randomUUID(), u.school_id, code, name, 'Imported by your school.', JSON.stringify(expectations), now(opts)]);
+    return toCurriculum(db.get<CurRow>('SELECT * FROM curricula WHERE school_id = ? AND code = ?', [u.school_id, code])!);
+  });
+  route('GET', '/classes/:id/curriculum', (c, [id]) => {
+    memberClass(requireUser(c), id!);
+    return { curriculum: classCurriculum(id!), autoPractice: !!classSettings(id!)?.auto_practice };
+  });
+  route('PUT', '/classes/:id/curriculum', (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    if ('curriculumId' in c.body) {
+      const cid = c.body.curriculumId ? String(c.body.curriculumId) : null;
+      if (cid && !db.get('SELECT 1 FROM curricula WHERE id = ? AND school_id = ?', [cid, k.school_id])) throw new HttpError(404, 'Course not found.');
+      db.run('UPDATE classes SET curriculum_id = ? WHERE id = ?', [cid, k.id]);
+    }
+    if ('autoPractice' in c.body) db.run('UPDATE classes SET auto_practice = ? WHERE id = ?', [c.body.autoPractice ? 1 : 0, k.id]);
+    return { curriculum: classCurriculum(k.id), autoPractice: !!classSettings(k.id)?.auto_practice };
+  });
+  route('GET', '/classes/:id/students/:sid/map', (c, [id, sid]) => {
+    teacherClass(requireStaff(c), id!);
+    if (!isEnrolled(id!, sid!)) throw new HttpError(404, 'Student not in this class.');
+    return learningMap(id!, sid!);
+  });
+  route('GET', '/classes/:id/my-map', (c, [id]) => {
+    const u = requireStudent(c);
+    memberClass(u, id!);
+    return learningMap(id!, u.id, true);
+  });
+  route('GET', '/classes/:id/skills', (c, [id]) => {
+    teacherClass(requireStaff(c), id!);
+    const exps = expectationsFor(id!);
+    const per = studentsIn(id!).map((s) => ({ s, states: statesFor(id!, s.id) }));
+    const codes = [...new Set([...exps.map((e) => e.code), ...per.flatMap((p) => p.states.map((x) => x.code))])];
+    const rows: ClassSkillRow[] = codes.map((code) => {
+      const e = exps.find((x) => x.code === code);
+      const marks = per.flatMap((p) => p.states.filter((x) => x.code === code).map((x) => ({ id: p.s.id, name: p.s.name, mastery: x.mastery })));
+      return {
+        code,
+        description: e?.description ?? code,
+        strand: e?.strand ?? '',
+        average: marks.length ? Math.round(marks.reduce((t, m) => t + m.mastery, 0) / marks.length) : null,
+        assessed: marks.length,
+        struggling: marks.filter((m) => m.mastery < 60).sort((a, b) => a.mastery - b.mastery),
+      };
+    });
+    return { curriculum: classCurriculum(id!), autoPractice: !!classSettings(id!)?.auto_practice, students: per.length, skills: rows };
+  });
+
+  // The co-pilot drafts an assignment from curriculum expectations. Fresh-number generators and ready-made questions
+  // work without AI; with a school AI key, the model writes questions for the expectations that have neither.
+  route('POST', '/classes/:id/copilot', async (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    const exps = expectationsFor(k.id);
+    const codes = Array.isArray(c.body.codes) ? c.body.codes.map(String).filter((x) => exps.some((e) => e.code === x)).slice(0, 8) : [];
+    if (!codes.length) throw new HttpError(400, 'Pick at least one curriculum expectation.');
+    const kind = c.body.kind === 'test' || c.body.kind === 'practice' ? c.body.kind : 'homework';
+    const per = num(c.body, 'perSkill', 2, 1, 5)!;
+    const avoid = new Set<string>();
+    const questions: Question[] = [];
+    const missing: string[] = [];
+    for (const code of codes) {
+      const got = questionsForSkill(code, per, `${k.id}:${code}:${Date.now()}`, avoid);
+      if (got.length) questions.push(...got);
+      else missing.push(code);
+    }
+    const ai = schoolAi(k.school_id);
+    if (missing.length && ai.provider !== 'demo') {
+      const list = missing.map((m) => `${m}: ${exps.find((e) => e.code === m)!.description}`).join('\n');
+      const text = await callModel(ai, {
+        system:
+          'You write secondary-school assessment questions for Ontario curriculum expectations. Reply with JSON only: an array of questions, each {"type": "mc"|"numeric"|"short"|"long", "prompt", "choices" (mc only), "answer" (for mc, the exact choice text; for numeric, a number), "points", "explanation", "skills": [expectation code]}.',
+        history: [{ role: 'user', content: `Write ${per} ${kind} question(s) for each of these expectations, for ${k.subject || k.name}:\n${list}` }],
+      }).catch(() => '');
+      const m = text.match(/\[[\s\S]*\]/);
+      if (m) {
+        try {
+          const raw = JSON.parse(m[0]) as Row[];
+          const parsed = parseQuestions(raw);
+          parsed.forEach((q, i) => {
+            const sk = Array.isArray(raw[i]?.skills) ? (raw[i]!.skills as unknown[]).map(String).filter((x) => missing.includes(x)) : [];
+            questions.push({ ...q, skills: sk.length ? sk : [missing[0]!] });
+          });
+        } catch {
+          // fall through: report the expectations we could not cover
+        }
+      }
+    }
+    if (!questions.length)
+      throw new HttpError(400, `The co-pilot needs the school's AI key to write questions for ${missing.join(', ')}. Add one under School settings, or pick other expectations.`);
+    const covered = [...new Set(questions.flatMap((q) => q.skills ?? []))];
+    const strands = [...new Set(covered.map((cd) => exps.find((e) => e.code === cd)?.strand).filter(Boolean))];
+    const title = str(c.body, 'title', { max: 200, optional: true }) || `${strands.join(' and ') || 'Skills'} ${kind === 'test' ? 'test' : kind === 'practice' ? 'practice' : 'homework'}`;
+    const row = insertAssignment({
+      id: randomUUID(),
+      class_id: k.id,
+      title,
+      kind,
+      instructions: `This ${kind} covers these curriculum expectations:\n${covered.map((cd) => `- ${cd}: ${exps.find((e) => e.code === cd)?.description ?? ''}`).join('\n')}\n\n${kind === 'test' ? 'Work on your own. The AI tutor is off for this test.' : 'Show your thinking. The tutor can give hints, but it will not give answers or check your work.'}`,
+      materials: '',
+      questions: JSON.stringify(questions),
+      ai_mode: kind === 'test' ? 'off' : kind === 'practice' ? 'tutor' : 'hints',
+      ai_max_messages: 30,
+      ai_blocked_topics: '',
+      ai_weight: kind === 'test' ? 0 : 20,
+      time_limit_min: kind === 'test' ? 45 : null,
+      due_at: null,
+      status: 'draft',
+      target_group: '',
+    });
+    return { id: row.id, questions: questions.length, missing: missing.filter((m) => !covered.includes(m)) };
+  });
+
+  route('GET', '/assignments/:id/insights', (c, [id]) => {
+    const u = requireStaff(c);
+    const a = assignmentRow(id!);
+    teacherClass(u, a.class_id);
+    const questions = JSON.parse(a.questions) as Question[];
+    const targets = db.all<{ student_id: string; name: string; due: string | null; excused: number }>(
+      'SELECT t.student_id, u.name, COALESCE(t.due_override, ?) AS due, t.excused FROM assignment_targets t JOIN users u ON u.id = t.student_id WHERE t.assignment_id = ?',
+      [a.due_at, a.id],
+    );
+    const subs: { studentId: string; name: string; percent: number; answers: Record<string, string>; detail: GradeView['workDetail'] }[] = [];
+    for (const t of targets) {
+      if (t.excused) continue;
+      const rel = releasedSubmission(a.id, t.student_id);
+      if (rel) subs.push({ studentId: t.student_id, name: t.name, percent: rel.grade.finalPercent, answers: rel.answers, detail: rel.grade.workDetail });
+    }
+    const tc = tutorCounts([a.id]);
+    const byQ = new Map(questions.map((q) => [q.id, tc.get(`${a.id}:${q.id}`) ?? 0]));
+    const qi = questionInsights(questions, subs, byQ);
+    const exps = expectationsFor(a.class_id);
+    const headline: string[] = [];
+    const assigned = targets.filter((t) => !t.excused).length;
+    if (subs.length) {
+      const avgPct = Math.round(subs.reduce((t, s) => t + s.percent, 0) / subs.length);
+      headline.push(`${subs.length} of ${assigned} graded. Class average ${avgPct}%.`);
+      const hard = [...qi].sort((x, y) => x.correctPct - y.correctPct)[0]!;
+      if (hard && hard.correctPct < 70) {
+        const w = hard.commonWrong[0];
+        headline.push(
+          `Hardest: question ${hard.n}${hard.skills[0] ? ` (${hard.skills[0]})` : ''}, where the class averaged ${hard.correctPct}%.${w && w.count > 1 ? ` ${w.count} students gave the same wrong answer: "${w.answer}".` : ''}`,
+        );
+      }
+      const easy = [...qi].sort((x, y) => y.correctPct - x.correctPct)[0]!;
+      if (easy && easy.correctPct >= 85) headline.push(`Strongest: question ${easy.n}, averaging ${easy.correctPct}%.`);
+      const asked = [...qi].sort((x, y) => y.tutorAsks - x.tutorAsks)[0];
+      if (asked && asked.tutorAsks >= 2) headline.push(`Question ${asked.n} drew the most tutor questions (${asked.tutorAsks}).`);
+    } else headline.push('No graded work yet. Insights appear as soon as grades are released.');
+    const skillPct = new Map<string, number[]>();
+    for (const q of qi) for (const s of q.skills) skillPct.set(s, [...(skillPct.get(s) ?? []), q.correctPct]);
+    const reteach = [...skillPct.entries()]
+      .map(([code, xs]) => ({ code, description: exps.find((e) => e.code === code)?.description ?? code, correctPct: Math.round(xs.reduce((t, x) => t + x, 0) / xs.length) }))
+      .filter((r) => r.correctPct < 60 && subs.length >= 3)
+      .sort((x, y) => x.correctPct - y.correctPct);
+    const checkIn: AssignmentInsights['checkIn'] = [];
+    const nowIso = now(opts);
+    for (const t of targets) {
+      if (t.excused) continue;
+      const s = subs.find((x) => x.studentId === t.student_id);
+      const tries = db.get<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM ai_messages m JOIN ai_sessions s ON s.id = m.session_id WHERE s.assignment_id = ? AND s.student_id = ? AND s.kind = 'work' AND m.role = 'student'
+         AND (m.flags LIKE '%answer_seeking%' OR m.flags LIKE '%check_work%' OR m.flags LIKE '%jailbreak%' OR m.flags LIKE '%assigned_question%')`,
+        [a.id, t.student_id],
+      )?.n ?? 0;
+      const submitted = !!db.get('SELECT 1 FROM submissions WHERE assignment_id = ? AND student_id = ? AND submitted_at IS NOT NULL', [a.id, t.student_id]);
+      if (s && s.percent < 60) checkIn.push({ id: t.student_id, name: t.name, reason: `Scored ${Math.round(s.percent)}%` });
+      else if (tries >= 3) checkIn.push({ id: t.student_id, name: t.name, reason: `Tried to get answers ${tries} times` });
+      else if (!submitted && t.due && t.due < nowIso) checkIn.push({ id: t.student_id, name: t.name, reason: 'Not turned in' });
+    }
+    return {
+      graded: subs.length,
+      assigned,
+      headline,
+      questions: qi,
+      checkIn,
+      reteach,
+      practiceSent: db.get<{ n: number }>('SELECT COUNT(*) AS n FROM assignments WHERE practice_of = ?', [a.id])?.n ?? 0,
+    } satisfies AssignmentInsights;
+  });
+
+  /** Demo only: personal practice for each student's most recent graded assignment per class. */
+  const backfillPractice = () => {
+    let made = 0;
+    for (const k of db.all<{ id: string }>('SELECT id FROM classes WHERE auto_practice = 1')) {
+      for (const s of studentsIn(k.id)) {
+        const last = db.get<{ id: string }>(
+          `SELECT a.id FROM assignments a JOIN submissions sub ON sub.assignment_id = a.id JOIN grades g ON g.submission_id = sub.id
+           WHERE a.class_id = ? AND sub.student_id = ? AND a.practice_for IS NULL AND a.status = 'published' AND (g.needs_review = 0 OR g.status = 'reviewed')
+           ORDER BY sub.submitted_at DESC LIMIT 1`,
+          [k.id, s.id],
+        );
+        if (last && autoPractice(last.id, s.id)) made++;
+      }
+    }
+    return made;
+  };
+
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (!url.pathname.startsWith('/api/')) return serveStatic(url, res);
@@ -1959,6 +2385,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     db,
     tickRules,
     tickSchedule,
+    backfillPractice,
     close: () =>
       new Promise<void>((resolve) => {
         clearInterval(timer);

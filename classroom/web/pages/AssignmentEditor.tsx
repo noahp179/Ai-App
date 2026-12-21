@@ -3,6 +3,8 @@ import { AI_MODE_HELP, AI_MODE_LABELS, type AiMode, type Assignment, type Questi
 import { api, go, useLoad } from '../api';
 import { Err, Field, useAction } from '../ui';
 import { WorkloadStrip } from './Calendar';
+import { CopilotCard, SkillTags } from './Learning';
+import type { CurriculumView } from '../../shared';
 
 const TYPE_LABELS: Record<QuestionType, string> = { mc: 'Multiple choice', numeric: 'Number', short: 'Short answer', long: 'Written answer' };
 const ANSWER_HINT: Record<QuestionType, string> = {
@@ -15,7 +17,7 @@ const ANSWER_HINT: Record<QuestionType, string> = {
 const blank = (): Question => ({ id: Math.random().toString(36).slice(2, 8), type: 'short', prompt: '', answer: '', points: 1 });
 const toLocal = (iso: string | null) => (iso ? new Date(Date.parse(iso) - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
 
-export function AssignmentEditor({ assignmentId, classId }: { assignmentId?: string; classId?: string }) {
+export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assignmentId?: string; classId?: string; initialCodes?: string[] }) {
   const existing = useLoad<Assignment>(assignmentId ? `/assignments/${assignmentId}` : null);
   const [f, setF] = useState({
     title: '',
@@ -53,6 +55,8 @@ export function AssignmentEditor({ assignmentId, classId }: { assignmentId?: str
     setQuestions(x.questions.length ? x.questions : [blank()]);
   }, [existing.data]);
   const cls = classId ?? existing.data?.classId;
+  const cur = useLoad<{ curriculum: CurriculumView | null }>(cls ? `/classes/${cls}/curriculum` : null, [cls]);
+  const exps = cur.data?.curriculum?.expectations ?? [];
   const canSchedule = !assignmentId || existing.data?.status === 'draft';
   const pickDue = (date: string) => setF({ ...f, dueAt: `${date}T${f.dueAt.slice(11, 16) || '23:59'}` });
   const setQ = (i: number, patch: Partial<Question>) => setQuestions(questions.map((q, j) => (j === i ? { ...q, ...patch } : q)));
@@ -78,6 +82,7 @@ export function AssignmentEditor({ assignmentId, classId }: { assignmentId?: str
   return (
     <div className="page">
       <h1>{assignmentId ? 'Edit assignment' : 'New assignment'}</h1>
+      {!assignmentId && cls && <CopilotCard classId={cls} initial={initialCodes ?? []} />}
       <div className="editor">
         <div className="card">
           <Field label="Title">
@@ -170,6 +175,7 @@ export function AssignmentEditor({ assignmentId, classId }: { assignmentId?: str
                 </div>
               </div>
               <textarea rows={2} placeholder="Question" value={q.prompt} onChange={(e) => setQ(i, { prompt: e.target.value })} />
+              <SkillTags exps={exps} value={q.skills ?? []} onChange={(skills) => setQ(i, { skills })} />
               {q.type === 'mc' && (
                 <div className="choices">
                   {(q.choices ?? []).map((c, ci) => (

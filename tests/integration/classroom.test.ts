@@ -376,3 +376,90 @@ describe('notifications, calendar and scheduling', () => {
     expect(a0.dueAt).toBe(preview.plan[0]!.dueAt);
   });
 });
+
+describe('answer review lock, curriculum, learning map, practice, co-pilot and insights', () => {
+  const sid = async (token: string) => ((await call('GET', '/me', token)) as { id: string }).id;
+
+  it('keeps answer review closed until the last due date, extensions included', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    const due = new Date(clock.getTime() + 2 * 864e5).toISOString();
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'HW', kind: 'homework', questions: [QUESTIONS[0]], aiMode: 'hints', dueAt: due, publish: true })) as { id: string };
+    await call('PUT', `/assignments/${aid}/students/${await sid(s2)}`, t, { dueOverride: new Date(clock.getTime() + 5 * 864e5).toISOString() });
+    await call('POST', `/assignments/${aid}/start`, s1);
+    await call('POST', `/assignments/${aid}/submit`, s1, { answers: { q1: 'Mitochondria' } });
+    const view = (await call('GET', `/assignments/${aid}`, s1)) as { grade: { finalPercent: number }; reviewOpensAt: string };
+    expect(view.grade.finalPercent).toBe(0);
+    expect(Date.parse(view.reviewOpensAt)).toBe(clock.getTime() + 5 * 864e5);
+    await expect(call('POST', '/ai/sessions', s1, { assignmentId: aid, review: true })).rejects.toThrow(/due date/);
+    clock = new Date(clock.getTime() + 3 * 864e5); // past the class due date, before Liam's extension
+    await expect(call('POST', '/ai/sessions', s1, { assignmentId: aid, review: true })).rejects.toThrow(/due date/);
+    clock = new Date(clock.getTime() + 3 * 864e5);
+    const rev = (await call('POST', '/ai/sessions', s1, { assignmentId: aid, review: true })) as { kind: string };
+    expect(rev.kind).toBe('review');
+  });
+
+  it('tags questions with curriculum expectations, maps skills, sends practice from mistakes and reports insights', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    const courses = (await call('GET', '/curricula', t)) as { id: string; code: string; expectations: { code: string }[] }[];
+    const math = courses.find((c) => c.code === 'MATH10-SAMPLE')!;
+    expect(math.expectations.length).toBeGreaterThan(5);
+    await call('PUT', `/classes/${classId}/curriculum`, t, { curriculumId: math.id });
+
+    // Co-pilot drafts from expectations, with answers, explanations, tags and AI rules.
+    const draft = (await call('POST', `/classes/${classId}/copilot`, t, { codes: ['A2.3', 'B1.2'], kind: 'homework', perSkill: 2 })) as { id: string; questions: number };
+    expect(draft.questions).toBe(4);
+    const a = (await call('GET', `/assignments/${draft.id}`, t)) as { status: string; aiMode: string; questions: Question[] };
+    expect(a.status).toBe('draft');
+    expect(a.aiMode).toBe('hints');
+    expect(a.questions.every((q) => q.skills?.length && q.explanation && q.answer)).toBe(true);
+    await expect(call('POST', `/classes/${classId}/copilot`, t, { codes: ['Z9.9'] })).rejects.toThrow(/expectation/);
+    await call('POST', `/assignments/${draft.id}/publish`, t);
+
+    // Ava gets the factoring questions wrong; Liam gets everything right.
+    const right = Object.fromEntries(a.questions.map((q) => [q.id, q.answer]));
+    const wrong = Object.fromEntries(a.questions.map((q) => [q.id, q.skills![0] === 'B1.2' ? '999' : q.answer]));
+    for (const [tok, answers] of [[s1, wrong], [s2, right]] as const) {
+      await call('POST', `/assignments/${draft.id}/start`, tok);
+      await call('POST', `/assignments/${draft.id}/submit`, tok, { answers });
+    }
+
+    const map = (await call('GET', `/classes/${classId}/my-map`, s1)) as { skills: { code: string; mastery: number }[]; summary: string[]; practice: { id: string; status: string }[] };
+    expect(map.skills.find((s) => s.code === 'B1.2')!.mastery).toBe(0);
+    expect(map.skills.find((s) => s.code === 'A2.3')!.mastery).toBe(100);
+    expect(map.summary.join(' ')).toMatch(/Needs work: B1\.2/);
+    expect(map.practice).toHaveLength(1);
+    expect(((await call('GET', `/classes/${classId}/my-map`, s2)) as { practice: unknown[] }).practice).toHaveLength(0);
+
+    // The practice has fresh questions on the missed skill only, no due date, and doesn't show in the class list.
+    const p = (await call('GET', `/assignments/${map.practice[0]!.id}`, s1)) as { kind: string; dueAt: string | null; questions: Question[] };
+    expect(p.kind).toBe('practice');
+    expect(p.dueAt).toBeNull();
+    expect(p.questions.length).toBe(2);
+    expect(p.questions.every((q) => q.skills?.[0] === 'B1.2' && !a.questions.some((o) => o.prompt === q.prompt))).toBe(true);
+    const list = (await call('GET', `/classes/${classId}/assignments`, t)) as { id: string }[];
+    expect(list.map((x) => x.id)).not.toContain(map.practice[0]!.id);
+    const notes = (await call('GET', '/notifications', s1)) as { items: { title: string }[] };
+    expect(notes.items.some((n) => n.title.startsWith('Practice ready'))).toBe(true);
+
+    const skills = (await call('GET', `/classes/${classId}/skills`, t)) as { skills: { code: string; average: number | null; struggling: { name: string }[] }[] };
+    const b12 = skills.skills.find((s) => s.code === 'B1.2')!;
+    expect(b12.average).toBe(50);
+    expect(b12.struggling.map((s) => s.name)).toEqual(['Ava']);
+
+    const ins = (await call('GET', `/assignments/${draft.id}/insights`, t)) as { graded: number; headline: string[]; questions: { skills: string[]; correctPct: number; commonWrong: { answer: string; count: number }[] }[]; checkIn: { name: string }[]; practiceSent: number };
+    expect(ins.graded).toBe(2);
+    expect(ins.practiceSent).toBe(1);
+    const q = ins.questions.find((x) => x.skills[0] === 'B1.2')!;
+    expect(q.correctPct).toBe(50);
+    expect(q.commonWrong[0]).toEqual({ answer: '999', count: 1 });
+    expect(ins.checkIn.map((c) => c.name)).toContain('Ava');
+    await expect(call('GET', `/assignments/${draft.id}/insights`, s1)).rejects.toThrow();
+
+    // Schools can import their own expectations.
+    const imported = (await call('POST', '/curricula', t, { name: 'MPM2D', text: '# Quadratics\nB1.1 Factor trinomials.\nnot a code line\nB1.2 Solve quadratics by factoring.' })) as { expectations: { code: string; strand: string }[] };
+    expect(imported.expectations).toEqual([
+      { code: 'B1.1', strand: 'Quadratics', description: 'Factor trinomials.' },
+      { code: 'B1.2', strand: 'Quadratics', description: 'Solve quadratics by factoring.' },
+    ]);
+  });
+});
