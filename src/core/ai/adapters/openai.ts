@@ -46,7 +46,11 @@ export function openAiAdapter(kind: 'openai' | 'openai_compatible'): ProviderAda
     async chat(rt, req, onDelta, signal): Promise<ChatResult> {
       const messages = [
         ...(req.system ? [{ role: 'system', content: req.system }] : []),
-        ...req.messages.map((m) => ({ role: m.role, content: m.content })),
+        ...req.messages.map((m) =>
+          m.role === 'user' && m.images?.length
+            ? { role: m.role, content: [{ type: 'text', text: m.content }, ...m.images.map((url) => ({ type: 'image_url', image_url: { url } }))] }
+            : { role: m.role, content: m.content },
+        ),
       ];
       const body: Record<string, unknown> = { model: req.model, messages, stream: req.stream };
       if (req.stream && official) body.stream_options = { include_usage: true };

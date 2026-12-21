@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { AI_MODE_HELP, AI_MODE_LABELS, type AiMode, type ChatMessage } from '../../shared';
+import { AI_MODE_HELP, AI_MODE_LABELS, type AiMode, type ChatAttachment, type ChatMessage } from '../../shared';
 import { api, useEvents } from '../api';
+import { canListen, canSpeak, speak, useDictation } from './Tools';
 import { Badge, Err, Md } from '../ui';
 
 const FLAG_LABELS: Record<string, string> = {
@@ -36,6 +37,12 @@ export function ChatLog({ messages, viewer }: { messages: ChatMessage[]; viewer:
               ))}
           </div>
           <div className="msg-body">{m.role === 'assistant' ? <Md text={m.content} /> : m.content}</div>
+          {m.attachment && (
+            <div className="msg-attach">
+              {m.attachment.image && <img src={m.attachment.image} alt={m.attachment.kind === 'graph' ? 'Graph' : 'Whiteboard'} />}
+              {m.attachment.exprs && <div className="small muted">{m.attachment.exprs.join(' · ')}</div>}
+            </div>
+          )}
         </div>
       ))}
       <div ref={end} />
@@ -59,6 +66,9 @@ export function TutorPanel({ assignmentId, getDraft, closed, review, classId }: 
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [voice, setVoice] = useState(false);
+  const [spokenIn, setSpokenIn] = useState(false);
+  const dict = useDictation((t) => (setText(t), setSpokenIn(true)));
   const load = () =>
     api<SessionView>('POST', '/ai/sessions', { assignmentId, review: review === true, classId: classId ?? undefined })
       .then(setS)
@@ -70,24 +80,48 @@ export function TutorPanel({ assignmentId, getDraft, closed, review, classId }: 
   useEvents((ev, d) => {
     if (ev === 'session' && s && d.sessionId === s.id) void load();
   });
-  const send = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!s || !text.trim()) return;
+  const post = async (content: string, attachment?: ChatAttachment) => {
+    if (!s) throw new Error('Open the tutor first.');
     setBusy(true);
     setErr(null);
-    const content = text;
-    setText('');
+    dict.stop();
     try {
-      const out = await api<{ messages: ChatMessage[]; remaining: number }>('POST', `/ai/sessions/${s.id}/messages`, { content, draft: getDraft?.() });
+      const out = await api<{ messages: ChatMessage[]; remaining: number }>('POST', `/ai/sessions/${s.id}/messages`, { content, draft: getDraft?.(), attachment });
       setS({ ...s, messages: [...s.messages, ...out.messages], remaining: out.remaining });
+      const reply = out.messages.filter((m) => m.role === 'assistant').at(-1);
+      if (reply && (voice || spokenIn)) speak(reply.content);
+      setSpokenIn(false);
     } catch (e2) {
-      setText(content);
       setErr((e2 as Error).message);
       void load();
+      throw e2;
     } finally {
       setBusy(false);
     }
   };
+  const send = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!s || !text.trim()) return;
+    const content = text;
+    setText('');
+    await post(content).catch(() => setText(content));
+  };
+  // The whiteboard and graph on the page send their picture through here.
+  const postRef = useRef(post);
+  postRef.current = post;
+  const textRef = useRef(text);
+  textRef.current = text;
+  useEffect(() => {
+    if (closed || review) return;
+    const on = (ev: Event) => {
+      const { attachment, resolve, reject } = (ev as CustomEvent<{ attachment: ChatAttachment; resolve: () => void; reject: (e: Error) => void }>).detail;
+      const content = textRef.current;
+      setText('');
+      postRef.current(content, attachment).then(resolve, (e: Error) => (setText(content), reject(e)));
+    };
+    window.addEventListener('tutor:attach', on);
+    return () => window.removeEventListener('tutor:attach', on);
+  }, [closed, review]);
   if (!s) return <div className="card tutor"><Err msg={err} /></div>;
   return (
     <div className="card tutor">
@@ -99,7 +133,16 @@ export function TutorPanel({ assignmentId, getDraft, closed, review, classId }: 
           </>
         ) : (
           <>
-            <strong>AI tutor</strong> <Badge tone="info">{AI_MODE_LABELS[s.mode]}</Badge>
+            <div className="row between">
+              <span>
+                <strong>AI tutor</strong> <Badge tone="info">{AI_MODE_LABELS[s.mode]}</Badge>
+              </span>
+              {canSpeak() && (
+                <label className="check small">
+                  <input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} /> Read replies aloud
+                </label>
+              )}
+            </div>
             <div className="muted small">{AI_MODE_HELP[s.mode]} It won't give answers or check your work until it is graded.</div>
           </>
         )}
@@ -111,14 +154,17 @@ export function TutorPanel({ assignmentId, getDraft, closed, review, classId }: 
       ) : closed ? (
         <div className="notice">The tutor is closed because you submitted.</div>
       ) : (
-        <form className="row" onSubmit={send}>
-          <input placeholder={s.kind === 'review' ? 'Ask about any question, e.g. explain number 1' : 'Ask how or why, not just what…'} value={text} onChange={(e) => setText(e.target.value)} disabled={busy || s.remaining === 0} />
+        <form className="tutor-form" onSubmit={send}>
+          <input placeholder={s.kind === 'review' ? 'Ask about any question, e.g. explain number 1' : 'Ask how or why, not just what…'} value={text} onChange={(e) => (setText(e.target.value), setSpokenIn(false))} disabled={busy || s.remaining === 0} />
+          <button type="button" className={dict.on ? 'mic icon on' : 'mic icon'} onClick={dict.toggle} aria-pressed={dict.on} aria-label={dict.on ? 'Stop listening' : 'Speak your question'} title={canListen() ? 'Speak your question' : 'Speaking needs Chrome or Edge'} disabled={busy || s.remaining === 0}>
+            <span className="mic-dot" aria-hidden />
+          </button>
           <button className="primary" disabled={busy || !text.trim() || s.remaining === 0}>
             {busy ? '…' : 'Ask'}
           </button>
         </form>
       )}
-      <Err msg={err} />
+      <Err msg={err ?? dict.error} />
     </div>
   );
 }

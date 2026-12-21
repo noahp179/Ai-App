@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AI_MODE_HELP, AI_MODE_LABELS, type AiMode, type Assignment, type Question, type QuestionType } from '../../shared';
+import { AI_MODE_HELP, AI_MODE_LABELS, type AiMode, type Assignment, type Question, type QuestionType, type StudentTool } from '../../shared';
 import { api, go, useLoad } from '../api';
 import { Err, Field, useAction } from '../ui';
 import { WorkloadStrip } from './Calendar';
@@ -35,6 +35,8 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
     targetGroup: '',
     showThinking: false,
     lockdown: false,
+    oralCheck: false,
+    tools: ['whiteboard', 'graph', 'equation'] as StudentTool[],
   });
   const [draws, setDraws] = useState<{ bankId: string; count: number }[]>([]);
   const banks = useLoad<QuestionBank[]>('/question-banks');
@@ -58,6 +60,8 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
       targetGroup: x.targetGroup === '__individual__' ? '' : x.targetGroup,
       showThinking: x.showThinking,
       lockdown: x.lockdown,
+      oralCheck: x.oralCheck,
+      tools: x.tools,
     });
     setDraws(x.draws.map((d) => ({ bankId: d.bankId, count: d.count })));
     setQuestions(x.questions.length ? x.questions : [blank()]);
@@ -135,6 +139,21 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
               <strong>Full-screen mode.</strong> <span className="muted">The work opens full screen. If a student switches tabs, leaves the window or exits full screen, you see when and for how long.</span>
             </span>
           </label>
+          <label className="check thinking-toggle">
+            <input type="checkbox" checked={f.oralCheck} onChange={(e) => setF({ ...f, oralCheck: e.target.checked })} />
+            <span>
+              <strong>Oral check after turning in.</strong> <span className="muted">The tutor asks each student to explain a few of their answers, out loud or typed, without saying if they're right. You get a note on how well they understood.</span>
+            </span>
+          </label>
+          <div className="tool-toggles">
+            <span className="field-label">Student tools</span>
+            {(['whiteboard', 'graph', 'equation'] as StudentTool[]).map((t) => (
+              <label key={t} className="check">
+                <input type="checkbox" checked={f.tools.includes(t)} onChange={(e) => setF({ ...f, tools: e.target.checked ? [...f.tools, t] : f.tools.filter((x) => x !== t) })} />{' '}
+                {t === 'whiteboard' ? 'Whiteboard' : t === 'graph' ? 'Graphing calculator' : 'Equation editor'}
+              </label>
+            ))}
+          </div>
           <Field label="Instructions">
             <textarea rows={3} value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} />
           </Field>

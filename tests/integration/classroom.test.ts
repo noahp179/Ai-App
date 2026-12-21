@@ -1386,3 +1386,71 @@ describe('AI tutor and learning: styles, essay coach, misconceptions, exit ticke
     expect(again[0]!.skills.find((x) => x.code === 'A2.3')!.total).toBeGreaterThan(1);
   });
 });
+
+describe('oral check, whiteboard, graph and student tools', () => {
+  const sid = async (token: string) => ((await call('GET', '/me', token)) as { id: string }).id;
+  const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+  it('lets the tutor see a whiteboard or a graph, without checking the work, and respects the tools the teacher allows', async () => {
+    const { t, classId, s1 } = await setup();
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Systems', kind: 'homework', questions: QUESTIONS, aiMode: 'hints', publish: true, tools: ['whiteboard'] })) as { id: string };
+    const view = (await call('GET', `/assignments/${aid}`, s1)) as { tools: string[] };
+    expect(view.tools).toEqual(['whiteboard']);
+    const session = (await call('POST', '/ai/sessions', s1, { assignmentId: aid })) as { id: string };
+    await expect(call('POST', `/ai/sessions/${session.id}/messages`, s1, { attachment: { kind: 'graph', exprs: ['y = 2x + 1'] } })).rejects.toThrow(/graphing calculator/);
+    await expect(call('POST', `/ai/sessions/${session.id}/messages`, s1, { attachment: { kind: 'whiteboard', image: 'data:text/html;base64,AAAA' } })).rejects.toThrow(/picture/);
+    const r = (await call('POST', `/ai/sessions/${session.id}/messages`, s1, { attachment: { kind: 'whiteboard', image: PNG, strokes: 12 } })) as { messages: { role: string; content: string; attachment?: { kind: string; image?: string } }[] };
+    expect(r.messages[0]!.attachment).toMatchObject({ kind: 'whiteboard', image: PNG });
+    expect(r.messages[0]!.content).toMatch(/whiteboard/);
+    expect(r.messages[1]!.content).toMatch(/won't mark it/);
+    // Asking it to check the drawing is still refused.
+    const chk = (await call('POST', `/ai/sessions/${session.id}/messages`, s1, { content: 'is my working right?', attachment: { kind: 'whiteboard', image: PNG } })) as { messages: { content: string; flags: { kind: string }[] }[] };
+    expect(chk.messages[0]!.flags.map((f) => f.kind)).toContain('check_work');
+    await call('PUT', `/assignments/${aid}`, t, { tools: ['whiteboard', 'graph'] });
+    const g = (await call('POST', `/ai/sessions/${session.id}/messages`, s1, { attachment: { kind: 'graph', exprs: ['y = 2x + 1', 'y = -x + 4'] } })) as { messages: { content: string }[] };
+    expect(g.messages[1]!.content).toMatch(/y = 2x \+ 1/);
+    expect(g.messages[1]!.content).not.toMatch(/\(1, 3\)|x = 1/);
+    // The teacher sees the picture in the live monitor.
+    const live = (await call('GET', `/ai/sessions/${session.id}`, t)) as { messages: { attachment?: { kind: string } | null }[] };
+    expect(live.messages.filter((m) => m.attachment).map((m) => m.attachment!.kind)).toEqual(['whiteboard', 'whiteboard', 'graph']);
+  });
+
+  it('asks students to explain their answers after turning in, follows up once, and gives the teacher a note', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    const qs = [
+      { id: 'a', type: 'numeric', prompt: 'Solve 3x - 7 = 11.', answer: '6', points: 2, explanation: 'Add 7 to both sides, then divide both sides by 3.' },
+      { id: 'b', type: 'short', prompt: 'Name the two raw materials of photosynthesis.', answer: 'carbon dioxide, water', points: 2 },
+    ];
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Check', kind: 'homework', questions: qs, aiMode: 'hints', publish: true, oralCheck: true })) as { id: string };
+    await call('POST', `/assignments/${aid}/start`, s1);
+    await expect(call('POST', `/assignments/${aid}/oral-check`, s1)).rejects.toThrow(/Turn in/);
+    await call('POST', `/assignments/${aid}/submit`, s1, { answers: { a: '6', b: 'carbon dioxide and water' } });
+    let oc = ((await call('POST', `/assignments/${aid}/oral-check`, s1)) as { check: { id: string; status: string; turns: { role: string; text: string }[]; rating?: unknown } }).check;
+    expect(oc.turns.at(-1)!.text).toMatch(/question 1 you answered “6”/);
+    expect(JSON.stringify(oc.turns)).not.toMatch(/correct|wrong answer|right answer/i);
+    oc = ((await call('POST', `/oral-checks/${oc.id}/answer`, s1, { text: 'I added seven', spoken: true })) as { check: typeof oc }).check;
+    expect(oc.turns.at(-1)!.text).toMatch(/say a bit more/);
+    oc = ((await call('POST', `/oral-checks/${oc.id}/answer`, s1, { text: 'First I added 7 to both sides so the 3x was on its own, then I divided both sides by 3 because 3x means 3 times x.', spoken: true })) as { check: typeof oc }).check;
+    expect(oc.turns.at(-1)!.text).toMatch(/question 2/);
+    oc = ((await call('POST', `/oral-checks/${oc.id}/answer`, s1, { text: 'Plants take in carbon dioxide from the air through the leaves and water from the roots, then use light to make glucose.' })) as { check: typeof oc }).check;
+    expect(oc.status).toBe('done');
+    expect(oc.rating).toBeUndefined();
+    await expect(call('POST', `/oral-checks/${oc.id}/answer`, s1, { text: 'more' })).rejects.toThrow(/finished/);
+    await expect(call('POST', `/oral-checks/${oc.id}/answer`, s2, { text: 'hi there' })).rejects.toThrow(/not found/);
+    const ava = await sid(s1);
+    const mine = ((await call('GET', `/assignments/${aid}/students/${ava}/oral-check`, t)) as { check: { rating: string; note: string; scores: { score: number }[] } }).check;
+    expect(mine.rating).toBe('strong');
+    expect(mine.scores.map((x) => x.score)).toEqual([2, 2]);
+    expect(((await call('GET', `/assignments/${aid}/oral-checks`, t)) as unknown[]).length).toBe(1);
+
+    // Full marks but can't explain: the teacher is told.
+    await call('POST', `/assignments/${aid}/start`, s2);
+    await call('POST', `/assignments/${aid}/submit`, s2, { answers: { a: '6', b: 'carbon dioxide, water' } });
+    let lc = ((await call('POST', `/assignments/${aid}/oral-check`, s2)) as { check: { id: string; status: string } }).check;
+    for (const said of ['idk', 'i guessed', 'not sure', 'no idea']) if (lc.status !== 'done') lc = ((await call('POST', `/oral-checks/${lc.id}/answer`, s2, { text: said })) as { check: typeof lc }).check;
+    expect(lc.status).toBe('done');
+    const notes = (await call('GET', '/notifications', t)) as { items: { title: string }[] };
+    expect(JSON.stringify(notes)).toMatch(/couldn't explain their answers/);
+    await expect(call('GET', `/assignments/${aid}/oral-checks`, s1)).rejects.toThrow();
+  });
+});

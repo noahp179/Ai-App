@@ -61,6 +61,14 @@ export function toClaudeMessages(turns: ChatTurn[], model: string, replay: boole
       out.push({ role: 'assistant', content: blocks });
       continue;
     }
+    if (t.role === 'user' && t.images?.length) {
+      const imgs = t.images
+        .map((u) => /^data:(image\/(?:png|jpeg|gif|webp));base64,(.+)$/.exec(u))
+        .filter((m): m is RegExpExecArray => !!m)
+        .map((m) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: m[1] as 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp', data: m[2]! } }));
+      out.push({ role: 'user', content: [...imgs, { type: 'text' as const, text: t.content || 'Here is my picture.' }] });
+      continue;
+    }
     if (!t.content.trim()) continue;
     out.push({ role: t.role, content: t.content });
   }

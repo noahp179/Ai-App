@@ -3,11 +3,12 @@
 // chats from students who use AI well and badly. Uses the built-in demo tutor.
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../../src/core/db/database';
-import type { AiPolicy, Flag, Question } from '../shared';
+import type { AiPolicy, Flag, OralTurn, Question } from '../shared';
 import { checkReply, classifyStudentMessage, demoTutor } from './ai';
 import { hashPassword } from './app';
 import { combine, gradeWork, scoreAiUse, type LoggedMessage } from './grading';
 import { scoreThinking, THINKING_SHARE, type Activity } from './integrity';
+import { ORAL_DONE, ORAL_INTRO, planOral, rateOral, scoreExplanation } from './tools';
 import { SAMPLE_COURSES } from './learning';
 import { thinkingKey } from '../shared';
 
@@ -1189,6 +1190,48 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     iso(NOW - 3 * D),
     iso(NOW - D),
   ]);
+
+  // ---------- round 10: oral checks and student tools ----------
+  const sysA = db.get<{ id: string; questions: string }>("SELECT id, questions FROM assignments WHERE title = 'Linear systems homework'")!;
+  const quadA = db.get<{ id: string }>("SELECT id FROM assignments WHERE title LIKE 'Quadratics homework%'");
+  db.run('UPDATE assignments SET oral_check = 1 WHERE id IN (?, ?)', [sysA.id, quadA?.id ?? '']);
+  db.run("UPDATE assignments SET tools = '[\"equation\"]' WHERE kind = 'test'");
+  const sysQs = JSON.parse(sysA.questions) as Question[];
+  const ORAL_SAID: Record<string, [string, string, string]> = {
+    good: [
+      'I added the two equations together so the y terms cancelled, that gave 2x = 14, then I divided both sides by 2 to get x = 7.',
+      'I added them again so y cancelled and got 3x = 12, so x is 4, then I put 4 back into x minus y = 1 to find y, which is 3.',
+      'Both lines have the same slope of 2 but different y-intercepts, so they are parallel and never meet, which means there is no point that works for both.',
+    ],
+    ok: ['I added them and got 7.', 'I solved for x first and then found y by plugging it back in.', 'The slopes are the same so I think none.'],
+    poor: ['idk I just got it', 'I guessed', 'not sure'],
+  };
+  const sysSubs = db.all<{ student_id: string; answers: string; submitted_at: string; name: string; email: string }>(
+    'SELECT s.student_id, s.answers, s.submitted_at, u.name, u.email FROM submissions s JOIN users u ON u.id = s.student_id WHERE s.assignment_id = ? AND s.submitted_at IS NOT NULL ORDER BY u.name',
+    [sysA.id],
+  );
+  sysSubs.slice(0, 14).forEach((sub, k) => {
+    const kind = sub.email === 'kofi@demo.teachaid' || k % 6 === 5 ? 'poor' : k % 3 === 2 ? 'ok' : 'good';
+    const answers = JSON.parse(sub.answers) as Record<string, string>;
+    const plan = planOral(sysQs, answers);
+    const t0 = Date.parse(sub.submitted_at) + 2 * 60_000;
+    const turns: OralTurn[] = [{ role: 'tutor', text: ORAL_INTRO, at: iso(t0) }];
+    const scores: { n: number; score: number; reason: string }[] = [];
+    plan.forEach((item, j) => {
+      const at = iso(t0 + (j + 1) * 50_000);
+      turns.push({ role: 'tutor', text: item.prompt, questionN: item.n, at });
+      const said = ORAL_SAID[kind]![j % 3]!;
+      turns.push({ role: 'student', text: said, spoken: k % 2 === 0, questionN: item.n, at });
+      scores.push({ n: item.n, ...scoreExplanation(said, sysQs.find((q) => q.id === item.questionId)) });
+    });
+    turns.push({ role: 'tutor', text: ORAL_DONE, at: iso(t0 + 4 * 50_000) });
+    const g = db.get<{ work_score: number; work_max: number }>('SELECT g.work_score, g.work_max FROM grades g JOIN submissions s ON s.id = g.submission_id WHERE s.assignment_id = ? AND s.student_id = ?', [sysA.id, sub.student_id]);
+    const rated = rateOral(scores, g && g.work_max ? (100 * g.work_score) / g.work_max : null);
+    db.run(
+      "INSERT INTO oral_checks (id, assignment_id, student_id, turns, plan, step, status, rating, note, scores, started_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, 'done', ?, ?, ?, ?, ?)",
+      [randomUUID(), sysA.id, sub.student_id, JSON.stringify(turns), JSON.stringify(plan), plan.length, rated.rating, rated.note, JSON.stringify(scores), iso(t0), iso(t0 + 4 * 50_000)],
+    );
+  });
 
   return { teacher: 'teacher@demo.teachaid', students: ['ava@demo.teachaid', 'liam@demo.teachaid', 'maya@demo.teachaid'], password: DEMO_PASSWORD };
 }

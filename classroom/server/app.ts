@@ -7,6 +7,10 @@ import http from 'node:http';
 import path from 'node:path';
 import { Db } from '../../src/core/db/database';
 import type {
+  ChatAttachment,
+  OralCheckView,
+  OralTurn,
+  StudentTool,
   AiPolicy,
   Assignment,
   AssignmentInsights,
@@ -47,11 +51,12 @@ import type {
   MessageThreadSummary,
   MessageThreadView,
 } from '../shared';
-import { thinkingKey } from '../shared';
+import { STUDENT_TOOLS, thinkingKey } from '../shared';
 import { callModel, checkLeak, checkReply, classifyStudentMessage, judgeMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ReviewItem, type SchoolAi } from './ai';
 import { combine, gradeWork, scoreAiUse, type LoggedMessage, type WrittenGrader } from './grading';
 import { migrateClassroom } from './schema';
 import { checkVars, cleanVars, draw, fewerChoices, instantiate, seeded } from '../variants';
+import { cleanAttachment, demoVisualReply, describeAttachment, ORAL_DONE, ORAL_FOLLOW_UP, ORAL_INTRO, ORAL_PROMPT, planOral, rateOral, scoreExplanation, type OralPlanItem } from './tools';
 import { ADAPTIVE_LEVELS, atLevel, cleanRules, essayFeedback, findMisconceptions, isStyle, judgeReply, nextLevel, QUALITY_PROMPT, rewritesForStudent, ruleNudge, styled, TUTOR_STYLES, type EssayComment, type MisconceptionInput, type QualityItem, type TutorStyle } from './coach';
 import { cleanCategories, cleanRubric, DEFAULT_CATEGORIES, formatMark, isScale, parseCategories, rubricPoints, SCALE_LABELS, termMark, type TermItem } from './marks';
 import { cleanActivity, scoreThinking, similarAnswers, THINKING_SHARE, tooFast, writingReport, type Activity, type IntegrityItem } from './integrity';
@@ -96,10 +101,12 @@ type AssignmentRow = {
   show_thinking?: number;
   lockdown?: number;
   draws?: string;
+  oral_check?: number;
+  tools?: string;
 };
 type ClassRow = { id: string; school_id: string; teacher_id: string; name: string; subject: string; join_code: string; mark_categories?: string };
 type SessionRow = { id: string; student_id: string; class_id: string | null; assignment_id: string | null; policy: string; paused: number; started_at: string; last_active_at: string; kind: 'work' | 'review' };
-type MsgRow = { id: string; session_id: string; role: ChatMessage['role']; content: string; flags: string; draft: string | null; created_at: string };
+type MsgRow = { id: string; session_id: string; role: ChatMessage['role']; content: string; flags: string; draft: string | null; created_at: string; attachment?: string | null };
 
 interface Ctx {
   method: string;
@@ -333,6 +340,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
   };
   type Draw = { bankId: string; count: number };
   const drawsOf = (a: AssignmentRow): Draw[] => JSON.parse(a.draws || '[]') as Draw[];
+  const toolsOf = (a: AssignmentRow): StudentTool[] => STUDENT_TOOLS.filter((t) => (JSON.parse(a.tools || '[]') as string[]).includes(t));
   const bankById = (id: string) => db.get<{ id: string; school_id: string; owner_id: string; title: string; subject: string; questions: string; updated_at: string }>('SELECT * FROM question_banks WHERE id = ?', [id]);
   type AccRow = { student_id: string; class_id: string; extra_time_pct: number; extra_days: number; fewer_choices: number; tutor_extra: number; notes: string };
   /** The student's supports for a class: a class-specific entry wins over the all-classes one. */
@@ -383,6 +391,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
     publishAt: a.publish_at ?? null,
     showThinking: !!a.show_thinking,
     lockdown: !!a.lockdown,
+    oralCheck: !!a.oral_check,
+    tools: toolsOf(a),
     draws: drawsOf(a).map((d) => ({ ...d, title: bankById(d.bankId)?.title ?? 'Deleted bank' })),
     createdAt: a.created_at,
   });
@@ -435,7 +445,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       },
     };
   };
-  const toMsg = (m: MsgRow): ChatMessage => ({ id: m.id, role: m.role, content: m.content, flags: JSON.parse(m.flags) as Flag[], createdAt: m.created_at });
+  const toMsg = (m: MsgRow): ChatMessage => ({ id: m.id, role: m.role, content: m.content, flags: JSON.parse(m.flags) as Flag[], createdAt: m.created_at, attachment: m.attachment ? (JSON.parse(m.attachment) as ChatAttachment) : null });
   const gradeOf = (submissionId: string): GradeView | null => {
     const g = db.get<Row>('SELECT * FROM grades WHERE submission_id = ?', [submissionId]);
     if (!g) return null;
@@ -969,6 +979,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
     }
     if (body.showThinking !== undefined) out.show_thinking = body.showThinking ? 1 : 0;
     if (body.lockdown !== undefined) out.lockdown = body.lockdown ? 1 : 0;
+    if (body.oralCheck !== undefined) out.oral_check = body.oralCheck ? 1 : 0;
+    if (body.tools !== undefined) out.tools = JSON.stringify(STUDENT_TOOLS.filter((t) => Array.isArray(body.tools) && (body.tools as unknown[]).includes(t)));
     if (body.draws !== undefined)
       out.draws = JSON.stringify(
         (Array.isArray(body.draws) ? (body.draws as Row[]) : [])
@@ -1040,6 +1052,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (f.publish_at) db.run('UPDATE assignments SET publish_at = ? WHERE id = ?', [f.publish_at as string, aid]);
     if (f.show_thinking) db.run('UPDATE assignments SET show_thinking = 1 WHERE id = ?', [aid]);
     if (f.lockdown) db.run('UPDATE assignments SET lockdown = 1 WHERE id = ?', [aid]);
+    if (f.oral_check) db.run('UPDATE assignments SET oral_check = 1 WHERE id = ?', [aid]);
+    if (f.tools !== undefined) db.run('UPDATE assignments SET tools = ? WHERE id = ?', [f.tools as string, aid]);
     if (f.draws) db.run('UPDATE assignments SET draws = ? WHERE id = ?', [f.draws as string, aid]);
     if (c.body.publish === true && f.status !== 'template') publishAssignment(assignmentRow(aid), u.id);
     return { id: aid };
@@ -1706,12 +1720,21 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (!s) throw new HttpError(404, 'Chat not found.');
     return s;
   };
-  const insertMsg = (sessionId: string, role: ChatMessage['role'], content: string, flags: Flag[], draft: string | null): ChatMessage => {
+  const insertMsg = (sessionId: string, role: ChatMessage['role'], content: string, flags: Flag[], draft: string | null, attachment: ChatAttachment | null = null): ChatMessage => {
     const id = randomUUID();
     const t = now(opts);
-    db.run('INSERT INTO ai_messages (id, session_id, role, content, flags, draft, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [id, sessionId, role, content, JSON.stringify(flags), draft, t]);
+    db.run('INSERT INTO ai_messages (id, session_id, role, content, flags, draft, created_at, attachment) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+      id,
+      sessionId,
+      role,
+      content,
+      JSON.stringify(flags),
+      draft,
+      t,
+      attachment ? JSON.stringify(attachment) : null,
+    ]);
     db.run('UPDATE ai_sessions SET last_active_at = ? WHERE id = ?', [t, sessionId]);
-    return { id, role, content, flags, createdAt: t };
+    return { id, role, content, flags, createdAt: t, attachment };
   };
   route('GET', '/ai/sessions/:id', (c, [id]) => {
     const u = requireUser(c);
@@ -1736,7 +1759,15 @@ export function createClassroomServer(opts: ClassroomOptions) {
       if (sub?.submitted_at) throw new HttpError(409, 'This assignment is submitted, so the tutor is closed.');
     }
     if (s.paused) throw new HttpError(423, 'Your teacher has paused AI help for you. Keep working on your own for now.');
-    const content = str(c.body, 'content', { max: 4000 });
+    let attachment: ChatAttachment | null = null;
+    try {
+      attachment = cleanAttachment(c.body.attachment);
+    } catch (e) {
+      throw new HttpError(400, e instanceof Error ? e.message : String(e));
+    }
+    if (attachment && a && !toolsOf(a).includes(attachment.kind)) throw new HttpError(403, `Your teacher has turned the ${attachment.kind === 'graph' ? 'graphing calculator' : 'whiteboard'} off for this work.`);
+    const typed = str(c.body, 'content', { max: 4000, optional: !!attachment });
+    const content = typed.trim() || (attachment?.kind === 'graph' ? 'Here is my graph.' : attachment ? 'Here is my whiteboard.' : typed);
     const capHit = dailyCapReached(u);
     if (capHit) {
       const sm = insertMsg(s.id, 'student', content, [{ kind: 'cap_reached', note: 'Asked after reaching the school’s daily AI limit.' }], null);
@@ -1762,7 +1793,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       const judged = await judgeMessage(ai, content, questions).catch(() => null);
       if (judged) flags.push(judged);
     }
-    const sm = insertMsg(s.id, 'student', content, flags, draft);
+    const sm = insertMsg(s.id, 'student', content, flags, draft, attachment);
     const publishChat = () => {
       if (!k) return;
       publish(k.teacher_id, 'ai.message', { sessionId: s.id, classId: k.id });
@@ -1795,10 +1826,13 @@ export function createClassroomServer(opts: ClassroomOptions) {
       return { messages: [sm, am], remaining: Math.max(0, policy.maxMessages - used - 1) };
     }
     let reply: string;
-    const history = db
-      .all<MsgRow>("SELECT * FROM ai_messages WHERE session_id = ? AND role IN ('student', 'assistant') ORDER BY created_at, rowid", [s.id])
-      .slice(-30)
-      .map((m) => ({ role: m.role === 'student' ? ('user' as const) : ('assistant' as const), content: m.content }));
+    const rows = db.all<MsgRow>("SELECT * FROM ai_messages WHERE session_id = ? AND role IN ('student', 'assistant') ORDER BY created_at, rowid", [s.id]).slice(-30);
+    const history = rows.map((m, i) => {
+      const att = m.attachment ? (JSON.parse(m.attachment) as ChatAttachment) : null;
+      const text = att ? `${m.content}\n${describeAttachment(att)}` : m.content;
+      // Only the newest picture is sent, to keep each call small.
+      return { role: m.role === 'student' ? ('user' as const) : ('assistant' as const), content: text, images: att?.image && i === rows.length - 1 ? [att.image] : undefined };
+    });
     // Self-study "quiz me": a freshly generated question with new numbers. It is never an assigned question, so the
     // answer-leak check (built for free-form replies) doesn't apply to it.
     const practice = ai.provider === 'demo' && !a ? demoPractice(content, `${s.id}:${used}`) : null;
@@ -1808,7 +1842,12 @@ export function createClassroomServer(opts: ClassroomOptions) {
       return { messages: [sm, am], remaining: Math.max(0, policy.maxMessages - used - 1) };
     }
     try {
-      reply = ai.provider === 'demo' ? styled(policy.style, demoTutor(policy, content, flags), ruleNudge(policy.rules, content)) : await callModel(ai, { system: systemPrompt(policy), history });
+      reply =
+        ai.provider === 'demo'
+          ? attachment
+            ? demoVisualReply(attachment, content)
+            : styled(policy.style, demoTutor(policy, content, flags), ruleNudge(policy.rules, content))
+          : await callModel(ai, { system: systemPrompt(policy), history });
     } catch (e) {
       log(`AI error: ${e instanceof Error ? e.message : String(e)}`);
       const m = insertMsg(s.id, 'system', 'The AI tutor is not available right now. Please try again in a minute, or ask your teacher.', [], null);
@@ -4832,6 +4871,130 @@ export function createClassroomServer(opts: ClassroomOptions) {
       run.id,
     ]);
     return { right, answer: q.answer, explanation: q.explanation ?? '', moved: step.moved, run: runView(next) };
+  });
+
+  // ---------- round 10: Socratic oral check after turning in ----------
+  type OralRow = { id: string; assignment_id: string; student_id: string; turns: string; plan: string; step: number; status: 'open' | 'done'; rating: string | null; note: string | null; scores: string | null; started_at: string; finished_at: string | null };
+  const oralView = (r: OralRow, staff: boolean): OralCheckView => {
+    const base: OralCheckView = { id: r.id, assignmentId: r.assignment_id, studentId: r.student_id, status: r.status, turns: JSON.parse(r.turns) as OralTurn[], startedAt: r.started_at, finishedAt: r.finished_at };
+    if (!staff) return base;
+    const sub = db.get<{ id: string }>('SELECT id FROM submissions WHERE assignment_id = ? AND student_id = ?', [r.assignment_id, r.student_id]);
+    const g = sub ? gradeOf(sub.id) : null;
+    return {
+      ...base,
+      studentName: db.get<{ name: string }>('SELECT name FROM users WHERE id = ?', [r.student_id])?.name ?? '',
+      rating: (r.rating as OralCheckView['rating']) ?? null,
+      note: r.note,
+      scores: r.scores ? (JSON.parse(r.scores) as OralCheckView['scores']) : [],
+      workPercent: g && g.workMax ? (100 * g.workScore) / g.workMax : null,
+    };
+  };
+  route('GET', '/assignments/:id/oral-check', (c, [id]) => {
+    const u = requireStudent(c);
+    const r = db.get<OralRow>('SELECT * FROM oral_checks WHERE assignment_id = ? AND student_id = ?', [id!, u.id]);
+    return { check: r ? oralView(r, false) : null };
+  });
+  route('POST', '/assignments/:id/oral-check', (c, [id]) => {
+    const u = requireStudent(c);
+    const a = assignmentRow(id!);
+    if (!isAssigned(a.id, u.id)) throw new HttpError(404, 'Assignment not found.');
+    if (!a.oral_check) throw new HttpError(400, 'This assignment has no oral check.');
+    const existing = db.get<OralRow>('SELECT * FROM oral_checks WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
+    if (existing) return { check: oralView(existing, false) };
+    const sub = db.get<{ answers: string; submitted_at: string | null }>('SELECT answers, submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
+    if (!sub?.submitted_at) throw new HttpError(409, 'Turn in your work first. The oral check comes after.');
+    const plan = planOral(questionsOf(a, u.id), JSON.parse(sub.answers) as Record<string, string>);
+    if (!plan.length) throw new HttpError(400, 'There are no answers to talk about.');
+    const t = now(opts);
+    const turns: OralTurn[] = [
+      { role: 'tutor', text: ORAL_INTRO, at: t },
+      { role: 'tutor', text: plan[0]!.prompt, questionN: plan[0]!.n, at: t },
+    ];
+    db.run('INSERT INTO oral_checks (id, assignment_id, student_id, turns, plan, started_at) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), a.id, u.id, JSON.stringify(turns), JSON.stringify(plan), t]);
+    return { check: oralView(db.get<OralRow>('SELECT * FROM oral_checks WHERE assignment_id = ? AND student_id = ?', [a.id, u.id])!, false) };
+  });
+  route('POST', '/oral-checks/:id/answer', async (c, [id]) => {
+    const u = requireStudent(c);
+    const r = db.get<OralRow>('SELECT * FROM oral_checks WHERE id = ? AND student_id = ?', [id!, u.id]);
+    if (!r) throw new HttpError(404, 'Oral check not found.');
+    if (r.status === 'done') throw new HttpError(409, 'This oral check is finished.');
+    const text = str(c.body, 'text', { max: 3000 });
+    const spoken = c.body.spoken === true;
+    const plan = JSON.parse(r.plan) as OralPlanItem[];
+    const turns = JSON.parse(r.turns) as OralTurn[];
+    const item = plan[r.step]!;
+    const t = now(opts);
+    turns.push({ role: 'student', text, spoken, questionN: item.n, at: t });
+    let step = r.step;
+    const words = text.trim().split(/\s+/).length;
+    if (words < 12 && !item.followed) {
+      item.followed = true;
+      turns.push({ role: 'tutor', text: ORAL_FOLLOW_UP, questionN: item.n, at: t });
+    } else {
+      step++;
+      if (step < plan.length) turns.push({ role: 'tutor', text: plan[step]!.prompt, questionN: plan[step]!.n, at: t });
+    }
+    if (step < plan.length) {
+      db.run('UPDATE oral_checks SET turns = ?, plan = ?, step = ? WHERE id = ?', [JSON.stringify(turns), JSON.stringify(plan), step, r.id]);
+      return { check: oralView({ ...r, turns: JSON.stringify(turns), step }, false) };
+    }
+    // Finished: rate how well each answer was explained. The rating is only for the teacher.
+    turns.push({ role: 'tutor', text: ORAL_DONE, at: t });
+    const a = assignmentRow(r.assignment_id);
+    const qs = questionsOf(a, u.id);
+    const said = plan.map((p) => ({ n: p.n, text: turns.filter((x) => x.role === 'student' && x.questionN === p.n).map((x) => x.text).join(' '), q: qs.find((q) => q.id === p.questionId) }));
+    let scores = said.map((x) => ({ n: x.n, ...scoreExplanation(x.text, x.q) }));
+    const ai = schoolAi(u.school_id, 'oral check', a.class_id);
+    if (ai.provider !== 'demo') {
+      try {
+        const raw = await callModel(ai, {
+          system: ORAL_PROMPT,
+          history: [{ role: 'user', content: said.map((x) => `Question ${x.n}: ${x.q?.prompt ?? ''}\nStudent's explanation: ${x.text}`).join('\n\n') }],
+        });
+        const parsed = JSON.parse(raw.slice(raw.indexOf('['), raw.lastIndexOf(']') + 1)) as { n: number; score: number; reason: string }[];
+        scores = scores.map((s) => {
+          const p = parsed.find((x) => Number(x.n) === s.n);
+          return p ? { n: s.n, score: Math.max(0, Math.min(2, Math.round(Number(p.score)))), reason: String(p.reason ?? s.reason).slice(0, 200) } : s;
+        });
+      } catch (e) {
+        log(`oral check model error: ${String(e)}`);
+      }
+    }
+    const sub = db.get<{ id: string }>('SELECT id FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
+    const g = sub ? gradeOf(sub.id) : null;
+    const rated = rateOral(scores, g && g.workMax ? (100 * g.workScore) / g.workMax : null);
+    db.run("UPDATE oral_checks SET turns = ?, plan = ?, step = ?, status = 'done', rating = ?, note = ?, scores = ?, finished_at = ? WHERE id = ?", [
+      JSON.stringify(turns),
+      JSON.stringify(plan),
+      step,
+      rated.rating,
+      rated.note,
+      JSON.stringify(scores),
+      t,
+      r.id,
+    ]);
+    const k = classFor(a.class_id);
+    publish(k.teacher_id, 'oral', { assignmentId: a.id, studentId: u.id });
+    if (rated.mismatch)
+      notifyOnce(k.teacher_id, {
+        kind: 'integrity',
+        title: `${u.name} couldn't explain their answers on ${a.title}`,
+        body: rated.note,
+        link: `work/${a.id}/${u.id}`,
+        key: `oral:${a.id}:${u.id}`,
+      });
+    return { check: oralView(db.get<OralRow>('SELECT * FROM oral_checks WHERE id = ?', [r.id])!, false) };
+  });
+  route('GET', '/assignments/:id/oral-checks', (c, [id]) => {
+    const u = requireStaff(c);
+    const a = assignmentRow(id!);
+    teacherClass(u, a.class_id);
+    return db.all<OralRow>('SELECT * FROM oral_checks WHERE assignment_id = ? ORDER BY started_at', [a.id]).map((r) => oralView(r, true));
+  });
+  route('GET', '/assignments/:id/students/:sid/oral-check', (c, [id, sid]) => {
+    const { a } = workTarget(c, id!, sid!);
+    const r = db.get<OralRow>('SELECT * FROM oral_checks WHERE assignment_id = ? AND student_id = ?', [a.id, sid!]);
+    return { check: r ? oralView(r, true) : null };
   });
 
   // Co-teachers and substitutes.

@@ -218,7 +218,46 @@ export interface Assignment {
   lockdown: boolean;
   /** Questions each student gets at random from question banks, on top of the fixed ones. */
   draws: { bankId: string; count: number; title?: string }[];
+  /** After turning in, students explain their answers out loud (or typed) to the tutor; the teacher gets a note on their understanding. */
+  oralCheck: boolean;
+  /** Tools students can open while working. */
+  tools: StudentTool[];
   createdAt: string;
+}
+export type StudentTool = 'whiteboard' | 'graph' | 'equation';
+export const STUDENT_TOOLS: StudentTool[] = ['whiteboard', 'graph', 'equation'];
+
+/** Something a student shows the tutor: a whiteboard sketch or a graph. */
+export interface ChatAttachment {
+  kind: 'whiteboard' | 'graph';
+  /** A PNG or JPEG data URL. */
+  image?: string;
+  /** Graphed expressions, like "y = 2x + 1". */
+  exprs?: string[];
+  strokes?: number;
+}
+
+export interface OralTurn {
+  role: 'tutor' | 'student';
+  text: string;
+  spoken?: boolean;
+  questionN?: number;
+  at: string;
+}
+export interface OralCheckView {
+  id: string;
+  assignmentId: string;
+  studentId: string;
+  studentName?: string;
+  status: 'open' | 'done';
+  turns: OralTurn[];
+  /** Teacher only. */
+  rating?: 'strong' | 'partial' | 'weak' | null;
+  note?: string | null;
+  scores?: { n: number; score: number; reason: string }[];
+  workPercent?: number | null;
+  startedAt: string;
+  finishedAt: string | null;
 }
 
 /** What a student sees: no answers. */
@@ -255,6 +294,7 @@ export interface ChatMessage {
   content: string;
   flags: Flag[];
   createdAt: string;
+  attachment?: ChatAttachment | null;
 }
 
 export interface AiCriterion {

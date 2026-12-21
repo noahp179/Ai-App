@@ -6,6 +6,7 @@ import { ChatLog } from './Chat';
 import { PhotoWork } from './StudyTools';
 import { RubricGrader } from './Marks';
 import { DraftReplay } from './Tutoring';
+import { OralCheckTeacherCard } from './Tools';
 import { describeAcc, FocusCard, useClassAccommodations } from './Supports';
 
 interface WorkView {
@@ -114,6 +115,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
         </div>
         {saved && <div className="alert">{saved}</div>}
         {x.lockdown && sub && <FocusCard assignmentId={x.id} studentId={data.student.id} />}
+        {x.oralCheck && sub?.submittedAt && <OralCheckTeacherCard assignmentId={x.id} studentId={data.student.id} />}
         <Err msg={a.error ?? error} />
 
         {g && !data.target.excused && (

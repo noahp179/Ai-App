@@ -682,3 +682,54 @@ svg.trend { width: 100%; height: auto; margin: var(--space-2) 0; }
 .dot.bad { background: #dc2626; }
 .result.good { border-color: #bbf7d0; background: #f0fdf4; }
 .result.bad { border-color: #fecaca; background: #fef2f2; }
+
+/* ---------- round 10: voice, tools, equation preview, oral check ---------- */
+.tutor-form { display: flex; gap: var(--space-2); align-items: center; }
+.tutor-form input { flex: 1; min-width: 0; }
+.mic { display: inline-flex; align-items: center; gap: 8px; }
+.mic.icon { width: var(--control); padding: 0; justify-content: center; flex: none; }
+.mic-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 3px var(--bad-soft); flex: none; }
+.mic.on { border-color: var(--bad); background: var(--bad-soft); }
+.mic.on .mic-dot { animation: mic-pulse 1s ease-in-out infinite; }
+@keyframes mic-pulse { 50% { box-shadow: 0 0 0 7px var(--bad-soft); } }
+.msg-attach { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+.msg-attach img { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); background: #fff; }
+.tools-card { display: flex; flex-direction: column; gap: var(--space-3); }
+.tools-card .tabs { margin: 0; }
+.board, .graph-tool, .equation-tool { display: flex; flex-direction: column; gap: var(--space-2); }
+.board-canvas, .graph-canvas { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px; touch-action: none; background: #fff; }
+.board-canvas { cursor: crosshair; }
+.board-tools .row, .graph-tool .row { gap: 6px; }
+.swatch { width: 26px; height: 26px; min-height: 0; padding: 0; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--line); }
+.swatch.on { box-shadow: 0 0 0 2px var(--accent); }
+.small-btn { height: 30px; min-height: 0; padding: 0 10px; font-size: 13px; }
+.small-btn.on { border-color: var(--accent); background: var(--accent-soft); }
+.graph-exprs { display: flex; flex-direction: column; gap: 6px; }
+.graph-expr { display: flex; align-items: center; gap: 8px; }
+.graph-expr input { flex: 1; }
+.line-key { width: 14px; height: 4px; border-radius: 2px; flex: none; }
+.bad-text { color: var(--bad); }
+.math-view { font-family: 'Cambria Math', 'STIX Two Math', Georgia, serif; font-size: 1.08em; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 1px; }
+.math-view sup { font-size: 0.7em; line-height: 0; position: relative; top: -0.15em; }
+.m-frac { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; margin: 0 2px; }
+.m-num { padding: 0 3px 1px; border-bottom: 1.5px solid currentColor; display: inline-flex; align-items: center; }
+.m-den { padding: 1px 3px 0; display: inline-flex; align-items: center; }
+.m-root { display: inline-flex; align-items: stretch; }
+.m-radical { font-size: 1.1em; }
+.m-radicand { border-top: 1.5px solid currentColor; padding: 0 2px; display: inline-flex; align-items: center; }
+.math-preview { margin-top: 6px; display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: #f8fafc; border: 1px dashed var(--line); border-radius: 8px; }
+.equation-out { min-height: 64px; display: flex; align-items: center; justify-content: center; font-size: 1.5em; background: #f8fafc; border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.tool-toggles { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
+.oral { display: flex; flex-direction: column; gap: var(--space-3); }
+.oral-turns { display: flex; flex-direction: column; gap: var(--space-2); }
+.oral-turns .msg { max-width: 85%; }
+.oral-turns .msg.student { align-self: flex-end; }
+.oral-answer { display: flex; flex-direction: column; gap: var(--space-2); }
+.oral-scores { display: flex; flex-direction: column; gap: 6px; }
+.oral-score { display: flex; gap: 10px; align-items: baseline; }
+.score-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; position: relative; top: 1px; }
+.score-dot.s2 { background: var(--good); }
+.score-dot.s1 { background: var(--warn); }
+.score-dot.s0 { background: var(--bad); }
+.oral-groups { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.oral-group { display: grid; grid-template-columns: 200px 1fr; gap: 12px; align-items: baseline; }

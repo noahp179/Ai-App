@@ -7,6 +7,7 @@ import { StudentMap } from './Learning';
 import { Stream } from './Stream';
 import { insertAt, MathKeys, PhotoWork } from './StudyTools';
 import { EssayCoach } from './Tutoring';
+import { MathPreview, OralCheckCard, StudentToolsCard } from './Tools';
 import { GroupsTab } from './Study';
 
 interface WorkItem {
@@ -221,6 +222,7 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   const released = graded && (!data.reviewOpensAt || Date.parse(data.reviewOpensAt) <= Date.now());
   const showTutor = (data.aiMode !== 'off' && started) || graded;
   const locked = data.lockdown && started && !submitted;
+  const hasEq = (data.tools ?? []).includes('equation');
 
   return (
     <div className={showTutor ? 'page work-layout' : 'page'}>
@@ -258,6 +260,7 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
         ) : (
           <>
             {left !== null && !submitted && <div className={left < 120_000 ? 'alert bad' : 'alert'}>Time left: {Math.floor(left / 60000)}:{String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}</div>}
+            {submitted && data.oralCheck && <OralCheckCard assignmentId={assignmentId} />}
             {submitted && <GradeCard grade={data.grade} questions={data.questions} />}
             {data.questions.map((q, i) => {
               const result = data.grade?.workDetail.find((r) => r.questionId === q.id);
@@ -302,12 +305,14 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
                       />
                     </div>
                   )}
-                  {!submitted && focus?.qid === q.id && q.type !== 'mc' && <MathKeys onKey={typeSymbol} />}
+                  {!submitted && hasEq && q.type !== 'mc' && q.type !== 'long' && <MathPreview text={answers[q.id] ?? ''} />}
+                  {!submitted && hasEq && focus?.qid === q.id && q.type !== 'mc' && <MathKeys onKey={typeSymbol} />}
                   {q.type !== 'mc' && <PhotoWork assignmentId={assignmentId} questionId={q.id} photos={photos} editable={!submitted} onChange={setPhotos} />}
                   {result && submitted && <div className="muted small">{result.note}</div>}
                 </div>
               );
             })}
+            {!submitted && <StudentToolsCard tools={data.tools} tutorOn={showTutor && !released && !graded} />}
             {data.aiMode !== 'off' && (
               <div className="card">
                 <strong>Reflection</strong>

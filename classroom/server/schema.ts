@@ -477,6 +477,31 @@ export function migrateClassroom(db: Db): void {
       db.userVersion = 13;
     });
   }
+  if (db.userVersion < 14) {
+    db.tx(() => {
+      db.exec(`
+        ALTER TABLE assignments ADD COLUMN oral_check INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE assignments ADD COLUMN tools TEXT NOT NULL DEFAULT '["whiteboard","graph","equation"]';
+        ALTER TABLE ai_messages ADD COLUMN attachment TEXT;
+        CREATE TABLE oral_checks (
+          id TEXT PRIMARY KEY,
+          assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          turns TEXT NOT NULL DEFAULT '[]',
+          plan TEXT NOT NULL DEFAULT '[]',
+          step INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'open',
+          rating TEXT,
+          note TEXT,
+          scores TEXT,
+          started_at TEXT NOT NULL,
+          finished_at TEXT,
+          UNIQUE (assignment_id, student_id)
+        );
+      `);
+      db.userVersion = 14;
+    });
+  }
 }
 
 function migrateV1(db: Db): void {
