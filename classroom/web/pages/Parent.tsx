@@ -1,3 +1,4 @@
+import { AiPolicyPage, AnnouncementsBar, InterviewsParentPage, LanguagePicker, ParentFormsPage, PayPage } from './Community';
 import { StudentPortfolioCard } from './Growth';
 import { useState } from 'react';
 import type { ChildSummary, DigestView, Me } from '../../shared';
@@ -25,6 +26,10 @@ export function ParentShell({ me }: { me: Me }) {
   let page;
   if (section === 'notifications') page = <NotificationsPage />;
   else if (section === 'messages') page = <div className="page"><MessagesPage threadId={id} me={me} /></div>;
+  else if (section === 'interviews') page = <InterviewsParentPage />;
+  else if (section === 'forms') page = <ParentFormsPage />;
+  else if (section === 'pay' && id) page = <PayPage paymentId={id} />;
+  else if (section === 'ai-policy') page = <AiPolicyPage />;
   else if (section === 'report-card' && id && sub) page = <ReportCardPage termId={id} studentId={sub} />;
   else if (section === 'parent' && id && sub === 'digest') page = <DigestPage studentId={id} name={kids.data?.find((k) => k.id === id)?.name ?? ''} />;
   else if (section === 'parent' && id) page = <ChildPage child={kids.data?.find((k) => k.id === id) ?? null} error={kids.error} />;
@@ -47,6 +52,15 @@ export function ParentShell({ me }: { me: Me }) {
           <a href="#/messages" className={section === 'messages' ? 'nav active' : 'nav'}>
             Messages
             {unreadMsgs > 0 && <span className="nav-count">{unreadMsgs}</span>}
+          </a>
+          <a href="#/interviews" className={section === 'interviews' ? 'nav active' : 'nav'}>
+            Interviews
+          </a>
+          <a href="#/forms" className={section === 'forms' || section === 'pay' ? 'nav active' : 'nav'}>
+            Forms and fees
+          </a>
+          <a href="#/ai-policy" className={section === 'ai-policy' ? 'nav active' : 'nav'}>
+            AI rules
           </a>
           <div className="nav-head">Your children</div>
           {(kids.data ?? []).map((k) => (
@@ -85,6 +99,7 @@ function ParentHome({ me, kids, error, reload }: { me: Me; kids: ChildSummary[] 
       <h1>Hi, {me.name.split(' ')[0]}</h1>
       <p className="muted">You can see grades, due dates and a weekly summary for each child. Their AI tutor chats stay between them and their teachers.</p>
       <Err msg={error} />
+      <AnnouncementsBar />
       {kids && kids.length === 0 && <Empty>No children linked yet. Ask your child for a parent code from My progress, then add it below.</Empty>}
       {(kids ?? []).map((k) => (
         <ChildCard key={k.id} child={k} />
@@ -270,7 +285,8 @@ const shiftWeek = (weekOf: string, days: number) => {
 
 function DigestPage({ studentId, name }: { studentId: string; name: string }) {
   const [week, setWeek] = useState<string | null>(null);
-  const { data, error } = useLoad<DigestView>(`/parent/digest/${studentId}${week ? `?week=${week}` : ''}`);
+  const [n, setN] = useState(0);
+  const { data, error } = useLoad<DigestView & { language?: string; translatedBy?: string }>(`/parent/digest/${studentId}${week ? `?week=${week}` : ''}`, [n]);
   return (
     <div className="page">
       <div className="row between">
@@ -284,10 +300,15 @@ function DigestPage({ studentId, name }: { studentId: string; name: string }) {
           </div>
         )}
       </div>
-      <p className="muted">This is the summary that arrives every Friday afternoon, as it would look in your email.</p>
+      <div className="row between">
+        <p className="muted no-margin">This is the summary that arrives every Friday afternoon, as it would look in your email.</p>
+        <LanguagePicker onChange={() => setN((x) => x + 1)} />
+      </div>
+      {data?.translatedBy === 'built-in' && <p className="muted small">Translated automatically. Teacher comments stay as the teacher wrote them unless the school has an AI key.</p>}
+      {data?.translatedBy === 'ai' && <p className="muted small">Translated automatically by the school's AI.</p>}
       <Err msg={error} />
       {data && (
-        <div className="card email-preview">
+        <div className="card email-preview" dir={data.language === 'ar' || data.language === 'ur' ? 'rtl' : undefined}>
           <div className="email-head">
             <div>
               <span className="muted small">From</span> TeachAID

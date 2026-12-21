@@ -1,3 +1,4 @@
+import { AiPolicyBuilder, PaymentSettings, SyncTab } from './Community';
 import { CounsellorSetting } from './Growth';
 import { useEffect, useState } from 'react';
 import type { AiUsageView, SchoolOverview } from '../../shared';
@@ -19,7 +20,7 @@ interface School {
 
 export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; tab: string; extra?: string; meId: string }) {
   if (!isAdmin) return <SettingsPage />;
-  const t = ['overview', 'attendance', 'messages', 'ai-usage', 'quality', 'sign-in', 'settings'].includes(tab) ? tab : 'overview';
+  const t = ['overview', 'attendance', 'messages', 'ai-usage', 'ai-policy', 'quality', 'sync', 'sign-in', 'settings'].includes(tab) ? tab : 'overview';
   return (
     <div className="page">
       <h1>School</h1>
@@ -31,7 +32,9 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
           { id: 'attendance', label: 'Attendance' },
           { id: 'messages', label: 'Message log' },
           { id: 'ai-usage', label: 'AI usage and budget' },
+          { id: 'ai-policy', label: 'AI policy' },
           { id: 'quality', label: 'Tutor quality' },
+          { id: 'sync', label: 'Class list sync' },
           { id: 'sign-in', label: 'Sign-in' },
           { id: 'settings', label: 'Settings and AI' },
         ]}
@@ -41,12 +44,15 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
       {t === 'messages' && <MessagesPage threadId={extra} me={{ id: meId }} admin />}
       {t === 'ai-usage' && <AiUsageTab />}
       {t === 'quality' && <QualityTab />}
+      {t === 'ai-policy' && <AiPolicyBuilder />}
+      {t === 'sync' && <SyncTab />}
       {t === 'sign-in' && <SignInTab />}
       {t === 'settings' && (
         <>
           <SettingsPage embedded />
           <MarksSettings />
           <CounsellorSetting />
+          <PaymentSettings />
         </>
       )}
     </div>

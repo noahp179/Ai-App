@@ -1604,3 +1604,123 @@ describe('students: exam prep, practice tests, flashcards, goals, challenges, pe
     await expect(call('GET', '/counsellor/checkins', t2)).rejects.toThrow(/counsellor/);
   });
 });
+
+describe('parents, schools and districts: interviews, forms and fees, languages, announcements, AI policy, guides, district dashboard, class list sync', () => {
+  const linkParent = async (studentTok: string, email: string) => {
+    const { code } = (await call('POST', '/me/parent-code', studentTok)) as { code: string };
+    return ((await call('POST', '/signup/parent', null, { code, name: 'Dana Parent', email, password: 'password1' })) as { token: string }).token;
+  };
+
+  it('lets a teacher offer interview times and a parent book and cancel one', async () => {
+    const { t, s1 } = await setup();
+    const p = await linkParent(s1, 'dana@x.test');
+    const ava = ((await call('GET', '/me', s1)) as { id: string }).id;
+    const made = (await call('POST', '/interviews/slots', t, { date: '2026-12-23', from: '16:00', to: '17:00', minutes: 10, location: 'Room 204' })) as { made: number };
+    expect(made.made).toBe(6);
+    await expect(call('POST', '/interviews/slots', t, { date: '2026-12-23', from: '16:00', to: '17:00', minutes: 10 })).rejects.toThrow(/already exist/);
+    const view = (await call('GET', '/parent/interviews', p)) as { teachers: { teacherName: string; open: { id: string; startsAt: string }[] }[] };
+    expect(view.teachers[0]!.open).toHaveLength(6);
+    const first = view.teachers[0]!.open[0]!;
+    await call('POST', `/interviews/slots/${first.id}/book`, p, { studentId: ava, note: 'Questions about the lab' });
+    await expect(call('POST', `/interviews/slots/${view.teachers[0]!.open[1]!.id}/book`, p, { studentId: ava })).rejects.toThrow(/already have a time/);
+    const mine = (await call('GET', '/interviews/mine', t)) as { booked: boolean; parentName: string; studentName: string }[];
+    expect(mine.filter((x) => x.booked)).toEqual([expect.objectContaining({ parentName: 'Dana Parent', studentName: 'Ava' })]);
+    await call('POST', `/interviews/slots/${first.id}/cancel`, p);
+    expect(((await call('GET', '/parent/interviews', p)) as { bookings: unknown[] }).bookings).toHaveLength(0);
+    expect(await call('GET', `/students/${ava}/portfolio`, p)).toEqual([]);
+  });
+
+  it('sends a permission form with a fee, takes signatures and a demo payment, and counts them', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    const p = await linkParent(s1, 'dana@x.test');
+    const ava = ((await call('GET', '/me', s1)) as { id: string }).id;
+    const f = (await call('POST', '/forms', t, { title: 'Science Centre trip', body: 'Bus leaves at 9.', fee: 15, classIds: [classId], dueAt: '2026-12-22T21:00:00Z' })) as { id: string; counts: { students: number } };
+    expect(f.counts.students).toBe(2);
+    const list = (await call('GET', '/parent/forms', p)) as { formId: string; done: boolean; feeCents: number }[];
+    expect(list).toEqual([expect.objectContaining({ formId: f.id, done: false, feeCents: 1500 })]);
+    await expect(call('POST', `/forms/${f.id}/pay`, p, { studentId: ava })).rejects.toThrow(/Sign the form/);
+    await expect(call('POST', `/forms/${f.id}/respond`, p, { studentId: ava, answer: 'yes', signedName: 'D' })).rejects.toThrow(/full name/);
+    await call('POST', `/forms/${f.id}/respond`, p, { studentId: ava, answer: 'yes', signedName: 'Dana Parent' });
+    const pay = (await call('POST', `/forms/${f.id}/pay`, p, { studentId: ava })) as { paymentId: string; url: string };
+    expect(pay.url).toBe(`#/pay/${pay.paymentId}`);
+    await call('POST', `/payments/${pay.paymentId}/demo-confirm`, p);
+    expect(((await call('GET', `/payments/${pay.paymentId}`, p)) as { status: string }).status).toBe('paid');
+    const detail = (await call('GET', `/forms/${f.id}`, t)) as { counts: { yes: number; paid: number; waiting: number; collectedCents: number } };
+    expect(detail.counts).toEqual(expect.objectContaining({ yes: 1, paid: 1, waiting: 1, collectedCents: 1500 }));
+    // Another teacher can't send to a class that isn't theirs, and students can't see forms.
+    const klass = (await call('GET', '/school', t)) as { teacherCode: string };
+    const t2 = ((await call('POST', '/signup/teacher', null, { teacherCode: klass.teacherCode, name: 'Mr. B', email: 'b@x.test', password: 'password1' })) as { token: string }).token;
+    await expect(call('POST', '/forms', t2, { title: 'x', classIds: [classId] })).rejects.toThrow(/own classes/);
+    await expect(call('GET', '/forms', s2)).rejects.toThrow();
+  });
+
+  it('translates the weekly summary into the parent’s language', async () => {
+    const { s1 } = await setup();
+    const p = await linkParent(s1, 'dana@x.test');
+    const ava = ((await call('GET', '/me', s1)) as { id: string }).id;
+    const langs = (await call('GET', '/parent/language', p)) as { languages: { code: string; available: boolean }[] };
+    expect(langs.languages.find((l) => l.code === 'fr')?.available).toBe(true);
+    expect(langs.languages.find((l) => l.code === 'pa')?.available).toBe(false);
+    await call('PUT', '/parent/language', p, { language: 'fr' });
+    const d = (await call('GET', `/parent/digest/${ava}`, p)) as { subject: string; headline: string; translatedBy: string };
+    expect(d.translatedBy).toBe('built-in');
+    expect(d.subject).toMatch(/La semaine de Ava/);
+    const en = (await call('GET', `/parent/digest/${ava}?lang=en`, p)) as { subject: string };
+    expect(en.subject).toMatch(/Ava's week/);
+  });
+
+  it('targets announcements by audience and class, and builds the school AI policy', async () => {
+    const { t, classId, s1 } = await setup();
+    const p = await linkParent(s1, 'dana@x.test');
+    const { id: other } = (await call('POST', '/classes', t, { name: 'Chem 11', subject: 'Science' })) as { id: string };
+    await call('POST', '/announcements', t, { title: 'Picture day Thursday', audience: 'all', pinned: true });
+    await call('POST', '/announcements', t, { title: 'Chem lab coats', audience: 'students', classIds: [other] });
+    await call('POST', '/announcements', t, { title: 'Grade 10 parent night', audience: 'parents', grades: [10] });
+    const ava = ((await call('GET', '/announcements', s1)) as { title: string }[]).map((a) => a.title);
+    expect(ava).toEqual(['Picture day Thursday']);
+    const dana = ((await call('GET', '/announcements', p)) as { title: string }[]).map((a) => a.title);
+    expect(dana).toEqual(['Picture day Thursday']);
+    await call('PUT', `/classes/${classId}/sis-code`, t, { code: 'x' });
+    const { id: g10 } = (await call('POST', '/classes', t, { name: 'English 10', subject: 'English' })) as { id: string };
+    const g10Class = (await call('GET', `/classes/${g10}`, t)) as { joinCode: string };
+    await call('POST', '/classes/join', s1, { joinCode: g10Class.joinCode });
+    expect(((await call('GET', '/announcements', p)) as { title: string }[]).map((a) => a.title)).toContain('Grade 10 parent night');
+    // AI policy
+    const pol = (await call('PUT', '/school/ai-policy', t, { policy: { mode: 'tutor', maxMessages: 40, aiWeight: 25, blockedTopics: 'essays, cheating', selfStudy: false, notes: 'Cite AI help.' } })) as { text: string; policy: { mode: string } };
+    expect(pol.policy.mode).toBe('tutor');
+    expect(pol.text).toMatch(/25% of each assignment/);
+    expect(pol.text).toMatch(/Cite AI help/);
+    await expect(call('POST', '/ai/sessions', s1, { classId })).rejects.toThrow(/turned off/);
+    expect(((await call('GET', '/guides', t)) as unknown[]).length).toBeGreaterThan(5);
+    await expect(call('GET', '/guides', s1)).rejects.toThrow();
+  });
+
+  it('previews and applies a class list sync from the school system', async () => {
+    const { t, classId } = await setup();
+    await call('PUT', `/classes/${classId}/sis-code`, t, { code: 'sbi3u-01' });
+    const csv = ['class_code,class_name,teacher_email,student_email,first_name,last_name', 'SBI3U-01,Bio,t@x.test,ava@x.test,Ava,Chen', 'SBI3U-01,Bio,t@x.test,new@x.test,Nia,Lopez', 'MPM2D-02,Math,t@x.test,ava@x.test,Ava,Chen', 'SBI3U-01,Bio,t@x.test,bad-email,No,Email'].join('\n');
+    await call('PUT', '/school/sync', t, { kind: 'paste', csv, auto: false });
+    const pre = (await call('POST', '/school/sync/run', t, { apply: false })) as { summary: Record<string, number> };
+    expect(pre.summary).toEqual(expect.objectContaining({ created: 1, added: 1, removed: 1, unknown: 1, errors: 1 }));
+    const before = (await call('GET', `/classes/${classId}/students`, t).catch(() => null)) as unknown;
+    void before;
+    await call('POST', '/school/sync/run', t, { apply: true });
+    const cfg = (await call('GET', '/school/sync', t)) as { classes: { sisCode: string; students: number }[]; runs: { applied: boolean }[] };
+    expect(cfg.classes.find((k) => k.sisCode === 'SBI3U-01')?.students).toBe(2);
+    expect(cfg.runs.map((r) => r.applied)).toEqual([true, false]);
+  });
+
+  it('shows the district dashboard only to district staff', async () => {
+    const { t } = await setup();
+    await expect(call('GET', '/district', t)).rejects.toThrow(/district/);
+    const me = (await call('GET', '/me', t)) as { id: string; schoolId: string };
+    srv.db.run("INSERT INTO districts (id, name, created_at) VALUES ('d1', 'Test District', '2026-01-01')");
+    srv.db.run("UPDATE schools SET district_id = 'd1' WHERE id = ?", [me.schoolId]);
+    srv.db.run("INSERT INTO district_admins (user_id, district_id) VALUES (?, 'd1')", [me.id]);
+    const d = (await call('GET', '/district', t)) as { district: { name: string }; schools: { name: string; students: number; days: number[] }[] };
+    expect(d.district.name).toBe('Test District');
+    expect(d.schools[0]).toEqual(expect.objectContaining({ name: 'Test High', students: 2 }));
+    expect(d.schools[0]!.days).toHaveLength(14);
+    expect(((await call('GET', '/me', t)) as { isDistrict: boolean }).isDistrict).toBe(true);
+  });
+});

@@ -151,6 +151,8 @@ export interface Me {
   schoolName: string;
   /** True for the staff member the school chose to read student check-ins. */
   isCounsellor?: boolean;
+  /** Can open the district dashboard. */
+  isDistrict?: boolean;
 }
 
 export interface ClassSummary {

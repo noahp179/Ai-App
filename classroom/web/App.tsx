@@ -22,6 +22,7 @@ import { TodayCard } from './pages/Daily';
 import { BanksPage } from './pages/Banks';
 import { MessagesPage, useUnreadMessages } from './pages/Messages';
 import { AdaptiveListPage, AdaptivePage } from './pages/Tutoring';
+import { AiPolicyPage, AnnouncementsBar, AnnouncementsPage, DistrictPage, FormsPage, GuidesPage, InterviewsTeacherPage } from './pages/Community';
 import { CheckinsPage, GoalsCard, MoodCheckInCard, StudyHubPage } from './pages/Growth';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
 
@@ -106,6 +107,12 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'study' && !staff) page = <StudyHubPage tab={id ?? 'prep'} />;
   else if (section === 'peer-review' && !staff) page = <StudyHubPage tab="peer" />;
   else if (section === 'checkins' && me.isCounsellor) page = <CheckinsPage />;
+  else if (section === 'announcements' && staff) page = <AnnouncementsPage me={me} />;
+  else if (section === 'interviews' && staff) page = <InterviewsTeacherPage />;
+  else if (section === 'forms' && staff) page = <FormsPage me={me} formId={id} />;
+  else if (section === 'guides' && staff) page = <GuidesPage guideId={id} />;
+  else if (section === 'district' && me.isDistrict) page = <DistrictPage />;
+  else if (section === 'ai-policy') page = <AiPolicyPage />;
   else if (section === 'calendar') page = <CalendarPage me={me} />;
   else if (section === 'notifications') page = <NotificationsPage />;
   else if (section === 'messages') page = <div className="page"><MessagesPage threadId={id} me={me} /></div>;
@@ -156,10 +163,23 @@ function Shell({ me }: { me: Me }) {
               <a href="#/study" className={section === 'study' || section === 'peer-review' ? 'nav active' : 'nav'}>
                 Study hub
               </a>
+              <a href="#/ai-policy" className={section === 'ai-policy' ? 'nav active' : 'nav'}>
+                AI rules
+              </a>
             </>
           )}
           {staff && (
             <>
+              <div className="nav-head">Community</div>
+              <a href="#/announcements" className={section === 'announcements' ? 'nav active' : 'nav'}>
+                Announcements
+              </a>
+              <a href="#/interviews" className={section === 'interviews' ? 'nav active' : 'nav'}>
+                Interviews
+              </a>
+              <a href="#/forms" className={section === 'forms' ? 'nav active' : 'nav'}>
+                Forms and fees
+              </a>
               <div className="nav-head">School</div>
               <a href="#/library" className={section === 'library' ? 'nav active' : 'nav'}>
                 Library
@@ -173,6 +193,14 @@ function Shell({ me }: { me: Me }) {
               {me.isCounsellor && (
                 <a href="#/checkins" className={section === 'checkins' ? 'nav active' : 'nav'}>
                   Check-ins
+                </a>
+              )}
+              <a href="#/guides" className={section === 'guides' ? 'nav active' : 'nav'}>
+                Staff guides
+              </a>
+              {me.isDistrict && (
+                <a href="#/district" className={section === 'district' ? 'nav active' : 'nav'}>
+                  District
                 </a>
               )}
               <a href="#/school" className={section === 'school' ? 'nav active' : 'nav'}>
@@ -229,6 +257,7 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
     return (
       <>
         <div className="page no-bottom">
+          <AnnouncementsBar />
           <TodayCard staff />
         </div>
         <TeacherDashboard me={me} />
@@ -251,6 +280,7 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
     <div className="page">
       <h1>Hi, {me.name.split(' ')[0]}</h1>
       <Err msg={error} />
+      <AnnouncementsBar />
       {!staff && <TodayCard staff={false} />}
       {!staff && <MoodCheckInCard />}
       {!staff && (

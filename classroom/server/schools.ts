@@ -11,7 +11,7 @@ export interface RosterRow {
 }
 
 /** Splits one CSV line, honouring quoted fields ("Smith, Jo"). */
-function splitCsv(line: string): string[] {
+export function splitCsv(line: string): string[] {
   const out: string[] = [];
   let cur = '';
   let q = false;

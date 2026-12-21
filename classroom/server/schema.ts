@@ -596,6 +596,110 @@ export function migrateClassroom(db: Db): void {
       db.userVersion = 15;
     });
   }
+  if (db.userVersion < 16) {
+    db.tx(() => {
+      db.exec(`
+        CREATE TABLE districts (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL);
+        CREATE TABLE district_admins (
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          district_id TEXT NOT NULL REFERENCES districts(id) ON DELETE CASCADE,
+          PRIMARY KEY (user_id, district_id)
+        );
+        ALTER TABLE schools ADD COLUMN district_id TEXT REFERENCES districts(id) ON DELETE SET NULL;
+        ALTER TABLE schools ADD COLUMN ai_policy TEXT NOT NULL DEFAULT '';
+        ALTER TABLE schools ADD COLUMN pay_provider TEXT NOT NULL DEFAULT 'demo';
+        ALTER TABLE schools ADD COLUMN pay_key TEXT NOT NULL DEFAULT '';
+        ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT 'en';
+        ALTER TABLE classes ADD COLUMN grade INTEGER;
+        ALTER TABLE classes ADD COLUMN sis_code TEXT NOT NULL DEFAULT '';
+        CREATE TABLE interview_slots (
+          id TEXT PRIMARY KEY,
+          school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+          teacher_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          starts_at TEXT NOT NULL,
+          minutes INTEGER NOT NULL,
+          location TEXT NOT NULL DEFAULT '',
+          parent_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+          student_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+          note TEXT NOT NULL DEFAULT '',
+          booked_at TEXT,
+          created_at TEXT NOT NULL,
+          UNIQUE (teacher_id, starts_at)
+        );
+        CREATE TABLE forms (
+          id TEXT PRIMARY KEY,
+          school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+          author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL DEFAULT '',
+          needs_consent INTEGER NOT NULL DEFAULT 1,
+          fee_cents INTEGER NOT NULL DEFAULT 0,
+          due_at TEXT,
+          class_ids TEXT NOT NULL DEFAULT '[]',
+          grades TEXT NOT NULL DEFAULT '[]',
+          closed INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE form_responses (
+          form_id TEXT NOT NULL REFERENCES forms(id) ON DELETE CASCADE,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          parent_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          answer TEXT NOT NULL,
+          signed_name TEXT NOT NULL,
+          responded_at TEXT NOT NULL,
+          PRIMARY KEY (form_id, student_id)
+        );
+        CREATE TABLE payments (
+          id TEXT PRIMARY KEY,
+          form_id TEXT NOT NULL REFERENCES forms(id) ON DELETE CASCADE,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          parent_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          amount_cents INTEGER NOT NULL,
+          provider TEXT NOT NULL,
+          provider_ref TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'pending',
+          created_at TEXT NOT NULL,
+          paid_at TEXT
+        );
+        CREATE TABLE announcements (
+          id TEXT PRIMARY KEY,
+          school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+          author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL DEFAULT '',
+          audience TEXT NOT NULL DEFAULT 'all',
+          grades TEXT NOT NULL DEFAULT '[]',
+          class_ids TEXT NOT NULL DEFAULT '[]',
+          pinned INTEGER NOT NULL DEFAULT 0,
+          expires_on TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE roster_sync (
+          school_id TEXT PRIMARY KEY REFERENCES schools(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL DEFAULT 'paste',
+          url TEXT NOT NULL DEFAULT '',
+          csv TEXT NOT NULL DEFAULT '',
+          auto INTEGER NOT NULL DEFAULT 0,
+          last_run_at TEXT
+        );
+        CREATE TABLE sync_runs (
+          id TEXT PRIMARY KEY,
+          school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+          at TEXT NOT NULL,
+          trigger TEXT NOT NULL,
+          applied INTEGER NOT NULL,
+          summary TEXT NOT NULL,
+          changes TEXT NOT NULL
+        );
+      `);
+      // Guess each class's grade from its name ("Biology 10" is grade 10).
+      for (const k of db.all<{ id: string; name: string }>('SELECT id, name FROM classes')) {
+        const m = /\b(9|10|11|12)\b/.exec(k.name);
+        if (m) db.run('UPDATE classes SET grade = ? WHERE id = ?', [Number(m[1]), k.id]);
+      }
+      db.userVersion = 16;
+    });
+  }
 }
 
 function migrateV1(db: Db): void {

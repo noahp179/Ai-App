@@ -11,7 +11,10 @@ import { scoreThinking, THINKING_SHARE, type Activity } from './integrity';
 import { ORAL_DONE, ORAL_INTRO, planOral, rateOral, scoreExplanation } from './tools';
 import { SAMPLE_COURSES, seededRandom } from './learning';
 import { cardsFromNotes, pairReviewers } from './growth';
+import { zonedToUtc } from './study';
 import { thinkingKey } from '../shared';
+
+const zonedToUtcSeed = (local: string) => zonedToUtc(local, 'America/Toronto');
 
 export const DEMO_PASSWORD = 'teachaid-demo';
 
@@ -1352,6 +1355,143 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     }
   }
   db.run('DELETE FROM mood_checkins WHERE student_id = ? AND day = ?', [avaS.id, todayT]);
+
+  // ---------- round 12: announcements, interviews, forms, AI policy, district, class list sync ----------
+  const rnd12 = seededRandom('round12');
+  db.run("UPDATE classes SET grade = CAST(substr(name, -2) AS INTEGER) WHERE school_id = ? AND (name LIKE '% 10' OR name LIKE '% 11' OR name LIKE '% 12' OR name LIKE '% 9')", [school]);
+  db.run('UPDATE schools SET ai_policy = ? WHERE id = ?', [
+    JSON.stringify({ mode: 'hints', maxMessages: 30, aiWeight: 20, blockedTopics: ['writing essays for students'], tools: ['whiteboard', 'graph', 'equation'], showThinking: false, oralCheck: false, selfStudy: true, notes: 'If AI helped you understand something, say so in one line at the end of your work, for example: "I asked the tutor to explain the discriminant."' }),
+    school,
+  ]);
+  const ann = (author: string, title: string, body: string, audience: string, grades: number[], classIds: string[], pinned: boolean, ago: number, expires: string | null) =>
+    db.run('INSERT INTO announcements (id, school_id, author_id, title, body, audience, grades, class_ids, pinned, expires_on, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+      randomUUID(), school, author, title, body, audience, JSON.stringify(grades), JSON.stringify(classIds), pinned ? 1 : 0, expires, iso(NOW - ago),
+    ]);
+  ann(teacher, 'Winter break starts after Wednesday', 'The last day of classes is Wednesday, December 23. School reopens Monday, January 4. Have a restful break!', 'all', [], [], true, 20 * H, '2027-01-04');
+  ann(teacher, 'Grade 10 parent night, January 14', 'Meet your child’s teachers from 4 to 7 PM. Book a 10-minute interview under Interviews.', 'parents', [10], [], false, 26 * H, '2027-01-15');
+  ann(teacher, 'Lab coats on Tuesday', 'We are dissecting flowers in Biology on Tuesday. Bring a lab coat or an old shirt.', 'students', [], [bio], false, 30 * H, null);
+  ann(okafor, 'Chemistry 11 study session', 'Extra help for the moles unit test in room 112 at lunch on Tuesday.', 'students', [], [chem], false, 8 * H, null);
+  // More parents, so the teacher's interview list and the form counts look like a real class.
+  const parentOf = (st: Student, first: string) => {
+    const pid = randomUUID();
+    const last = st.name.split(' ').slice(-1)[0]!;
+    db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at, timezone) VALUES (?, ?, ?, ?, 'parent', ?, ?, 'America/Toronto')", [pid, school, `${first.toLowerCase()}.${last.toLowerCase()}@family.example`, `${first} ${last}`, hash, t0]);
+    db.run('INSERT INTO parent_links (parent_id, student_id, created_at) VALUES (?, ?, ?)', [pid, st.id, iso(NOW - 25 * D)]);
+    return pid;
+  };
+  const FIRSTS = ['Priya', 'Mark', 'Grace', 'Omar', 'Lucia', 'Wei', 'Fatima', 'Tom', 'Nadia', 'Sam', 'Elena', 'Kwame', 'Rosa', 'Ian', 'Mina', 'Paul'];
+  const famParents = bioStudents.filter((x) => x.email !== 'ava@demo.teachaid').slice(0, 16).map((st, i) => ({ st, pid: parentOf(st, FIRSTS[i]!) }));
+  // Interviews: parent night on January 14, 4 to 7 PM, 10 minutes each.
+  const pnight = Date.parse(zonedToUtcSeed('2027-01-14T16:00'));
+  const NOTES = ['How can we help with the lab report?', 'Questions about the quadratics unit.', '', 'She says she finds the tutor helpful.', '', 'Missing work catch-up plan.', '', 'Course selection for grade 11.'];
+  for (let i = 0; i < 18; i++) {
+    const at = iso(pnight + i * 10 * 60_000);
+    const fam = i % 2 === 0 && i / 2 < famParents.length ? famParents[i / 2]! : null;
+    db.run('INSERT INTO interview_slots (id, school_id, teacher_id, starts_at, minutes, location, parent_id, student_id, note, booked_at, created_at) VALUES (?, ?, ?, ?, 10, ?, ?, ?, ?, ?, ?)', [
+      randomUUID(), school, teacher, at, 'Room 204', fam?.pid ?? null, fam?.st.id ?? null, fam ? NOTES[(i / 2) % NOTES.length]! : '', fam ? iso(NOW - (20 - i) * H) : null, iso(NOW - 2 * D),
+    ]);
+  }
+  for (let i = 0; i < 12; i++)
+    db.run('INSERT INTO interview_slots (id, school_id, teacher_id, starts_at, minutes, location, created_at) VALUES (?, ?, ?, ?, 10, ?, ?)', [randomUUID(), school, okafor, iso(pnight + i * 10 * 60_000), 'Room 112', iso(NOW - 2 * D)]);
+  // Forms: a Biology trip with a fee, and a school-wide photo permission.
+  const trip = randomUUID();
+  db.run('INSERT INTO forms (id, school_id, author_id, title, body, needs_consent, fee_cents, due_at, class_ids, grades, created_at) VALUES (?, ?, ?, ?, ?, 1, 1800, ?, ?, ?, ?)', [
+    trip, school, teacher, 'Ontario Science Centre trip, January 20',
+    'Biology 10 is visiting the Ontario Science Centre on **Wednesday, January 20**.\n\n- The bus leaves school at 9:00 AM and returns by 3:15 PM.\n- Students bring a packed lunch and a water bottle.\n- The fee covers the bus and entry: **$18**.\n\nIf the fee is a barrier, please contact Ms. Rivera privately. No student will miss the trip because of cost.',
+    zonedToUtcSeed('2027-01-08T16:00'), JSON.stringify([bio]), '[]', iso(NOW - 3 * D),
+  ]);
+  const photoForm = randomUUID();
+  db.run('INSERT INTO forms (id, school_id, author_id, title, body, needs_consent, fee_cents, due_at, class_ids, grades, created_at) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)', [
+    photoForm, school, teacher, 'Photo and video permission, 2026-27', 'May the school share photos or short videos of your child in the yearbook, the newsletter and the school website? Names are never shown with photos online.', zonedToUtcSeed('2027-01-15T16:00'), '[]', '[]', iso(NOW - 6 * D),
+  ]);
+  famParents.forEach(({ st, pid }, i) => {
+    const name = db.get<{ name: string }>('SELECT name FROM users WHERE id = ?', [pid])!.name;
+    if (i < 11) {
+      const yes = i !== 4;
+      db.run("INSERT INTO form_responses (form_id, student_id, parent_id, answer, signed_name, responded_at) VALUES (?, ?, ?, ?, ?, ?)", [trip, st.id, pid, yes ? 'yes' : 'no', name, iso(NOW - (3 - i * 0.2) * D)]);
+      if (yes && i < 9)
+        db.run("INSERT INTO payments (id, form_id, student_id, parent_id, amount_cents, provider, status, created_at, paid_at) VALUES (?, ?, ?, ?, 1800, 'demo', 'paid', ?, ?)", [randomUUID(), trip, st.id, pid, iso(NOW - (3 - i * 0.2) * D), iso(NOW - (3 - i * 0.2) * D + 60_000)]);
+    }
+    if (rnd12() < 0.8) db.run("INSERT INTO form_responses (form_id, student_id, parent_id, answer, signed_name, responded_at) VALUES (?, ?, ?, ?, ?, ?)", [photoForm, st.id, pid, rnd12() < 0.9 ? 'yes' : 'no', name, iso(NOW - 5 * D + i * H)]);
+  });
+  // Class list sync: codes from the school system on each class, and last night's export pasted in.
+  const SIS: Record<string, string> = { [bio]: 'SNC2D-01', [math]: 'MPM2D-02', [chem]: 'SCH3U-01' };
+  for (const [kid, codeSis] of Object.entries(SIS)) db.run('UPDATE classes SET sis_code = ? WHERE id = ?', [codeSis, kid]);
+  const feedLines = ['class_code,class_name,teacher_email,student_email,first_name,last_name'];
+  for (const [kid, codeSis] of Object.entries(SIS)) {
+    const kname = db.get<{ name: string }>('SELECT name FROM classes WHERE id = ?', [kid])!.name;
+    const roster = db.all<{ email: string; name: string }>('SELECT u.email, u.name FROM enrollments e JOIN users u ON u.id = e.student_id WHERE e.class_id = ? ORDER BY u.name', [kid]);
+    roster
+      .filter((r, i) => !(kid === chem && i === roster.length - 1))
+      .forEach((r) => feedLines.push(`${codeSis},${kname},teacher@demo.teachaid,${r.email},${r.name.split(' ')[0]},${r.name.split(' ').slice(1).join(' ')}`));
+  }
+  feedLines.push(`SNC2D-01,Biology 10,teacher@demo.teachaid,jordan.ellis@demo.teachaid,Jordan,Ellis`);
+  feedLines.push(`MPM2D-02,Math 10,teacher@demo.teachaid,jordan.ellis@demo.teachaid,Jordan,Ellis`);
+  feedLines.push(`SCH3U-01,Chemistry 11,okafor@demo.teachaid,leila.haddad@demo.teachaid,Leila,Haddad`);
+  feedLines.push(`ENG2D-03,English 10,someone@demo.teachaid,ava@demo.teachaid,Ava,Chen`);
+  db.run("INSERT INTO roster_sync (school_id, kind, url, csv, auto, last_run_at) VALUES (?, 'paste', '', ?, 0, ?)", [school, feedLines.join('\n'), iso(NOW - D)]);
+  db.run('INSERT INTO sync_runs (id, school_id, at, trigger, applied, summary, changes) VALUES (?, ?, ?, ?, 1, ?, ?)', [randomUUID(), school, iso(NOW - D), 'Nightly', JSON.stringify({ rows: 70, created: 0, added: 1, removed: 0, unknown: 1, errors: 0 }), '[]']);
+  // District: the demo school and three neighbours, with a superintendent login.
+  const district = randomUUID();
+  db.run("INSERT INTO districts (id, name, created_at) VALUES (?, 'Lakeview District School Board', ?)", [district, t0]);
+  db.run('UPDATE schools SET district_id = ? WHERE id = ?', [district, school]);
+  const supt = randomUUID();
+  db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at, timezone) VALUES (?, ?, 'district@demo.teachaid', 'Dr. Mensah', 'admin', ?, ?, 'America/Toronto')", [supt, school, hash, t0]);
+  db.run('INSERT INTO district_admins (user_id, district_id) VALUES (?, ?)', [supt, district]);
+  const NEIGHBOURS: { name: string; students: number; skill: number; seek: number; active: number; mode: string; spend: number }[] = [
+    { name: 'Northview Secondary School', students: 96, skill: 0.78, seek: 0.06, active: 0.82, mode: 'tutor', spend: 4120 },
+    { name: 'Riverside Collegiate', students: 72, skill: 0.66, seek: 0.17, active: 0.61, mode: 'hints', spend: 2675 },
+    { name: 'Harbourfront High School', students: 54, skill: 0.71, seek: 0.1, active: 0.7, mode: 'off', spend: 860 },
+  ];
+  NEIGHBOURS.forEach((nb, si) => {
+    const sid = randomUUID();
+    db.run("INSERT INTO schools (id, name, teacher_code, created_at, district_id, ai_policy) VALUES (?, ?, ?, ?, ?, ?)", [sid, nb.name, `NB${si}${randomUUID().slice(0, 6).toUpperCase()}`, t0, district, JSON.stringify({ mode: nb.mode })]);
+    const staff = [0, 1, 2, 3].map((j) => {
+      const tid = randomUUID();
+      db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [tid, sid, `staff${j}.${si}@nb.example`, `Staff ${j + 1}`, j === 0 ? 'admin' : 'teacher', hash, t0]);
+      return tid;
+    });
+    const kids = Array.from({ length: nb.students }, (_, j) => {
+      const id = randomUUID();
+      db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, 'student', ?, ?)", [id, sid, `s${j}.${si}@nb.example`, `Student ${j + 1}`, hash, t0]);
+      return id;
+    });
+    const classesNb = [9, 10, 11, 12, 10, 11].map((g, j) => {
+      const kid = randomUUID();
+      db.run('INSERT INTO classes (id, school_id, teacher_id, name, subject, join_code, created_at, grade) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [kid, sid, staff[1 + (j % 3)]!, `Class ${j + 1} (grade ${g})`, 'Science', `N${si}${j}${randomUUID().slice(0, 4).toUpperCase()}`, t0, g]);
+      return kid;
+    });
+    kids.forEach((st, j) => db.run('INSERT INTO enrollments (class_id, student_id, joined_at) VALUES (?, ?, ?)', [classesNb[j % classesNb.length]!, st, t0]));
+    classesNb.forEach((kid, j) => {
+      for (let a = 0; a < 4; a++) {
+        const aid = randomUUID();
+        const due = NOW - (3 + a * 6) * D;
+        db.run("INSERT INTO assignments (id, class_id, title, kind, status, due_at, published_at, created_at) VALUES (?, ?, ?, 'homework', 'published', ?, ?, ?)", [aid, kid, `Homework ${a + 1}`, iso(due), iso(due - 5 * D), iso(due - 5 * D)]);
+        kids.filter((_, k) => k % classesNb.length === j).forEach((st) => {
+          db.run("INSERT INTO assignment_targets (assignment_id, student_id, reason, assigned_at) VALUES (?, ?, 'class', ?)", [aid, st, iso(due - 5 * D)]);
+          if (rnd12() > nb.active + 0.1) return; // missing
+          const subId = randomUUID();
+          const at = due - rnd12() * 3 * D;
+          db.run("INSERT INTO submissions (id, assignment_id, student_id, started_at, submitted_at) VALUES (?, ?, ?, ?, ?)", [subId, aid, st, iso(at - H), iso(at)]);
+          const pctScore = Math.max(25, Math.min(100, (nb.skill + (rnd12() - 0.5) * 0.45) * 100));
+          const ai = nb.mode === 'off' ? null : Math.max(20, Math.min(100, 100 - nb.seek * 300 + (rnd12() - 0.5) * 30));
+          db.run("INSERT INTO grades (submission_id, work_score, work_max, work_detail, ai_score, ai_detail, final_percent, updated_at) VALUES (?, ?, 10, '[]', ?, '[]', ?, ?)", [subId, pctScore / 10, ai, pctScore, iso(at + H)]);
+        });
+      }
+    });
+    if (nb.mode !== 'off')
+      kids.forEach((st, j) => {
+        if (rnd12() > nb.active) return;
+        const sess = randomUUID();
+        db.run("INSERT INTO ai_sessions (id, student_id, class_id, policy, started_at, last_active_at) VALUES (?, ?, ?, '{}', ?, ?)", [sess, st, classesNb[j % classesNb.length]!, iso(NOW - 13 * D), iso(NOW - rnd12() * 2 * D)]);
+        const n = Math.round(3 + rnd12() * 10);
+        for (let m = 0; m < n; m++)
+          db.run("INSERT INTO ai_messages (id, session_id, role, content, flags, created_at) VALUES (?, ?, 'student', 'question', ?, ?)", [
+            randomUUID(), sess, rnd12() < nb.seek ? '[{"kind":"answer_seeking"}]' : '[]', iso(NOW - rnd12() * 14 * D),
+          ]);
+      });
+    db.run("INSERT INTO ai_usage (id, school_id, feature, provider, input_tokens, output_tokens, cost_cents, created_at) VALUES (?, ?, 'tutor', 'anthropic', 0, 0, ?, ?)", [randomUUID(), sid, nb.spend, iso(NOW - D)]);
+  });
 
   return { teacher: 'teacher@demo.teachaid', students: ['ava@demo.teachaid', 'liam@demo.teachaid', 'maya@demo.teachaid'], password: DEMO_PASSWORD };
 }

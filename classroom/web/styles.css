@@ -777,3 +777,43 @@ svg.trend { width: 100%; height: auto; margin: var(--space-2) 0; }
 .mood-bars { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); }
 .mood-bar { display: grid; grid-template-columns: 140px 1fr 40px; gap: var(--space-3); align-items: center; }
 .mood-btn { height: auto; min-height: 64px; justify-content: center; }
+
+/* Round 12: announcements, interviews, forms and fees, AI policy, guides, district, class list sync */
+.targets { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); }
+button.pick { font-size: 13px; padding: 6px 12px; border-radius: 999px; background: var(--panel); }
+button.pick.active { background: var(--accent); border-color: var(--accent); color: white; }
+button.pick:disabled { opacity: 0.45; }
+.ann-bar { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-4); }
+.ann { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 10px; padding: var(--space-3) var(--space-4); }
+.ann.pinned { background: var(--accent-soft); }
+.ann-head { display: flex; align-items: center; gap: var(--space-2); }
+.ann-head .muted { margin-left: var(--space-1); }
+.ann-x { margin-left: auto; font-size: 13px; }
+.ann-body { margin-top: 4px; padding-left: 28px; white-space: pre-wrap; }
+.booking { padding: var(--space-3) 0; border-bottom: 1px solid var(--line); }
+.booking:last-child { border-bottom: 0; padding-bottom: 0; }
+.slot-day { margin-top: var(--space-3); }
+.book-box { margin-top: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: 10px; background: var(--bg); }
+.dim-row td { color: var(--muted); }
+a.form-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); color: inherit; text-decoration: none; }
+a.form-row:hover { border-color: var(--accent); }
+.form-counts { display: flex; align-items: center; gap: var(--space-4); font-size: 14px; white-space: nowrap; }
+.sign-box { margin: var(--space-3) 0; padding: var(--space-3) var(--space-4); border: 1px dashed var(--line); border-radius: 10px; }
+.pay-card { text-align: center; padding: 32px; }
+.pay-amount { font-size: 40px; font-weight: 700; margin: var(--space-4) 0; }
+.lang-pick select { width: auto; }
+.policy-builder { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.policy-builder > .card { margin: 0; }
+.policy-doc h1 { font-size: 22px; margin-top: 4px; }
+.policy-doc h2 { font-size: 16px; margin: var(--space-4) 0 var(--space-2); }
+.mode-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); margin: var(--space-2) 0; }
+.mode-opt { display: flex; align-items: center; gap: var(--space-2); padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.mode-opt.active { border-color: var(--accent); background: var(--accent-soft); }
+.col { display: flex; flex-direction: column; gap: var(--space-2); }
+a.guide-card { color: inherit; text-decoration: none; display: flex; flex-direction: column; gap: 4px; }
+a.guide-card:hover { border-color: var(--accent); }
+.guide-body ol, .guide-body ul { padding-left: 20px; line-height: 1.6; }
+.spark rect { fill: var(--accent); opacity: 0.75; }
+.spark-cell { display: flex; align-items: center; gap: var(--space-3); }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+@media (max-width: 1100px) { .policy-builder { grid-template-columns: 1fr; } }

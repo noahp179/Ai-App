@@ -66,6 +66,22 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
     setDraws(x.draws.map((d) => ({ bankId: d.bankId, count: d.count })));
     setQuestions(x.questions.length ? x.questions : [blank()]);
   }, [existing.data]);
+  // New assignments start from the school's AI policy.
+  const policy = useLoad<{ policy: { mode: AiMode; maxMessages: number; aiWeight: number; blockedTopics: string[]; tools: StudentTool[]; showThinking: boolean; oralCheck: boolean } }>(assignmentId ? null : '/school/ai-policy');
+  useEffect(() => {
+    const p = policy.data?.policy;
+    if (!p || assignmentId) return;
+    setF((cur) => ({
+      ...cur,
+      aiMode: cur.kind === 'test' ? 'off' : p.mode,
+      aiMaxMessages: p.maxMessages,
+      aiWeight: p.aiWeight,
+      aiBlockedTopics: p.blockedTopics.join(', '),
+      tools: p.tools,
+      showThinking: p.showThinking,
+      oralCheck: p.oralCheck,
+    }));
+  }, [policy.data, assignmentId]);
   const cls = classId ?? existing.data?.classId;
   const cur = useLoad<{ curriculum: CurriculumView | null }>(cls ? `/classes/${cls}/curriculum` : null, [cls]);
   const exps = cur.data?.curriculum?.expectations ?? [];
