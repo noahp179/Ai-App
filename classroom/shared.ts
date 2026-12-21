@@ -22,6 +22,44 @@ export interface Question {
   category?: string;
   /** Rubric used to grade this question by levels. */
   rubricId?: string;
+  /**
+   * Different numbers for each student: {name} in the prompt, choices, answer and explanation is
+   * replaced by a number picked between min and max. A numeric answer can be a formula, e.g. "{d}/{t}".
+   */
+  vars?: Record<string, { min: number; max: number; step?: number }>;
+  /** Set on a student's copy: the bank this question was drawn from. */
+  fromBank?: string;
+}
+
+/** A reusable set of questions that tests can draw from at random. */
+export interface QuestionBank {
+  id: string;
+  title: string;
+  subject: string;
+  ownerName: string;
+  mine: boolean;
+  questions: Question[];
+  updatedAt: string;
+}
+
+/** Per-student supports, set once and applied to every assignment automatically. */
+export interface Accommodation {
+  /** '' means every class. */
+  classId: string;
+  extraTimePct: number;
+  extraDays: number;
+  /** Multiple choice shows one fewer wrong option. */
+  fewerChoices: boolean;
+  /** The tutor gets double the message limit. */
+  tutorExtra: boolean;
+  notes: string;
+}
+
+export interface FocusSummary {
+  left: number;
+  exitedFullscreen: number;
+  awayMs: number;
+  events: { kind: 'left' | 'exit_fullscreen' | 'returned'; at: string; awayMs: number }[];
 }
 
 export type GradeScale = 'percent' | 'letter' | 'levels';
@@ -173,6 +211,10 @@ export interface Assignment {
   publishAt: string | null;
   /** Students must explain each answer; the explanation earns a quarter of each question's points. */
   showThinking: boolean;
+  /** Full-screen test mode: leaving the page or full screen is recorded for the teacher. */
+  lockdown: boolean;
+  /** Questions each student gets at random from question banks, on top of the fixed ones. */
+  draws: { bankId: string; count: number; title?: string }[];
   createdAt: string;
 }
 
@@ -185,6 +227,8 @@ export type StudentAssignment = Omit<Assignment, 'questions'> & {
   reviewOpensAt: string | null;
   /** Photos of the student's working, by question. */
   photos?: WorkPhoto[];
+  /** Extra time from the student's accommodations, already included in timeLimitMin. */
+  extraTimePct?: number;
 };
 
 export interface Flag {

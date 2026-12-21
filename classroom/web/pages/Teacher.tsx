@@ -10,6 +10,7 @@ import { Stream } from './Stream';
 import { ClassSkillsTab } from './Learning';
 import { UnitPlannerTab } from './TeacherTools';
 import { AttendanceTab, LessonsTab, SubTodayTab, TeachersCard } from './Daily';
+import { AccommodationList, describeAcc, useClassAccommodations } from './Supports';
 
 interface ClassDetail {
   id: string;
@@ -37,7 +38,12 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
           {k.data.subject} · {k.data.students.length} students · covering for {k.data.teacherName}
         </div>
         <Tabs active={t} onChange={(x) => go(`class/${classId}/${x}`)} tabs={[{ id: 'today', label: 'Today' }, { id: 'attendance', label: 'Attendance' }]} />
-        {t === 'today' && <SubTodayTab classId={classId} />}
+        {t === 'today' && (
+          <>
+            <SubTodayTab classId={classId} />
+            <AccommodationList classId={classId} />
+          </>
+        )}
         {t === 'attendance' && <AttendanceTab classId={classId} />}
       </div>
     );
@@ -526,6 +532,7 @@ function Gradebook({ classId }: { classId: string }) {
 
 function StudentsTab({ k, reload }: { k: ClassDetail; reload: () => void }) {
   const book = useLoad<Book>(`/classes/${k.id}/gradebook`);
+  const accs = useClassAccommodations(k.id);
   const [confirm, setConfirm] = useState<string | null>(null);
   const a = useAction();
   return (
@@ -561,6 +568,12 @@ function StudentsTab({ k, reload }: { k: ClassDetail; reload: () => void }) {
                     <a href={`#/class/${k.id}/student/${s.id}`}>
                       <strong>{s.name}</strong>
                     </a>
+                    {accs.get(s.id) && (
+                      <span title={[describeAcc(accs.get(s.id)!), accs.get(s.id)!.notes].filter(Boolean).join('. ')}>
+                        {' '}
+                        <Badge tone="info">Accommodations</Badge>
+                      </span>
+                    )}
                     <div className="muted small">{s.email}</div>
                   </td>
                   <td>{st ? <Badge tone={tone(st.average)}>{pct(st.average)}</Badge> : '–'}</td>

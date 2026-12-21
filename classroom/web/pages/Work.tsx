@@ -5,6 +5,7 @@ import { Badge, Err, Md, pct, useAction } from '../ui';
 import { ChatLog } from './Chat';
 import { PhotoWork } from './StudyTools';
 import { RubricGrader } from './Marks';
+import { describeAcc, FocusCard, useClassAccommodations } from './Supports';
 
 interface WorkView {
   student: { id: string; name: string; email: string; group: string };
@@ -39,6 +40,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
   const [confirmClear, setConfirmClear] = useState(false);
   const [saved, setSaved] = useState('');
   const a = useAction();
+  const accs = useClassAccommodations(data?.classId ?? null);
   useEffect(() => {
     if (!data) return;
     setEarned(Object.fromEntries((data.grade?.workDetail ?? []).map((r) => [r.questionId, String(r.earned)])));
@@ -107,8 +109,10 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
           {late && <Badge tone="warn">Late</Badge>}
           {data.target.dueAt && <span className="muted small">Due {fmtDate(data.target.dueAt)}{data.target.dueOverride ? ' (extended)' : ''}</span>}
           {sub && <span className="muted small">{sub.pasteCount} paste{sub.pasteCount === 1 ? '' : 's'} into answers</span>}
+          {accs.get(data.student.id) && <Badge tone="info">Accommodations: {describeAcc(accs.get(data.student.id)!) || accs.get(data.student.id)!.notes}</Badge>}
         </div>
         {saved && <div className="alert">{saved}</div>}
+        {x.lockdown && sub && <FocusCard assignmentId={x.id} studentId={data.student.id} />}
         <Err msg={a.error ?? error} />
 
         {g && !data.target.excused && (

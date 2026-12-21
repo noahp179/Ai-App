@@ -36,6 +36,9 @@ import type {
   StudyGroupView,
   StudyPlan,
   WorkPhoto,
+  QuestionBank,
+  Accommodation,
+  FocusSummary,
   ClassMarks,
   ReportCard,
   Rubric,
@@ -48,6 +51,7 @@ import { thinkingKey } from '../shared';
 import { callModel, checkReply, classifyStudentMessage, judgeMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ReviewItem, type SchoolAi } from './ai';
 import { combine, gradeWork, scoreAiUse, type LoggedMessage, type WrittenGrader } from './grading';
 import { migrateClassroom } from './schema';
+import { checkVars, cleanVars, draw, fewerChoices, instantiate, seeded } from '../variants';
 import { cleanCategories, cleanRubric, DEFAULT_CATEGORIES, formatMark, isScale, parseCategories, rubricPoints, SCALE_LABELS, termMark, type TermItem } from './marks';
 import { cleanActivity, scoreThinking, similarAnswers, THINKING_SHARE, tooFast, writingReport, type Activity, type IntegrityItem } from './integrity';
 import { computeProgress, type SubFact } from './progress';
@@ -89,6 +93,8 @@ type AssignmentRow = {
   practice_of?: string | null;
   practice_for?: string | null;
   show_thinking?: number;
+  lockdown?: number;
+  draws?: string;
 };
 type ClassRow = { id: string; school_id: string; teacher_id: string; name: string; subject: string; join_code: string; mark_categories?: string };
 type SessionRow = { id: string; student_id: string; class_id: string | null; assignment_id: string | null; policy: string; paused: number; started_at: string; last_active_at: string; kind: 'work' | 'review' };
@@ -170,7 +176,12 @@ function parseQuestions(v: unknown): Question[] {
     const choices = type === 'mc' ? (Array.isArray(q.choices) ? q.choices.map((c) => String(c).trim()).filter(Boolean).slice(0, 10) : []) : undefined;
     if (type === 'mc' && (!choices || choices.length < 2)) throw new HttpError(400, `Question ${i + 1} needs at least two choices.`);
     if (type === 'mc' && choices && !choices.includes(answer)) throw new HttpError(400, `Question ${i + 1}: the answer must be one of the choices.`);
-    if (type === 'numeric' && !Number.isFinite(Number(answer))) throw new HttpError(400, `Question ${i + 1}: the answer must be a number.`);
+    const vars = type === 'numeric' || type === 'mc' || type === 'short' ? cleanVars(q.vars) : undefined;
+    if (type === 'numeric' && !vars && !Number.isFinite(Number(answer))) throw new HttpError(400, `Question ${i + 1}: the answer must be a number.`);
+    if (vars) {
+      const problem = checkVars({ id: 'x', type, prompt, answer, points: 1, vars } as Question);
+      if (problem) throw new HttpError(400, `Question ${i + 1} ${problem}.`);
+    }
     const points = Number(q.points ?? 1);
     return {
       id: typeof q.id === 'string' && q.id ? q.id.slice(0, 40) : randomUUID().slice(0, 8),
@@ -183,6 +194,7 @@ function parseQuestions(v: unknown): Question[] {
       ...(Array.isArray(q.skills) && q.skills.length ? { skills: q.skills.map((x) => String(x).trim().slice(0, 20)).filter(Boolean).slice(0, 6) } : {}),
       ...(typeof q.category === 'string' && q.category.trim() ? { category: q.category.trim().slice(0, 8) } : {}),
       ...(typeof q.rubricId === 'string' && q.rubricId && (type === 'short' || type === 'long') ? { rubricId: q.rubricId.slice(0, 40) } : {}),
+      ...(vars ? { vars } : {}),
     };
   });
 }
@@ -318,14 +330,46 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (!a) throw new HttpError(404, 'Assignment not found.');
     return a;
   };
-  const toAssignment = (a: AssignmentRow): Assignment => ({
+  type Draw = { bankId: string; count: number };
+  const drawsOf = (a: AssignmentRow): Draw[] => JSON.parse(a.draws || '[]') as Draw[];
+  const bankById = (id: string) => db.get<{ id: string; school_id: string; owner_id: string; title: string; subject: string; questions: string; updated_at: string }>('SELECT * FROM question_banks WHERE id = ?', [id]);
+  type AccRow = { student_id: string; class_id: string; extra_time_pct: number; extra_days: number; fewer_choices: number; tutor_extra: number; notes: string };
+  /** The student's supports for a class: a class-specific entry wins over the all-classes one. */
+  const accommodationOf = (studentId: string, classId: string): AccRow | null =>
+    db.get<AccRow>("SELECT * FROM accommodations WHERE student_id = ? AND class_id IN (?, '') ORDER BY class_id DESC LIMIT 1", [studentId, classId]) ?? null;
+  const needsPersonal = (a: AssignmentRow, base: Question[], acc: AccRow | null) =>
+    drawsOf(a).length > 0 || base.some((q) => q.vars) || (!!acc?.fewer_choices && base.some((q) => q.type === 'mc' && (q.choices?.length ?? 0) >= 4));
+  /**
+   * The questions one student gets: fixed questions, with their own numbers, plus random draws from question banks.
+   * Made once (when they first open the work) and kept, so grading and review see the same copy.
+   */
+  const questionsOf = (a: AssignmentRow, studentId?: string | null): Question[] => {
+    const base = JSON.parse(a.questions) as Question[];
+    if (!studentId) return base;
+    const kept = db.get<{ questions: string }>('SELECT questions FROM personal_questions WHERE assignment_id = ? AND student_id = ?', [a.id, studentId]);
+    if (kept) return JSON.parse(kept.questions) as Question[];
+    const acc = accommodationOf(studentId, a.class_id);
+    if (!needsPersonal(a, base, acc)) return base;
+    const rnd = seeded(`${a.id}:${studentId}`);
+    let qs = base.map((q) => instantiate(q, rnd));
+    for (const d of drawsOf(a)) {
+      const bank = bankById(d.bankId);
+      if (!bank) continue;
+      const picks = draw(JSON.parse(bank.questions) as Question[], d.count, rnd).map((q) => ({ ...instantiate(q, rnd), id: `${bank.id.slice(0, 6)}-${q.id}`.slice(0, 40), fromBank: bank.title }));
+      qs = [...qs, ...picks];
+    }
+    if (acc?.fewer_choices) qs = qs.map((q) => fewerChoices(q, rnd));
+    if (a.status === 'published') db.run('INSERT OR IGNORE INTO personal_questions (assignment_id, student_id, questions, created_at) VALUES (?, ?, ?, ?)', [a.id, studentId, JSON.stringify(qs), now(opts)]);
+    return qs;
+  };
+  const toAssignment = (a: AssignmentRow, studentId?: string | null): Assignment => ({
     id: a.id,
     classId: a.class_id,
     title: a.title,
     kind: a.kind,
     instructions: a.instructions,
     materials: a.materials,
-    questions: JSON.parse(a.questions) as Question[],
+    questions: questionsOf(a, studentId),
     aiMode: a.ai_mode,
     aiMaxMessages: a.ai_max_messages,
     aiBlockedTopics: a.ai_blocked_topics,
@@ -337,6 +381,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
     publishedAt: a.published_at,
     publishAt: a.publish_at ?? null,
     showThinking: !!a.show_thinking,
+    lockdown: !!a.lockdown,
+    draws: drawsOf(a).map((d) => ({ ...d, title: bankById(d.bankId)?.title ?? 'Deleted bank' })),
     createdAt: a.created_at,
   });
   const isAssigned = (assignmentId: string, studentId: string) => !!db.get('SELECT 1 FROM assignment_targets WHERE assignment_id = ? AND student_id = ?', [assignmentId, studentId]);
@@ -409,6 +455,23 @@ export function createClassroomServer(opts: ClassroomOptions) {
   const assignToStudents = (a: AssignmentRow, studentIds: string[], reason: string) => {
     const t = now(opts);
     for (const sid of studentIds) db.run('INSERT OR IGNORE INTO assignment_targets (assignment_id, student_id, reason, assigned_at) VALUES (?, ?, ?, ?)', [a.id, sid, reason, t]);
+    applyExtraDays(a.id);
+  };
+  /** Students with extra days get their own due date automatically, unless a teacher already set one. */
+  const applyExtraDays = (assignmentId: string, was: { due?: string | null; days?: number; student?: string } = {}) => {
+    const a = db.get<AssignmentRow>('SELECT * FROM assignments WHERE id = ?', [assignmentId]);
+    if (!a?.due_at) return;
+    for (const t of db.all<{ student_id: string; due_override: string | null }>('SELECT student_id, due_override FROM assignment_targets WHERE assignment_id = ?', [a.id])) {
+      if (was.student && t.student_id !== was.student) continue;
+      const days = accommodationOf(t.student_id, a.class_id)?.extra_days ?? 0;
+      const shift = (d: string, n: number) => new Date(Date.parse(d) + n * 86400_000).toISOString();
+      // The date we set automatically last time; a different date means a teacher chose it, so it stays.
+      const before = was.due ?? a.due_at;
+      const prevDays = was.days ?? days;
+      const auto = prevDays ? shift(before, prevDays) : null;
+      if (t.due_override && t.due_override !== auto) continue;
+      db.run('UPDATE assignment_targets SET due_override = ? WHERE assignment_id = ? AND student_id = ?', [days ? shift(a.due_at, days) : null, a.id, t.student_id]);
+    }
   };
   const classStudents = (classId: string, group: string): string[] =>
     db.all<{ student_id: string }>(`SELECT student_id FROM enrollments WHERE class_id = ? ${group ? 'AND grp = ?' : ''}`, group ? [classId, group] : [classId]).map((r) => r.student_id);
@@ -596,7 +659,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       [subId],
     );
     if (!s) throw new HttpError(404, 'Submission not found.');
-    const a = toAssignment(assignmentRow(s.assignment_id));
+    const a = toAssignment(assignmentRow(s.assignment_id), s.student_id);
     const answers = JSON.parse(s.answers) as Record<string, string>;
     const work = await gradeWork(a.questions, answers, writtenGrader(schoolId));
     if (a.showThinking) await applyThinking(a.questions, answers, work, schoolId, photoQuestions(a.id, s.student_id));
@@ -904,6 +967,14 @@ export function createClassroomServer(opts: ClassroomOptions) {
       out.publish_at = d ? new Date(d as string).toISOString() : null;
     }
     if (body.showThinking !== undefined) out.show_thinking = body.showThinking ? 1 : 0;
+    if (body.lockdown !== undefined) out.lockdown = body.lockdown ? 1 : 0;
+    if (body.draws !== undefined)
+      out.draws = JSON.stringify(
+        (Array.isArray(body.draws) ? (body.draws as Row[]) : [])
+          .map((d) => ({ bankId: String(d.bankId ?? '').slice(0, 64), count: Math.max(1, Math.min(50, Math.round(Number(d.count) || 1))) }))
+          .filter((d) => d.bankId)
+          .slice(0, 10),
+      );
     if (body.template === true) out.status = 'template';
     return out;
   };
@@ -967,6 +1038,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
     );
     if (f.publish_at) db.run('UPDATE assignments SET publish_at = ? WHERE id = ?', [f.publish_at as string, aid]);
     if (f.show_thinking) db.run('UPDATE assignments SET show_thinking = 1 WHERE id = ?', [aid]);
+    if (f.lockdown) db.run('UPDATE assignments SET lockdown = 1 WHERE id = ?', [aid]);
+    if (f.draws) db.run('UPDATE assignments SET draws = ? WHERE id = ?', [f.draws as string, aid]);
     if (c.body.publish === true && f.status !== 'template') publishAssignment(assignmentRow(aid), u.id);
     return { id: aid };
   });
@@ -976,7 +1049,9 @@ export function createClassroomServer(opts: ClassroomOptions) {
     memberClass(u, a.class_id);
     if (u.role !== 'student') return toAssignment(a);
     if (!isAssigned(a.id, u.id) || a.status !== 'published') throw new HttpError(404, 'Assignment not found.');
-    const full = toAssignment(a);
+    const full = toAssignment(a, u.id);
+    const acc = accommodationOf(u.id, a.class_id);
+    if (full.timeLimitMin && acc?.extra_time_pct) full.timeLimitMin = Math.ceil(full.timeLimitMin * (1 + acc.extra_time_pct / 100));
     const s = db.get<{ id: string; started_at: string; submitted_at: string | null; answers: string; reflection: string; activity: string }>('SELECT * FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
     const g = s ? gradeOf(s.id) : null;
     const out: StudentAssignment = {
@@ -990,6 +1065,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
           : g,
       reviewOpensAt: reviewOpensAt(a.id),
       photos: photosOf(a.id, u.id),
+      ...(acc?.extra_time_pct && a.time_limit_min ? { extraTimePct: acc.extra_time_pct } : {}),
     };
     return out;
   });
@@ -1004,6 +1080,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       if (k === 'publish_at' && a.status !== 'draft') continue;
       db.run(`UPDATE assignments SET ${k} = ? WHERE id = ?`, [v as string | number | null, a.id]);
     }
+    if (f.due_at !== undefined && f.due_at !== a.due_at) applyExtraDays(a.id, { due: a.due_at });
     return { ok: true };
   });
   route('POST', '/assignments/:id/publish', (c, [id]) => {
@@ -1077,7 +1154,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (!isAssigned(a.id, u.id)) throw new HttpError(404, 'Assignment not found.');
     if (a.show_thinking) {
       const given = (c.body.answers ?? {}) as Record<string, unknown>;
-      const missing = (JSON.parse(a.questions) as Question[])
+      const missing = questionsOf(a, u.id)
         .map((q, i) => ({ q, n: i + 1 }))
         .filter(({ q }) => q.type !== 'long' && String(given[q.id] ?? '').trim() && String(given[thinkingKey(q.id)] ?? '').trim().split(/\s+/).filter(Boolean).length < 3 && !photoQuestions(a.id, u.id).has(q.id))
         .map(({ n }) => n);
@@ -1123,7 +1200,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       answers: JSON.parse(s.answers as string),
       reflection: s.reflection,
       pasteCount: s.paste_count,
-      assignment: toAssignment(a),
+      assignment: toAssignment(a, s.student_id as string),
       grade: gradeOf(s.id as string),
       chat,
     };
@@ -1138,7 +1215,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (!g) throw new HttpError(400, 'This submission has not been graded yet.');
     const earned = (c.body.earned ?? {}) as Record<string, unknown>;
     const rubricPicks = (c.body.rubric ?? {}) as Record<string, Record<string, unknown>>;
-    const questions = JSON.parse(a.questions) as Question[];
+    const questions = questionsOf(a, s.student_id);
     const work = g.workDetail.map((r) => {
       const q = questions.find((x) => x.id === r.questionId);
       const picks = rubricPicks[r.questionId];
@@ -1372,7 +1449,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     return {
       student: { id: student!.id, name: student!.name, email: student!.email, group: student!.grp },
       classId: k.id,
-      assignment: toAssignment(a),
+      assignment: toAssignment(a, sid!),
       target: { dueAt: t.due_override ?? a.due_at, dueOverride: t.due_override, excused: !!t.excused, reason: t.reason, assignedAt: t.assigned_at },
       submission: sub ? { id: sub.id, startedAt: sub.started_at, submittedAt: sub.submitted_at, answers: JSON.parse(sub.answers), reflection: sub.reflection, pasteCount: sub.paste_count } : null,
       grade: sub ? gradeOf(sub.id) : null,
@@ -1547,8 +1624,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (!g || (g.needsReview && g.status !== 'reviewed')) return null;
     return { answers: JSON.parse(sub.answers) as Record<string, string>, grade: g };
   };
-  const reviewItems = (a: AssignmentRow, answers: Record<string, string>, grade: GradeView): ReviewItem[] =>
-    (JSON.parse(a.questions) as Question[]).map((q, i) => {
+  const reviewItems = (a: AssignmentRow, answers: Record<string, string>, grade: GradeView, studentId: string): ReviewItem[] =>
+    questionsOf(a, studentId).map((q, i) => {
       const r = grade.workDetail.find((x) => x.questionId === q.id);
       return { n: i + 1, question: q, studentAnswer: answers[q.id] ?? '', earned: r?.earned ?? 0, max: r?.max ?? q.points, note: r?.note ?? '' };
     });
@@ -1583,10 +1660,10 @@ export function createClassroomServer(opts: ClassroomOptions) {
       if (existing) return sessionView(existing);
       const policy: AiPolicy = {
         mode: a.ai_mode,
-        maxMessages: a.ai_max_messages,
+        maxMessages: a.ai_max_messages * (accommodationOf(u.id, a.class_id)?.tutor_extra ? 2 : 1),
         blockedTopics: a.ai_blocked_topics.split(',').map((t) => t.trim()).filter(Boolean),
         materials: a.materials,
-        instructions: [a.instructions, ...(JSON.parse(a.questions) as Question[]).map((q, i) => `Question ${i + 1}: ${q.prompt}`)].join('\n'),
+        instructions: [a.instructions, ...questionsOf(a, u.id).map((q, i) => `Question ${i + 1}: ${q.prompt}`)].join('\n'),
         title: a.title,
       };
       const id = randomUUID();
@@ -1673,7 +1750,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       return { messages: [sm, am], remaining: 0 };
     }
     // Outside an assignment the same guard applies: self-study can't be used to solve work that is still open.
-    const questions = a ? (JSON.parse(a.questions) as Question[]) : openQuestionsFor(u.id, s.class_id);
+    const questions = a ? questionsOf(a, u.id) : openQuestionsFor(u.id, s.class_id);
     const flags = classifyStudentMessage(content, policy, questions);
     const ai = schoolAi(u.school_id, a ? 'tutor' : 'self-study', s.class_id);
     // Second line of defence: with a real model, an AI judge reads messages the patterns let through and
@@ -1756,7 +1833,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     }
     const flags = classifyStudentMessage(content, { ...policy, mode: 'open', materials: '' });
     const sm = insertMsg(s.id, 'student', content, flags, null);
-    const items = reviewItems(a, rel.answers, rel.grade);
+    const items = reviewItems(a, rel.answers, rel.grade, u.id);
     const ai = schoolAi(u.school_id, 'answer review', a.class_id);
     let reply: string;
     try {
@@ -2595,7 +2672,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const mine = db.get<SubRow>('SELECT * FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, studentId]);
     if (!mine) return [];
     return writingReport(
-      JSON.parse(a.questions) as Question[],
+      questionsOf(a, studentId),
       JSON.parse(mine.answers) as Record<string, string>,
       JSON.parse(mine.activity || '{}') as Activity,
       tutorRepliesFor(a.id, studentId),
@@ -2752,7 +2829,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (db.get<{ submitted_at: string | null }>('SELECT submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id])?.submitted_at)
       throw new HttpError(409, 'This work is already turned in.');
     const questionId = str(c.body, 'questionId', { max: 64 });
-    if (!(JSON.parse(a.questions) as Question[]).some((q) => q.id === questionId)) throw new HttpError(400, 'Unknown question.');
+    if (!questionsOf(a, u.id).some((q) => q.id === questionId)) throw new HttpError(400, 'Unknown question.');
     const dataUrl = str(c.body, 'dataUrl', { max: 1_500_000 });
     if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)) throw new HttpError(400, 'Send a JPEG, PNG or WebP photo.');
     const n = Number(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM work_photos WHERE assignment_id = ? AND student_id = ? AND question_id = ?', [a.id, u.id, questionId])?.n ?? 0);
@@ -3906,11 +3983,11 @@ export function createClassroomServer(opts: ClassroomOptions) {
   /** Suggests a level for each rubric row. Uses the school's model when it has one, otherwise the key-idea check. */
   route('GET', '/submissions/:id/rubric-suggestions', async (c, [id]) => {
     const u = requireStaff(c);
-    const s = db.get<{ id: string; assignment_id: string; answers: string }>('SELECT id, assignment_id, answers FROM submissions WHERE id = ?', [id!]);
+    const s = db.get<{ id: string; assignment_id: string; answers: string; student_id: string }>('SELECT id, assignment_id, answers, student_id FROM submissions WHERE id = ?', [id!]);
     if (!s) throw new HttpError(404, 'Submission not found.');
     const a = assignmentRow(s.assignment_id);
     teacherClass(u, a.class_id);
-    const q = (JSON.parse(a.questions) as Question[]).find((x) => x.id === c.url.searchParams.get('question'));
+    const q = questionsOf(a, s.student_id).find((x) => x.id === c.url.searchParams.get('question'));
     if (!q?.rubricId) throw new HttpError(400, 'That question has no rubric.');
     const rb = rubricRow(q.rubricId);
     if (!rb) throw new HttpError(404, 'Rubric not found.');
@@ -4254,6 +4331,169 @@ export function createClassroomServer(opts: ClassroomOptions) {
     return threadView(id!, !db.get('SELECT 1 FROM msg_members WHERE thread_id = ? AND user_id = ?', [id!, u.id]));
   });
 
+  // ---------- tests: question banks, full-screen mode, accommodations ----------
+
+  type BankRow = { id: string; school_id: string; owner_id: string; title: string; subject: string; questions: string; updated_at: string };
+  const bankView = (b: BankRow, meId: string): QuestionBank => ({
+    id: b.id,
+    title: b.title,
+    subject: b.subject,
+    ownerName: db.get<{ name: string }>('SELECT name FROM users WHERE id = ?', [b.owner_id])?.name ?? '',
+    mine: b.owner_id === meId,
+    questions: JSON.parse(b.questions) as Question[],
+    updatedAt: b.updated_at,
+  });
+  const myBank = (u: UserRow, id: string): BankRow => {
+    const b = db.get<BankRow>('SELECT * FROM question_banks WHERE id = ?', [id]);
+    if (!b || b.school_id !== u.school_id) throw new HttpError(404, 'Question bank not found.');
+    if (b.owner_id !== u.id && u.role !== 'admin') throw new HttpError(403, 'Only the teacher who made this bank can change it.');
+    return b;
+  };
+  /** Banks are shared across the school: anyone can draw from them, only the owner edits. */
+  route('GET', '/question-banks', (c) => {
+    const u = requireStaff(c);
+    return db.all<BankRow>('SELECT * FROM question_banks WHERE school_id = ? ORDER BY title', [u.school_id]).map((b) => bankView(b, u.id));
+  });
+  route('POST', '/question-banks', (c) => {
+    const u = requireStaff(c);
+    const id = randomUUID();
+    let questions: Question[] = parseQuestions(c.body.questions);
+    if (typeof c.body.fromAssignment === 'string') {
+      const a = assignmentRow(c.body.fromAssignment);
+      teacherClass(u, a.class_id);
+      questions = JSON.parse(a.questions) as Question[];
+    }
+    db.run('INSERT INTO question_banks (id, school_id, owner_id, title, subject, questions, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+      id,
+      u.school_id,
+      u.id,
+      str(c.body, 'title', { max: 120 }),
+      str(c.body, 'subject', { optional: true, max: 60 }),
+      JSON.stringify(questions),
+      now(opts),
+      now(opts),
+    ]);
+    return { id };
+  });
+  route('PUT', '/question-banks/:id', (c, [id]) => {
+    const u = requireStaff(c);
+    const b = myBank(u, id!);
+    db.run('UPDATE question_banks SET title = ?, subject = ?, questions = ?, updated_at = ? WHERE id = ?', [
+      c.body.title !== undefined ? str(c.body, 'title', { max: 120 }) : b.title,
+      c.body.subject !== undefined ? str(c.body, 'subject', { optional: true, max: 60 }) : b.subject,
+      c.body.questions !== undefined ? JSON.stringify(parseQuestions(c.body.questions)) : b.questions,
+      now(opts),
+      b.id,
+    ]);
+    return bankView(db.get<BankRow>('SELECT * FROM question_banks WHERE id = ?', [b.id])!, u.id);
+  });
+  route('DELETE', '/question-banks/:id', (c, [id]) => {
+    const u = requireStaff(c);
+    db.run('DELETE FROM question_banks WHERE id = ?', [myBank(u, id!).id]);
+    return { ok: true };
+  });
+  /** A teacher previews what one random student would get, numbers filled in. */
+  route('GET', '/assignments/:id/preview-copy', (c, [id]) => {
+    const u = requireStaff(c);
+    const a = assignmentRow(id!);
+    teacherClass(u, a.class_id);
+    const rnd = seeded(`${a.id}:${c.url.searchParams.get('seed') ?? Math.random()}`);
+    let qs = (JSON.parse(a.questions) as Question[]).map((q) => instantiate(q, rnd));
+    for (const d of drawsOf(a)) {
+      const bank = bankById(d.bankId);
+      if (bank) qs = [...qs, ...draw(JSON.parse(bank.questions) as Question[], d.count, rnd).map((q) => ({ ...instantiate(q, rnd), fromBank: bank.title }))];
+    }
+    return qs;
+  });
+
+  // Full-screen test mode: the browser reports when a student leaves the test, and the teacher sees it live.
+  const focusOf = (assignmentId: string, studentId: string): FocusSummary => {
+    const events = db.all<{ kind: FocusSummary['events'][number]['kind']; at: string; away_ms: number }>('SELECT kind, at, away_ms FROM focus_events WHERE assignment_id = ? AND student_id = ? ORDER BY at', [assignmentId, studentId]);
+    return {
+      left: events.filter((e) => e.kind === 'left').length,
+      exitedFullscreen: events.filter((e) => e.kind === 'exit_fullscreen').length,
+      awayMs: events.reduce((t, e) => t + (e.kind === 'returned' ? e.away_ms : 0), 0),
+      events: events.map((e) => ({ kind: e.kind, at: e.at, awayMs: e.away_ms })),
+    };
+  };
+  route('POST', '/assignments/:id/focus', (c, [id]) => {
+    const u = requireStudent(c);
+    const a = assignmentRow(id!);
+    if (!isAssigned(a.id, u.id)) throw new HttpError(404, 'Assignment not found.');
+    const sub = db.get<{ submitted_at: string | null }>('SELECT submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
+    if (!sub || sub.submitted_at) return { ok: true };
+    const kind = c.body.kind === 'exit_fullscreen' ? 'exit_fullscreen' : c.body.kind === 'returned' ? 'returned' : 'left';
+    const awayMs = kind === 'returned' ? (num(c.body, 'awayMs', 0, 0, 24 * 3600_000) ?? 0) : 0;
+    if (Number(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM focus_events WHERE assignment_id = ? AND student_id = ?', [a.id, u.id])?.n ?? 0) > 500) return { ok: true };
+    db.run('INSERT INTO focus_events (id, assignment_id, student_id, kind, away_ms, at) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), a.id, u.id, kind, Math.round(awayMs), now(opts)]);
+    const k = classFor(a.class_id);
+    const f = focusOf(a.id, u.id);
+    const watchers = [k.teacher_id, ...db.all<{ user_id: string }>('SELECT user_id FROM class_teachers WHERE class_id = ?', [k.id]).map((r) => r.user_id).filter((id) => coRole(k.id, id))];
+    for (const t of watchers) publish(t, 'focus', { assignmentId: a.id, studentId: u.id, studentName: u.name, kind, left: f.left + f.exitedFullscreen });
+    if (kind !== 'returned' && f.left + f.exitedFullscreen === 3)
+      for (const t of watchers)
+        notifyOnce(t, { kind: 'integrity', title: `${u.name} has left ${a.title} 3 times`, body: 'Full-screen mode recorded it. Open their work to see when.', link: `work/${a.id}/${u.id}`, key: `focus3:${a.id}:${u.id}` });
+    return { ok: true };
+  });
+  route('GET', '/assignments/:id/focus', (c, [id]) => {
+    const u = requireStaff(c);
+    const a = assignmentRow(id!);
+    teacherClass(u, a.class_id);
+    const sid = c.url.searchParams.get('student');
+    if (sid) return focusOf(a.id, sid);
+    return db
+      .all<{ student_id: string; name: string }>('SELECT DISTINCT f.student_id, u.name FROM focus_events f JOIN users u ON u.id = f.student_id WHERE f.assignment_id = ? ORDER BY u.name', [a.id])
+      .map((r) => ({ studentId: r.student_id, name: r.name, ...focusOf(a.id, r.student_id), events: undefined }));
+  });
+
+  // Accommodations: set once per student, applied to every assignment.
+  const accView = (r: AccRow): Accommodation => ({ classId: r.class_id, extraTimePct: r.extra_time_pct, extraDays: r.extra_days, fewerChoices: !!r.fewer_choices, tutorExtra: !!r.tutor_extra, notes: r.notes });
+  const staffForStudent = (u: UserRow, studentId: string) => {
+    const s = db.get<UserRow>("SELECT * FROM users WHERE id = ? AND role = 'student'", [studentId]);
+    if (!s || s.school_id !== u.school_id) throw new HttpError(404, 'Student not found.');
+    if (u.role !== 'admin' && !staffClassIds(u).some((cid) => isEnrolled(cid, studentId))) throw new HttpError(403, 'Not your student.');
+    return s;
+  };
+  route('GET', '/students/:id/accommodations', (c, [id]) => {
+    const u = requireStaff(c);
+    staffForStudent(u, id!);
+    return db.all<AccRow>('SELECT * FROM accommodations WHERE student_id = ? ORDER BY class_id', [id!]).map(accView);
+  });
+  route('PUT', '/students/:id/accommodations', (c, [id]) => {
+    const u = requireStaff(c);
+    const s = staffForStudent(u, id!);
+    const classId = typeof c.body.classId === 'string' ? c.body.classId : '';
+    if (classId) teacherClass(u, classId);
+    const prevDays = (cid: string) => accommodationOf(s.id, cid)?.extra_days ?? 0;
+    const before = new Map(db.all<{ assignment_id: string; class_id: string }>("SELECT t.assignment_id, a.class_id FROM assignment_targets t JOIN assignments a ON a.id = t.assignment_id WHERE t.student_id = ? AND a.status = 'published'", [s.id]).map((x) => [x.assignment_id, prevDays(x.class_id)]));
+    const r = {
+      extra_time_pct: num(c.body, 'extraTimePct', 0, 0, 200) ?? 0,
+      extra_days: num(c.body, 'extraDays', 0, 0, 14) ?? 0,
+      fewer_choices: c.body.fewerChoices ? 1 : 0,
+      tutor_extra: c.body.tutorExtra ? 1 : 0,
+      notes: str(c.body, 'notes', { optional: true, max: 2000 }),
+    };
+    if (!r.extra_time_pct && !r.extra_days && !r.fewer_choices && !r.tutor_extra && !r.notes) db.run('DELETE FROM accommodations WHERE student_id = ? AND class_id = ?', [s.id, classId]);
+    else
+      db.run(
+        `INSERT INTO accommodations (student_id, class_id, extra_time_pct, extra_days, fewer_choices, tutor_extra, notes, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(student_id, class_id) DO UPDATE SET extra_time_pct = excluded.extra_time_pct, extra_days = excluded.extra_days, fewer_choices = excluded.fewer_choices,
+           tutor_extra = excluded.tutor_extra, notes = excluded.notes, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+        [s.id, classId, r.extra_time_pct, r.extra_days, r.fewer_choices, r.tutor_extra, r.notes, u.id, now(opts)],
+      );
+    // New due dates for open work. A copy of questions not yet opened picks up fewer choices when first opened.
+    for (const [aid, days] of before) applyExtraDays(aid, { days, student: s.id });
+    return { ok: true };
+  });
+  /** Who in a class has supports, for the teacher and for a substitute. */
+  route('GET', '/classes/:id/accommodations', (c, [id]) => {
+    const k = teacherClass(requireStaff(c), id!);
+    return studentsIn(k.id)
+      .map((s) => ({ studentId: s.id, name: s.name, acc: accommodationOf(s.id, k.id) }))
+      .filter((x) => x.acc)
+      .map((x) => ({ studentId: x.studentId, name: x.name, ...accView(x.acc!) }));
+  });
+
   // Co-teachers and substitutes.
   route('GET', '/classes/:id/teachers', (c, [id]) => {
     const k = teacherClass(requireStaff(c), id!);
@@ -4363,12 +4603,12 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const u = requireStaff(c);
     const a = assignmentRow(id!);
     teacherClass(u, a.class_id);
-    const questions = JSON.parse(a.questions) as Question[];
     const out: { studentId: string; name: string; submissionId: string; questionId: string; n: number; prompt: string; answer: string; max: number; earned: number; note: string; feedback: string }[] = [];
     for (const s of submittedIn(a.id)) {
       const g = gradeOf(s.id);
       if (!g || g.status === 'reviewed') continue;
       const answers = JSON.parse(s.answers) as Record<string, string>;
+      const questions = questionsOf(a, s.student_id);
       for (const r of g.workDetail.filter((x) => x.needsReview)) {
         const qi = questions.findIndex((q) => q.id === r.questionId);
         if (qi < 0) continue;

@@ -1024,5 +1024,63 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     [okafor, 'No problem. I will take attendance and leave you a note.', 17],
   ]);
 
+  // Tests: two question banks, a full-screen quiz that draws from one, a few students mid-test, and accommodations.
+  const bank = (owner: string, title: string, subject: string, qs: Question[]) => {
+    const id = randomUUID();
+    db.run('INSERT INTO question_banks (id, school_id, owner_id, title, subject, questions, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [id, school, owner, title, subject, JSON.stringify(qs), iso(NOW - 9 * D), iso(NOW - 2 * D)]);
+    return id;
+  };
+  const factorBank = bank(teacher, 'Factoring practice', 'Mathematics', [
+    { id: 'f1', type: 'numeric', prompt: 'x² + {s}x + c factors as (x + {a})(x + b). What is b?', answer: '{s}-{a}', points: 1, vars: { a: { min: 2, max: 6 }, s: { min: 9, max: 13 } } },
+    { id: 'f2', type: 'numeric', prompt: 'One root of x² − {r}x = 0 is 0. What is the other root?', answer: '{r}', points: 1, vars: { r: { min: 3, max: 12 } } },
+    { id: 'f3', type: 'numeric', prompt: 'Solve (x − {a})(x + 4) = 0 for the positive root.', answer: '{a}', points: 1, vars: { a: { min: 2, max: 9 } } },
+    { id: 'f4', type: 'mc', prompt: 'Which is the factored form of x² − 9?', choices: ['(x − 3)(x + 3)', '(x − 9)(x + 1)', '(x − 3)²', '(x + 9)(x − 1)'], answer: '(x − 3)(x + 3)', points: 1 },
+    { id: 'f5', type: 'mc', prompt: 'Which pair multiplies to 12 and adds to 7?', choices: ['3 and 4', '2 and 6', '1 and 12', '−3 and −4'], answer: '3 and 4', points: 1 },
+    { id: 'f6', type: 'numeric', prompt: 'Expand (x + {a})(x + {b}). What is the constant term?', answer: '{a}*{b}', points: 1, vars: { a: { min: 2, max: 7 }, b: { min: 2, max: 7 } } },
+    { id: 'f7', type: 'numeric', prompt: 'Expand (x + {a})(x + {b}). What is the coefficient of x?', answer: '{a}+{b}', points: 1, vars: { a: { min: 1, max: 8 }, b: { min: 1, max: 8 } } },
+    { id: 'f8', type: 'mc', prompt: 'What is the greatest common factor of 6x² + 9x?', choices: ['3x', '3', 'x', '6x'], answer: '3x', points: 1 },
+    { id: 'f9', type: 'short', prompt: 'Explain in one sentence why (x − 2)(x − 5) = 0 means x = 2 or x = 5.', answer: 'zero product, one factor is zero', points: 2 },
+    { id: 'f10', type: 'numeric', prompt: 'A rectangle has area x² + {s}x + c and width x + {a}. Its length is x + b. What is b?', answer: '{s}-{a}', points: 2, vars: { a: { min: 2, max: 4 }, s: { min: 7, max: 9 } } },
+  ]);
+  bank(okafor, 'Cell biology review', 'Science', [
+    { id: 'c1', type: 'mc', prompt: 'Which organelle releases energy from glucose?', choices: ['Mitochondria', 'Chloroplast', 'Ribosome', 'Golgi body'], answer: 'Mitochondria', points: 1 },
+    { id: 'c2', type: 'mc', prompt: 'Which structure do plant cells have that animal cells do not?', choices: ['Cell wall', 'Nucleus', 'Cell membrane', 'Ribosome'], answer: 'Cell wall', points: 1 },
+    { id: 'c3', type: 'numeric', prompt: 'A microscope has a {e}× eyepiece and a {o}× objective. What is the total magnification?', answer: '{e}*{o}', points: 1, vars: { e: { min: 10, max: 15, step: 5 }, o: { min: 4, max: 40, step: 36 } } },
+    { id: 'c4', type: 'short', prompt: 'What does the cell membrane do?', answer: 'controls what enters and leaves', points: 2 },
+    { id: 'c5', type: 'mc', prompt: 'Where are proteins made?', choices: ['Ribosomes', 'Vacuole', 'Cell wall', 'Lysosome'], answer: 'Ribosomes', points: 1 },
+  ]);
+  const quizId = randomUUID();
+  const quizDue = Date.parse(`${schoolDay(2)}T15:00:00Z`);
+  const quizQs: Question[] = [
+    { id: 'z1', type: 'numeric', prompt: 'The equation x² − {s}x + c = 0 has one root {a}. What is the other root?', answer: '{s}-{a}', points: 2, vars: { a: { min: 2, max: 5 }, s: { min: 9, max: 12 } } },
+    { id: 'z2', type: 'numeric', prompt: 'A ball is thrown and its height is h = −5t² + {v}t. After how many seconds does it land?', answer: '{v}/5', points: 2, vars: { v: { min: 10, max: 30, step: 5 } } },
+  ];
+  db.run(
+    `INSERT INTO assignments (id, class_id, title, kind, instructions, materials, questions, ai_mode, ai_max_messages, ai_blocked_topics, ai_weight, time_limit_min, due_at, status, target_group, published_at, created_at, lockdown, draws)
+     VALUES (?, ?, 'Quadratics quiz', 'test', ?, '', ?, 'off', 20, '', 0, 30, ?, 'published', '', ?, ?, 1, ?)`,
+    [quizId, math, 'Full-screen quiz. Everyone gets their own numbers and three questions from the factoring bank. Show your work on paper.', JSON.stringify(quizQs), iso(quizDue), iso(NOW - 3 * H), iso(NOW - 2 * D), JSON.stringify([{ bankId: factorBank, count: 3 }])],
+  );
+  for (const st of bioStudents) db.run("INSERT INTO assignment_targets (assignment_id, student_id, reason, assigned_at) VALUES (?, ?, 'class', ?)", [quizId, st.id, iso(NOW - 3 * H)]);
+  post(math, teacher, 'The **Quadratics quiz** is open. It runs full screen, and each of you gets different numbers, so comparing answers will not help.', NOW - 3 * H, { assignmentId: quizId });
+  const liamAcc = byEmail('liam@demo.teachaid');
+  const noahAcc = bioStudents.find((x) => x.name === 'Noah Williams')!;
+  db.run("INSERT INTO accommodations (student_id, class_id, extra_time_pct, extra_days, fewer_choices, tutor_extra, notes, updated_by, updated_at) VALUES (?, '', 50, 2, 0, 0, ?, ?, ?)", [liamAcc.id, 'IEP: writes tests in the resource room. Allowed a calculator.', teacher, iso(NOW - 20 * D)]);
+  db.run("INSERT INTO accommodations (student_id, class_id, extra_time_pct, extra_days, fewer_choices, tutor_extra, notes, updated_by, updated_at) VALUES (?, ?, 0, 0, 1, 1, ?, ?, ?)", [noahAcc.id, math, 'Reads slowly; fewer options helps.', teacher, iso(NOW - 12 * D)]);
+  db.run('UPDATE assignment_targets SET due_override = ? WHERE assignment_id = ? AND student_id = ?', [iso(quizDue + 2 * D), quizId, liamAcc.id]);
+  const midTest: [string, [string, number][]][] = [
+    ['kofi@demo.teachaid', [['exit_fullscreen', 0], ['left', 0], ['returned', 41_000], ['left', 0], ['returned', 9_000]]],
+    ['mateo@demo.teachaid', [['left', 0], ['returned', 6_000]]],
+    ['chloe@demo.teachaid', []],
+    ['priya@demo.teachaid', []],
+  ];
+  midTest.forEach(([email, evs], i) => {
+    const st = byEmail(email);
+    if (!st) return;
+    const startedAt = NOW - (14 - i) * 60_000;
+    db.run("INSERT INTO submissions (id, assignment_id, student_id, answers, started_at) VALUES (?, ?, ?, '{}', ?)", [randomUUID(), quizId, st.id, iso(startedAt)]);
+    evs.forEach(([kind, away], j) => db.run('INSERT INTO focus_events (id, assignment_id, student_id, kind, away_ms, at) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), quizId, st.id, kind, away, iso(startedAt + (j + 2) * 70_000)]));
+  });
+  if (midTest[0]) note(teacher, 'integrity', `${byEmail('kofi@demo.teachaid')?.name ?? 'Kofi'} has left Quadratics quiz 3 times`, 'Full-screen mode recorded it. Open their work to see when.', `work/${quizId}/${byEmail('kofi@demo.teachaid')?.id}`, NOW - 6 * 60_000, false);
+
   return { teacher: 'teacher@demo.teachaid', students: ['ava@demo.teachaid', 'liam@demo.teachaid', 'maya@demo.teachaid'], password: DEMO_PASSWORD };
 }

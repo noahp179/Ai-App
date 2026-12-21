@@ -375,6 +375,53 @@ export function migrateClassroom(db: Db): void {
       db.userVersion = 11;
     });
   }
+  if (db.userVersion < 12) {
+    db.tx(() => {
+      db.exec(`
+        ALTER TABLE assignments ADD COLUMN lockdown INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE assignments ADD COLUMN draws TEXT NOT NULL DEFAULT '[]';
+        CREATE TABLE personal_questions (
+          assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          questions TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (assignment_id, student_id)
+        );
+        CREATE TABLE question_banks (
+          id TEXT PRIMARY KEY,
+          school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+          owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          subject TEXT NOT NULL DEFAULT '',
+          questions TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE focus_events (
+          id TEXT PRIMARY KEY,
+          assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL CHECK (kind IN ('left', 'exit_fullscreen', 'returned')),
+          away_ms INTEGER NOT NULL DEFAULT 0,
+          at TEXT NOT NULL
+        );
+        CREATE INDEX focus_events_by_work ON focus_events(assignment_id, student_id, at);
+        CREATE TABLE accommodations (
+          student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          class_id TEXT NOT NULL DEFAULT '',
+          extra_time_pct INTEGER NOT NULL DEFAULT 0,
+          extra_days INTEGER NOT NULL DEFAULT 0,
+          fewer_choices INTEGER NOT NULL DEFAULT 0,
+          tutor_extra INTEGER NOT NULL DEFAULT 0,
+          notes TEXT NOT NULL DEFAULT '',
+          updated_by TEXT,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (student_id, class_id)
+        );
+      `);
+      db.userVersion = 12;
+    });
+  }
 }
 
 function migrateV1(db: Db): void {

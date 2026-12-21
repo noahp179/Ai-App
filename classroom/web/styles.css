@@ -618,3 +618,27 @@ svg.trend { width: 100%; height: auto; margin: var(--space-2) 0; }
   .lessons-layout, .messages-layout, .profile-insights { grid-template-columns: 1fr; }
 }
 .chips .chip { --c: var(--accent); display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+
+/* ---------- Round 8: tests and accommodations ---------- */
+.lock-cover { position: fixed; inset: 0; z-index: 50; background: rgba(15, 23, 42, 0.86); display: grid; place-items: center; }
+.lock-cover .card { max-width: 440px; text-align: center; }
+.lock-cover h2 { margin: 0 0 var(--space-2); }
+.lock-count { position: fixed; top: 12px; right: 16px; z-index: 40; background: var(--warn-soft); color: var(--warn); font-weight: 600; font-size: 13px; padding: 4px 10px; border-radius: 999px; }
+.vars { margin-top: var(--space-3); padding: var(--space-3); border: 1px dashed var(--accent); border-radius: 10px; background: var(--accent-soft); display: flex; flex-direction: column; gap: var(--space-2); }
+.vars p { margin: 0; }
+.var-row input { width: 80px; flex: none; }
+.var-row input[aria-label='Name'] { width: 70px; font-family: ui-monospace, monospace; }
+.vars-toggle { display: inline-block; margin-top: var(--space-2); }
+.draws { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--line); }
+.draws h4 { margin-top: 0; }
+.draw-row { margin-bottom: var(--space-2); }
+.draw-row input { width: 72px; flex: none; }
+.draws select { max-width: 420px; }
+.preview-copy { margin-top: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); align-items: flex-start; }
+.preview-copy ol { margin: 0; padding-left: 20px; }
+.acc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-3); align-items: end; }
+.focus-log { margin: var(--space-2) 0 0; }
+.focus-log li { padding: 2px 0; }
+.acc-scope { margin: var(--space-2) 0 var(--space-3); }
+.acc-grid { margin-bottom: var(--space-3); }
+.acc-checks { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-3); }

@@ -3,8 +3,9 @@ import { AI_MODE_HELP, AI_MODE_LABELS, type AiMode, type Assignment, type Questi
 import { api, go, useLoad } from '../api';
 import { Err, Field, useAction } from '../ui';
 import { WorkloadStrip } from './Calendar';
+import { instantiate } from '../../variants';
 import { CopilotCard, SkillTags } from './Learning';
-import type { CurriculumView, MarkCategory, Rubric } from '../../shared';
+import type { CurriculumView, ExpectationView, MarkCategory, QuestionBank, Rubric } from '../../shared';
 
 const TYPE_LABELS: Record<QuestionType, string> = { mc: 'Multiple choice', numeric: 'Number', short: 'Short answer', long: 'Written answer' };
 const ANSWER_HINT: Record<QuestionType, string> = {
@@ -33,7 +34,10 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
     publishAt: '',
     targetGroup: '',
     showThinking: false,
+    lockdown: false,
   });
+  const [draws, setDraws] = useState<{ bankId: string; count: number }[]>([]);
+  const banks = useLoad<QuestionBank[]>('/question-banks');
   const [questions, setQuestions] = useState<Question[]>([blank()]);
   const a = useAction();
   useEffect(() => {
@@ -53,7 +57,9 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
       publishAt: toLocal(x.publishAt),
       targetGroup: x.targetGroup === '__individual__' ? '' : x.targetGroup,
       showThinking: x.showThinking,
+      lockdown: x.lockdown,
     });
+    setDraws(x.draws.map((d) => ({ bankId: d.bankId, count: d.count })));
     setQuestions(x.questions.length ? x.questions : [blank()]);
   }, [existing.data]);
   const cls = classId ?? existing.data?.classId;
@@ -71,6 +77,7 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
     dueAt: f.dueAt ? new Date(f.dueAt).toISOString() : null,
     publishAt: canSchedule && f.publishAt ? new Date(f.publishAt).toISOString() : null,
     questions: questions.filter((q) => q.prompt.trim()),
+    draws,
   });
   const save = (how: 'draft' | 'post' | 'template' | 'schedule') =>
     a.run(async () => {
@@ -83,7 +90,7 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
       }
       go(how === 'template' ? `class/${cls}/auto` : how === 'schedule' ? `class/${cls}/assignments` : `assignment/${id}`);
     });
-  const setKind = (kind: Assignment['kind']) => setF({ ...f, kind, ...(kind === 'test' ? { aiMode: 'off' as AiMode, timeLimitMin: f.timeLimitMin || 30 } : {}) });
+  const setKind = (kind: Assignment['kind']) => setF({ ...f, kind, ...(kind === 'test' ? { aiMode: 'off' as AiMode, timeLimitMin: f.timeLimitMin || 30, lockdown: true } : {}) });
   return (
     <div className="page">
       <h1>{assignmentId ? 'Edit assignment' : 'New assignment'}</h1>
@@ -122,6 +129,12 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
             )}
           </div>
           {cls && <WorkloadStrip classId={cls} kind={f.kind} exclude={assignmentId} value={f.dueAt} onPick={pickDue} />}
+          <label className="check thinking-toggle">
+            <input type="checkbox" checked={f.lockdown} onChange={(e) => setF({ ...f, lockdown: e.target.checked })} />
+            <span>
+              <strong>Full-screen mode.</strong> <span className="muted">The work opens full screen. If a student switches tabs, leaves the window or exits full screen, you see when and for how long.</span>
+            </span>
+          </label>
           <Field label="Instructions">
             <textarea rows={3} value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} />
           </Field>
@@ -168,89 +181,43 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
         <div className="card">
           <h3>Questions</h3>
           {questions.map((q, i) => (
-            <div key={q.id} className="q-edit">
-              <div className="row between">
-                <strong>Question {i + 1}</strong>
-                <div className="row">
-                  <select value={q.type} onChange={(e) => setQ(i, { type: e.target.value as QuestionType, answer: '', choices: e.target.value === 'mc' ? ['', ''] : undefined })}>
-                    {(Object.keys(TYPE_LABELS) as QuestionType[]).map((t) => (
-                      <option key={t} value={t}>
-                        {TYPE_LABELS[t]}
-                      </option>
-                    ))}
-                  </select>
-                  <input className="small-input" type="number" min={1} value={q.points} onChange={(e) => setQ(i, { points: Number(e.target.value) })} title="Points" /> pts
-                  <button className="link danger" onClick={() => setQuestions(questions.filter((_, j) => j !== i))}>
+            <QuestionEditor key={q.id} q={q} n={i + 1} exps={exps} cats={cats} rubrics={rubrics.data ?? []} set={(patch) => setQ(i, patch)} onRemove={() => setQuestions(questions.filter((_, j) => j !== i))} />
+          ))}
+          <button onClick={() => setQuestions([...questions, blank()])}>Add question</button>
+          <div className="draws">
+            <h4>Random questions from a bank</h4>
+            <p className="muted small">
+              Each student also gets questions picked at random from a question bank, so neighbours have different tests. <a href="#/banks">Manage question banks</a>
+            </p>
+            {draws.map((d, i) => {
+              const b = (banks.data ?? []).find((x) => x.id === d.bankId);
+              return (
+                <div key={i} className="row draw-row">
+                  <input type="number" min={1} max={b?.questions.length ?? 50} value={d.count} onChange={(e) => setDraws(draws.map((x, j) => (j === i ? { ...x, count: Number(e.target.value) } : x)))} />
+                  <span className="small">
+                    questions from <strong>{b?.title ?? 'a deleted bank'}</strong>
+                    {b ? <span className="muted"> ({b.questions.length} in the bank)</span> : null}
+                  </span>
+                  <button className="link small danger" onClick={() => setDraws(draws.filter((_, j) => j !== i))}>
                     Remove
                   </button>
                 </div>
-              </div>
-              <textarea rows={2} placeholder="Question" value={q.prompt} onChange={(e) => setQ(i, { prompt: e.target.value })} />
-              <SkillTags exps={exps} value={q.skills ?? []} onChange={(skills) => setQ(i, { skills })} />
-              {(cats.length > 0 || ((q.type === 'short' || q.type === 'long') && (rubrics.data ?? []).length > 0)) && (
-                <div className="row wrap q-tags">
-                  {cats.length > 0 && (
-                    <label className="inline-field">
-                      Category
-                      <select value={q.category ?? ''} onChange={(e) => setQ(i, { category: e.target.value || undefined })}>
-                        <option value="">None</option>
-                        {cats.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                  {(q.type === 'short' || q.type === 'long') && (rubrics.data ?? []).length > 0 && (
-                    <label className="inline-field">
-                      Grade with rubric
-                      <select value={q.rubricId ?? ''} onChange={(e) => setQ(i, { rubricId: e.target.value || undefined })}>
-                        <option value="">No rubric</option>
-                        {(rubrics.data ?? []).map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {r.title}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                </div>
-              )}
-              {q.type === 'mc' && (
-                <div className="choices">
-                  {(q.choices ?? []).map((c, ci) => (
-                    <div key={ci} className="row">
-                      <input type="radio" name={`ans-${q.id}`} checked={!!c && q.answer === c} onChange={() => setQ(i, { answer: c })} title="Correct answer" />
-                      <input
-                        placeholder={`Choice ${ci + 1}`}
-                        value={c}
-                        onChange={(e) => {
-                          const choices = [...(q.choices ?? [])];
-                          const was = choices[ci];
-                          choices[ci] = e.target.value;
-                          setQ(i, { choices, answer: q.answer === was ? e.target.value : q.answer });
-                        }}
-                      />
-                    </div>
+              );
+            })}
+            {(banks.data ?? []).filter((b) => !draws.some((d) => d.bankId === b.id)).length > 0 && (
+              <select value="" onChange={(e) => e.target.value && setDraws([...draws, { bankId: e.target.value, count: Math.min(5, (banks.data ?? []).find((b) => b.id === e.target.value)?.questions.length ?? 5) }])}>
+                <option value="">+ Add questions from a bank</option>
+                {(banks.data ?? [])
+                  .filter((b) => !draws.some((d) => d.bankId === b.id))
+                  .map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.title} ({b.questions.length} questions{b.mine ? '' : `, by ${b.ownerName}`})
+                    </option>
                   ))}
-                  <button className="link" onClick={() => setQ(i, { choices: [...(q.choices ?? []), ''] })}>
-                    Add choice
-                  </button>
-                </div>
-              )}
-              {q.type !== 'mc' && (
-                <Field label="Answer" hint={ANSWER_HINT[q.type]}>
-                  {q.type === 'long' ? <textarea rows={2} value={q.answer} onChange={(e) => setQ(i, { answer: e.target.value })} /> : <input value={q.answer} onChange={(e) => setQ(i, { answer: e.target.value })} />}
-                </Field>
-              )}
-              {q.type === 'mc' && <div className="muted small">{ANSWER_HINT.mc}</div>}
-              <Field label="Explanation (optional)" hint="Shown only after grading, when the student reviews answers with the tutor.">
-                <textarea rows={2} value={q.explanation ?? ''} onChange={(e) => setQ(i, { explanation: e.target.value })} />
-              </Field>
-            </div>
-          ))}
-          <button onClick={() => setQuestions([...questions, blank()])}>Add question</button>
+              </select>
+            )}
+            {assignmentId && (draws.length > 0 || questions.some((q) => q.vars)) && <PreviewCopy assignmentId={assignmentId} />}
+          </div>
         </div>
 
         <Err msg={a.error ?? existing.error} />
@@ -279,6 +246,192 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** One question's editor: type, points, prompt, tags, answer, different numbers per student and explanation. */
+export function QuestionEditor({
+  q,
+  n,
+  exps,
+  cats,
+  rubrics,
+  set,
+  onRemove,
+}: {
+  q: Question;
+  n: number;
+  exps: ExpectationView[];
+  cats: MarkCategory[];
+  rubrics: Rubric[];
+  set: (patch: Partial<Question>) => void;
+  onRemove: () => void;
+}) {
+  return (
+<div className="q-edit">
+      <div className="row between">
+        <strong>Question {n}</strong>
+        <div className="row">
+          <select value={q.type} onChange={(e) => set({ type: e.target.value as QuestionType, answer: '', choices: e.target.value === 'mc' ? ['', ''] : undefined })}>
+            {(Object.keys(TYPE_LABELS) as QuestionType[]).map((t) => (
+              <option key={t} value={t}>
+                {TYPE_LABELS[t]}
+              </option>
+            ))}
+          </select>
+          <input className="small-input" type="number" min={1} value={q.points} onChange={(e) => set({ points: Number(e.target.value) })} title="Points" /> pts
+          <button className="link danger" onClick={onRemove}>
+            Remove
+          </button>
+        </div>
+      </div>
+      <textarea rows={2} placeholder="Question" value={q.prompt} onChange={(e) => set({ prompt: e.target.value })} />
+      <SkillTags exps={exps} value={q.skills ?? []} onChange={(skills) => set({ skills })} />
+      {(cats.length > 0 || ((q.type === 'short' || q.type === 'long') && rubrics.length > 0)) && (
+        <div className="row wrap q-tags">
+          {cats.length > 0 && (
+            <label className="inline-field">
+              Category
+              <select value={q.category ?? ''} onChange={(e) => set({ category: e.target.value || undefined })}>
+                <option value="">None</option>
+                {cats.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {(q.type === 'short' || q.type === 'long') && rubrics.length > 0 && (
+            <label className="inline-field">
+              Grade with rubric
+              <select value={q.rubricId ?? ''} onChange={(e) => set({ rubricId: e.target.value || undefined })}>
+                <option value="">No rubric</option>
+                {rubrics.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+      {q.type === 'mc' && (
+        <div className="choices">
+          {(q.choices ?? []).map((c, ci) => (
+            <div key={ci} className="row">
+              <input type="radio" name={`ans-${q.id}`} checked={!!c && q.answer === c} onChange={() => set({ answer: c })} title="Correct answer" />
+              <input
+                placeholder={`Choice ${ci + 1}`}
+                value={c}
+                onChange={(e) => {
+                  const choices = [...(q.choices ?? [])];
+                  const was = choices[ci];
+                  choices[ci] = e.target.value;
+                  set({ choices, answer: q.answer === was ? e.target.value : q.answer });
+                }}
+              />
+            </div>
+          ))}
+          <button className="link" onClick={() => set({ choices: [...(q.choices ?? []), ''] })}>
+            Add choice
+          </button>
+        </div>
+      )}
+      {q.type !== 'mc' && (
+        <Field label="Answer" hint={ANSWER_HINT[q.type]}>
+          {q.type === 'long' ? <textarea rows={2} value={q.answer} onChange={(e) => set({ answer: e.target.value })} /> : <input value={q.answer} onChange={(e) => set({ answer: e.target.value })} />}
+        </Field>
+      )}
+      {q.type === 'mc' && <div className="muted small">{ANSWER_HINT.mc}</div>}
+      {q.type !== 'long' && <VarsEditor q={q} set={set} />}
+      <Field label="Explanation (optional)" hint="Shown only after grading, when the student reviews answers with the tutor.">
+        <textarea rows={2} value={q.explanation ?? ''} onChange={(e) => set({ explanation: e.target.value })} />
+      </Field>
+    </div>
+  );
+}
+
+/** One worked example, so the teacher can check the formula before saving. */
+function Example({ q }: { q: Question }) {
+  let ex: Question | null = null;
+  let problem = '';
+  try {
+    ex = instantiate(q, () => 0.37);
+    if (q.type === 'numeric' && !Number.isFinite(Number(ex.answer))) problem = 'The answer formula does not give a number.';
+  } catch (e) {
+    problem = `The answer formula has a problem: ${(e as Error).message}`;
+  }
+  return problem ? <div className="error small">{problem}</div> : ex ? <div className="muted small">Example: “{ex.prompt}” Answer: {ex.answer || '…'}</div> : null;
+}
+
+/** Different numbers for each student: name ranges, write {name} in the question and a formula as the answer. */
+function VarsEditor({ q, set }: { q: Question; set: (patch: Partial<Question>) => void }) {
+  const vars = q.vars;
+  const rows = Object.entries(vars ?? {});
+  const update = (next: [string, { min: number; max: number; step?: number }][]) => set({ vars: next.length ? Object.fromEntries(next) : undefined });
+  if (!vars)
+    return (
+      <button className="link small vars-toggle" onClick={() => set({ vars: { a: { min: 2, max: 9 } } })}>
+        Give each student different numbers
+      </button>
+    );
+  return (
+    <div className="vars">
+      <div className="row between">
+        <strong className="small">Different numbers for each student</strong>
+        <button className="link small danger" onClick={() => set({ vars: undefined })}>
+          Turn off
+        </button>
+      </div>
+      <p className="muted small">
+        Write a name in braces in the question, like {'{a}'}. Each student gets their own number from the range.{' '}
+        {q.type === 'numeric' ? 'The answer can be a formula, like {a}*{b} or ({a}+{b})/2.' : 'You can use the names in the choices and answer too.'}
+      </p>
+      {rows.map(([name, r], i) => (
+        <div key={i} className="row var-row">
+          <input aria-label="Name" value={name} onChange={(e) => update(rows.map((x, j) => (j === i ? [e.target.value.replace(/[^a-z0-9]/gi, '').slice(0, 12) || 'a', x[1]] : x)))} />
+          <span className="small muted">from</span>
+          <input type="number" aria-label="Lowest" value={r.min} onChange={(e) => update(rows.map((x, j) => (j === i ? [x[0], { ...x[1], min: Number(e.target.value) }] : x)))} />
+          <span className="small muted">to</span>
+          <input type="number" aria-label="Highest" value={r.max} onChange={(e) => update(rows.map((x, j) => (j === i ? [x[0], { ...x[1], max: Number(e.target.value) }] : x)))} />
+          <span className="small muted">in steps of</span>
+          <input type="number" aria-label="Step" value={r.step ?? 1} onChange={(e) => update(rows.map((x, j) => (j === i ? [x[0], { ...x[1], step: Number(e.target.value) || 1 }] : x)))} />
+          <button className="link small danger" onClick={() => update(rows.filter((_, j) => j !== i))}>
+            Remove
+          </button>
+        </div>
+      ))}
+      <button className="link small" onClick={() => update([...rows, [String.fromCharCode(97 + rows.length), { min: 1, max: 10 }]])}>
+        Add a number
+      </button>
+      {q.prompt && <Example q={q} />}
+    </div>
+  );
+}
+
+/** Shows one student's copy, with numbers filled in and bank questions drawn, from the saved version. */
+function PreviewCopy({ assignmentId }: { assignmentId: string }) {
+  const [seed, setSeed] = useState<number | null>(null);
+  const { data } = useLoad<Question[]>(seed === null ? null : `/assignments/${assignmentId}/preview-copy?seed=${seed}`);
+  return (
+    <div className="preview-copy">
+      <button className="small" onClick={() => setSeed(Math.floor(Math.random() * 1e6))}>
+        {seed === null ? "Preview a student's copy" : 'Another student'}
+      </button>
+      {data && (
+        <ol className="small">
+          {data.map((q, i) => (
+            <li key={i}>
+              {q.prompt} <span className="muted">→ {q.answer}</span>
+              {q.fromBank && <span className="muted"> · from {q.fromBank}</span>}
+            </li>
+          ))}
+        </ol>
+      )}
+      <span className="muted small">Uses the last saved version.</span>
     </div>
   );
 }

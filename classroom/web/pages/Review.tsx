@@ -4,6 +4,7 @@ import { api, fmtDate, go, useEvents, useLoad } from '../api';
 import { Badge, Empty, Err, pct, tone, useAction } from '../ui';
 import { InsightsCard } from './Learning';
 import { GradingAssistant, ShareButton } from './TeacherTools';
+import { useFocusCounts } from './Supports';
 
 interface SubRow {
   studentId: string;
@@ -19,6 +20,7 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
   const subs = useLoad<SubRow[]>(`/assignments/${assignmentId}/submissions`);
   useEvents((ev) => ev === 'submitted' && subs.reload());
   const act = useAction();
+  const focus = useFocusCounts(assignmentId, !!a.data?.lockdown);
   if (!a.data) return <div className="page"><Err msg={a.error} /></div>;
   const x = a.data;
   const done = (subs.data ?? []).filter((s) => s.grade);
@@ -75,6 +77,7 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
                 <th>Work</th>
                 <th>AI use</th>
                 <th>Final</th>
+                {x.lockdown && <th>Full screen</th>}
               </tr>
             </thead>
             <tbody>
@@ -92,6 +95,7 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
                     )}{' '}
                     {s.grade?.status === 'reviewed' && <Badge tone="info">Reviewed</Badge>}
                   </td>
+                  {x.lockdown && <td>{focus.get(s.studentId) ? <Badge tone={focus.get(s.studentId)! >= 3 ? 'bad' : 'warn'}>Left {focus.get(s.studentId)}×</Badge> : s.startedAt ? <span className="muted small">Stayed</span> : '–'}</td>}
                 </tr>
               ))}
             </tbody>

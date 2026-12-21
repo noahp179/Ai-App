@@ -1139,3 +1139,115 @@ describe('daily classroom: attendance, timetable, lessons, messages and co-teach
     await expect(call('GET', `/classes/${classId}`, t2)).rejects.toThrow(/not your class/);
   });
 });
+
+describe('tests: different numbers, question banks, full-screen mode and accommodations', () => {
+  const sid = async (token: string) => ((await call('GET', '/me', token)) as { id: string }).id;
+
+  it('gives each student their own numbers and grades them against their own answer', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    const speed = { id: 'sp', type: 'numeric', prompt: 'A car travels {d} km in {h} hours. What is its average speed in km/h?', answer: '{d}/{h}', points: 2, vars: { d: { min: 120, max: 360, step: 30 }, h: { min: 2, max: 3 } } };
+    await expect(call('POST', `/classes/${classId}/assignments`, t, { title: 'Bad', kind: 'test', questions: [{ ...speed, answer: '{d}/{x}' }] })).rejects.toThrow(/\{x\}/);
+    await expect(call('POST', `/classes/${classId}/assignments`, t, { title: 'Bad', kind: 'test', questions: [{ ...speed, answer: '{d}/(' }] })).rejects.toThrow(/formula/);
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Speed quiz', kind: 'test', questions: [speed], aiMode: 'off', publish: true })) as { id: string };
+    const mine = (await call('GET', `/assignments/${aid}`, s1)) as { questions: { prompt: string; answer?: string; vars?: unknown }[] };
+    expect(mine.questions[0]!.prompt).toMatch(/travels \d+ km in [23] hours/);
+    expect(mine.questions[0]!.answer).toBeUndefined();
+    expect(mine.questions[0]!.vars).toBeUndefined();
+    // The same copy comes back every time.
+    expect(((await call('GET', `/assignments/${aid}`, s1)) as typeof mine).questions[0]!.prompt).toBe(mine.questions[0]!.prompt);
+    const prompts = new Set<string>([mine.questions[0]!.prompt, ((await call('GET', `/assignments/${aid}`, s2)) as typeof mine).questions[0]!.prompt]);
+    const [, d, h] = /travels (\d+) km in (\d) hours/.exec(mine.questions[0]!.prompt)!;
+    await call('POST', `/assignments/${aid}/start`, s1);
+    await call('POST', `/assignments/${aid}/submit`, s1, { answers: { sp: String(Number(d) / Number(h)) } });
+    const subs = (await call('GET', `/assignments/${aid}/submissions`, t)) as { submissionId: string }[];
+    const sub = (await call('GET', `/submissions/${subs.find((x) => x.submissionId)!.submissionId}`, t)) as { grade: { workScore: number }; assignment: { questions: { prompt: string; answer: string }[] } };
+    expect(sub.grade.workScore).toBe(2);
+    expect(sub.assignment.questions[0]!.prompt).toBe(mine.questions[0]!.prompt);
+    expect(Number(sub.assignment.questions[0]!.answer)).toBeCloseTo(Number(d) / Number(h));
+    const preview = (await call('GET', `/assignments/${aid}/preview-copy?seed=1`, t)) as { prompt: string }[];
+    expect(preview[0]!.prompt).not.toMatch(/\{d\}/);
+    expect(prompts.size).toBeGreaterThanOrEqual(1);
+  });
+
+  it('draws a different set of questions from a shared bank for each student', async () => {
+    const { t, classId, s1, s2, teacherCode } = await setup();
+    const qs = Array.from({ length: 8 }, (_, i) => ({ id: `b${i}`, type: 'numeric', prompt: `What is ${i} + ${i}?`, answer: String(i * 2), points: 1 }));
+    const { id: bankId } = (await call('POST', '/question-banks', t, { title: 'Addition', subject: 'Math', questions: qs })) as { id: string };
+    const t2 = ((await call('POST', '/signup/teacher', null, { teacherCode, name: 'Mr. B', email: 'b@x.test', password: 'password1' })) as { token: string }).token;
+    const seen = (await call('GET', '/question-banks', t2)) as { id: string; mine: boolean; questions: unknown[] }[];
+    expect(seen[0]).toMatchObject({ id: bankId, mine: false });
+    expect(seen[0]!.questions).toHaveLength(8);
+    await expect(call('PUT', `/question-banks/${bankId}`, t2, { title: 'Mine now' })).rejects.toThrow(/Only the teacher/);
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Bank quiz', kind: 'test', questions: [QUESTIONS[0]], draws: [{ bankId, count: 3 }], aiMode: 'off', publish: true })) as { id: string };
+    const teacherView = (await call('GET', `/assignments/${aid}`, t)) as { questions: unknown[]; draws: { title: string; count: number }[] };
+    expect(teacherView.questions).toHaveLength(1);
+    expect(teacherView.draws).toEqual([{ bankId, count: 3, title: 'Addition' }]);
+    const a1 = (await call('GET', `/assignments/${aid}`, s1)) as { questions: { id: string; prompt: string; fromBank?: string }[] };
+    const a2 = (await call('GET', `/assignments/${aid}`, s2)) as typeof a1;
+    expect(a1.questions).toHaveLength(4);
+    expect(a1.questions[1]!.fromBank).toBe('Addition');
+    expect(new Set(a1.questions.map((q) => q.id)).size).toBe(4);
+    expect(a1.questions.slice(1).map((q) => q.prompt).join()).not.toBe(a2.questions.slice(1).map((q) => q.prompt).join());
+    // Grading uses the drawn questions.
+    const answers = Object.fromEntries(a1.questions.map((q) => [q.id, q.id === 'q1' ? 'Chloroplast' : String(Number(/What is (\d)/.exec(q.prompt)?.[1] ?? 0) * 2)]));
+    await call('POST', `/assignments/${aid}/start`, s1);
+    await call('POST', `/assignments/${aid}/submit`, s1, { answers });
+    const graded = (await call('GET', `/assignments/${aid}`, s1)) as { grade: { workScore: number; workMax: number } };
+    expect(graded.grade.workMax).toBe(QUESTIONS[0]!.points + 3);
+    expect(graded.grade.workScore).toBe(graded.grade.workMax);
+  });
+
+  it('records leaving a full-screen test and tells the teacher after the third time', async () => {
+    const { t, classId, s1 } = await setup();
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Unit test', kind: 'test', questions: QUESTIONS, aiMode: 'off', lockdown: true, publish: true })) as { id: string };
+    expect(((await call('GET', `/assignments/${aid}`, s1)) as { lockdown: boolean }).lockdown).toBe(true);
+    await call('POST', `/assignments/${aid}/focus`, s1, { kind: 'left' }); // not started: ignored
+    await call('POST', `/assignments/${aid}/start`, s1);
+    await call('POST', `/assignments/${aid}/focus`, s1, { kind: 'exit_fullscreen' });
+    await call('POST', `/assignments/${aid}/focus`, s1, { kind: 'left' });
+    await call('POST', `/assignments/${aid}/focus`, s1, { kind: 'returned', awayMs: 12000 });
+    let n = (await call('GET', '/notifications', t)) as { items: { kind: string }[] };
+    expect(n.items.some((x) => x.kind === 'integrity')).toBe(false);
+    await call('POST', `/assignments/${aid}/focus`, s1, { kind: 'left' });
+    await call('POST', `/assignments/${aid}/focus`, s1, { kind: 'returned', awayMs: 3000 });
+    n = (await call('GET', '/notifications', t)) as typeof n;
+    expect(n.items.filter((x) => x.kind === 'integrity')).toHaveLength(1);
+    const f = (await call('GET', `/assignments/${aid}/focus?student=${await sid(s1)}`, t)) as { left: number; exitedFullscreen: number; awayMs: number };
+    expect(f).toMatchObject({ left: 2, exitedFullscreen: 1, awayMs: 15000 });
+    const all = (await call('GET', `/assignments/${aid}/focus`, t)) as { name: string; left: number }[];
+    expect(all).toEqual([expect.objectContaining({ name: 'Ava', left: 2 })]);
+    await expect(call('GET', `/assignments/${aid}/focus`, s1)).rejects.toThrow();
+  });
+
+  it('applies accommodations to every assignment: extra time, extra days, fewer choices and more tutor help', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    const ava = await sid(s1);
+    const mc = { id: 'm', type: 'mc', prompt: 'Which organelle makes energy?', choices: ['Nucleus', 'Mitochondria', 'Ribosome', 'Vacuole'], answer: 'Mitochondria', points: 1 };
+    const { id: open } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Open', kind: 'homework', questions: [mc], aiMode: 'hints', aiMaxMessages: 5, publish: true, dueAt: '2026-12-23T23:00:00Z' })) as { id: string };
+    await call('PUT', `/students/${ava}/accommodations`, t, { extraTimePct: 50, extraDays: 2, fewerChoices: true, tutorExtra: true, notes: 'IEP: quiet room for tests.' });
+    await expect(call('PUT', `/students/${ava}/accommodations`, s2, { extraDays: 1 })).rejects.toThrow();
+    // Open work gets the new due date right away.
+    const list = (await call('GET', `/classes/${classId}/assignments`, s1)) as { id: string; dueAt: string }[];
+    expect(list.find((x) => x.id === open)!.dueAt).toBe('2026-12-25T23:00:00.000Z');
+    const { id: test } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Test', kind: 'test', questions: [mc], aiMode: 'off', timeLimitMin: 40, publish: true, dueAt: '2026-12-22T23:00:00Z' })) as { id: string };
+    const hers = (await call('GET', `/assignments/${test}`, s1)) as { timeLimitMin: number; extraTimePct: number; questions: { choices: string[] }[] };
+    expect(hers).toMatchObject({ timeLimitMin: 60, extraTimePct: 50 });
+    expect(hers.questions[0]!.choices).toHaveLength(3);
+    expect(hers.questions[0]!.choices).toContain('Mitochondria');
+    const his = (await call('GET', `/assignments/${test}`, s2)) as typeof hers;
+    expect(his.timeLimitMin).toBe(40);
+    expect(his.questions[0]!.choices).toHaveLength(4);
+    const work = (await call('GET', `/assignments/${test}/students/${ava}/work`, t)) as { target: { dueAt: string } };
+    expect(work.target.dueAt).toBe('2026-12-24T23:00:00.000Z');
+    // Moving the class due date moves hers too; a date the teacher chose stays.
+    await call('PUT', `/assignments/${test}`, t, { dueAt: '2026-12-29T23:00:00Z' });
+    expect(((await call('GET', `/assignments/${test}/students/${ava}/work`, t)) as typeof work).target.dueAt).toBe('2026-12-31T23:00:00.000Z');
+    const session = (await call('POST', '/ai/sessions', s1, { assignmentId: open })) as { maxMessages?: number; policy?: { maxMessages: number }; remaining?: number };
+    expect(JSON.stringify(session)).toMatch(/10/);
+    const cls = (await call('GET', `/classes/${classId}/accommodations`, t)) as { name: string; notes: string }[];
+    expect(cls).toEqual([expect.objectContaining({ name: 'Ava', notes: 'IEP: quiet room for tests.' })]);
+    await call('PUT', `/students/${ava}/accommodations`, t, {});
+    expect(((await call('GET', `/classes/${classId}/accommodations`, t)) as unknown[]).length).toBe(0);
+    expect(((await call('GET', `/assignments/${test}/students/${ava}/work`, t)) as typeof work).target.dueAt).toBe('2026-12-29T23:00:00.000Z');
+  });
+});

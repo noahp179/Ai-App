@@ -19,6 +19,7 @@ import type { ProgressView } from '../shared';
 import { InviteParentCard, ParentShell } from './pages/Parent';
 import { ClassReportCardsPage, ReportCardLinks, ReportCardPage, RubricsPage } from './pages/Marks';
 import { TodayCard } from './pages/Daily';
+import { BanksPage } from './pages/Banks';
 import { MessagesPage, useUnreadMessages } from './pages/Messages';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
 
@@ -98,6 +99,7 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'report-card' && id) page = <ReportCardPage termId={id} studentId={sub ?? me.id} />;
   else if (section === 'report-cards' && id && sub && staff) page = <ClassReportCardsPage classId={id} termId={sub} />;
   else if (section === 'rubrics' && staff) page = <RubricsPage />;
+  else if (section === 'banks' && staff) page = <BanksPage bankId={id} />;
   else if (section === 'calendar') page = <CalendarPage me={me} />;
   else if (section === 'notifications') page = <NotificationsPage />;
   else if (section === 'messages') page = <div className="page"><MessagesPage threadId={id} me={me} /></div>;
@@ -152,6 +154,9 @@ function Shell({ me }: { me: Me }) {
               </a>
               <a href="#/rubrics" className={section === 'rubrics' ? 'nav active' : 'nav'}>
                 Rubrics
+              </a>
+              <a href="#/banks" className={section === 'banks' ? 'nav active' : 'nav'}>
+                Question banks
               </a>
               <a href="#/school" className={section === 'school' ? 'nav active' : 'nav'}>
                 {me.role === 'admin' ? 'School' : 'Settings and AI'}

@@ -73,6 +73,56 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
   );
 }
 
+/**
+ * Full-screen test mode. Leaving the page, the window or full screen is sent to the teacher, and a
+ * cover asks the student to come back. It records; it can't stop a determined student, and says so to no one.
+ */
+function useLockdown(on: boolean, assignmentId: string) {
+  const [away, setAway] = useState(false);
+  const [outOfFull, setOutOfFull] = useState(false);
+  const [count, setCount] = useState(0);
+  const since = useRef<number | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    const send = (kind: string, awayMs = 0) => void api('POST', `/assignments/${assignmentId}/focus`, { kind, awayMs }).catch(() => {});
+    const leave = () => {
+      if (since.current !== null) return;
+      since.current = Date.now();
+      setAway(true);
+      setCount((n) => n + 1);
+      send('left');
+    };
+    const back = () => {
+      if (since.current === null) return;
+      send('returned', Date.now() - since.current);
+      since.current = null;
+      setAway(false);
+    };
+    const vis = () => (document.hidden ? leave() : back());
+    const fs = () => {
+      const out = !document.fullscreenElement;
+      setOutOfFull(out);
+      if (out) {
+        setCount((n) => n + 1);
+        send('exit_fullscreen');
+      }
+    };
+    document.addEventListener('visibilitychange', vis);
+    window.addEventListener('blur', leave);
+    window.addEventListener('focus', back);
+    document.addEventListener('fullscreenchange', fs);
+    return () => {
+      document.removeEventListener('visibilitychange', vis);
+      window.removeEventListener('blur', leave);
+      window.removeEventListener('focus', back);
+      document.removeEventListener('fullscreenchange', fs);
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    };
+  }, [on, assignmentId]);
+  const enter = () => document.documentElement.requestFullscreen?.().catch(() => {});
+  return { away, outOfFull, count, enter };
+}
+
 export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }) {
   const { data, error, reload } = useLoad<StudentAssignment>(`/assignments/${assignmentId}`);
   useEvents((ev, d) => d.assignmentId === assignmentId && (ev === 'graded' || ev === 'reopened') && reload());
@@ -169,14 +219,18 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   const graded = submitted && !!data.grade && (!data.grade.needsReview || data.grade.status === 'reviewed');
   const released = graded && (!data.reviewOpensAt || Date.parse(data.reviewOpensAt) <= Date.now());
   const showTutor = (data.aiMode !== 'off' && started) || graded;
+  const locked = data.lockdown && started && !submitted;
 
   return (
     <div className={showTutor ? 'page work-layout' : 'page'}>
+      {locked && <LockdownCover assignmentId={assignmentId} />}
       <div className="work-main">
         <h1>{data.title}</h1>
         <div className="muted">
           <span className="cap">{data.kind}</span> {data.dueAt ? `· due ${fmtDate(data.dueAt)}` : ''} · AI: {AI_MODE_LABELS[data.aiMode]}
           {data.timeLimitMin ? ` · ${data.timeLimitMin} minute limit` : ''}
+          {data.extraTimePct ? ` (includes your ${data.extraTimePct}% extra time)` : ''}
+          {data.lockdown ? ' · full-screen mode' : ''}
         </div>
         {data.instructions && <Md text={data.instructions} />}
         {data.materials && (
@@ -188,7 +242,14 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
         {!started ? (
           <div className="card">
             <p>{data.timeLimitMin ? `The ${data.timeLimitMin} minute timer starts when you click Start.` : 'Your answers save automatically as you work.'}</p>
-            <button className="primary" onClick={() => a.run(async () => (await api('POST', `/assignments/${assignmentId}/start`), reload()))}>
+            {data.lockdown && <p className="notice">This opens full screen. If you switch tabs, leave the window or exit full screen, your teacher sees when and for how long.</p>}
+            <button
+              className="primary"
+              onClick={() => {
+                if (data.lockdown) void document.documentElement.requestFullscreen?.().catch(() => {});
+                void a.run(async () => (await api('POST', `/assignments/${assignmentId}/start`), reload()));
+              }}
+            >
               Start
             </button>
             <Err msg={a.error} />
@@ -333,6 +394,22 @@ function GradeCard({ grade, questions }: { grade: GradeView | null; questions: {
           <strong>Teacher:</strong> {grade.teacherComment}
         </div>
       )}
+    </div>
+  );
+}
+
+function LockdownCover({ assignmentId }: { assignmentId: string }) {
+  const lock = useLockdown(true, assignmentId);
+  if (!lock.away && !lock.outOfFull) return lock.count ? <div className="lock-count">Left the test {lock.count} time{lock.count === 1 ? '' : 's'}</div> : null;
+  return (
+    <div className="lock-cover" role="alertdialog" aria-label="You left the test">
+      <div className="card">
+        <h2>You left the test</h2>
+        <p>Your teacher can see each time you leave and for how long. Come back to keep working; your answers are saved.</p>
+        <button className="primary" onClick={() => void lock.enter()}>
+          Return to the test
+        </button>
+      </div>
     </div>
   );
 }
