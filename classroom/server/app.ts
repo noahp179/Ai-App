@@ -1,5 +1,6 @@
 // TeachAID classroom API: schools, accounts, classes, the class stream,
 // assignments with auto-assign rules, the AI gateway, live monitoring and grading.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import http from 'node:http';
@@ -24,6 +25,10 @@ import type {
   StudentAssignment,
   ProgressView,
   WritingView,
+  AiUsageView,
+  ChildSummary,
+  DigestView,
+  SchoolOverview,
   GroupMessage,
   ReviewDue,
   ReviewQuizView,
@@ -40,6 +45,7 @@ import { cleanActivity, scoreThinking, similarAnswers, THINKING_SHARE, tooFast, 
 import { computeProgress, type SubFact } from './progress';
 import { bankQuestions, generateQuestion, hasGenerator, parseExpectations, questionInsights, questionRefs, SAMPLE_COURSES, skillStates, summarize, type Attempt, type Expectation, type SkillState } from './learning';
 import { buildIcs, dayLoads, planSchedule, suggestDay, type FeedItem, type LoadItem } from './scheduling';
+import { buildDigest, costCents, estimateTokens, monthKey, parseRoster, SSO_PROVIDERS, type DigestInput } from './schools';
 import { addDays, demoFacilitator, demoPractice, estimateMinutes, facilitatorPrompt, firstStep, localDate, nextStep, orderPlan, REVIEW_INTERVALS, type PlanItem } from './study';
 
 export class HttpError extends Error {
@@ -93,6 +99,14 @@ export interface ClassroomOptions {
   staticDir?: string;
   log?: (line: string) => void;
   now?: () => Date;
+  /** Sign in with Google or Microsoft: OAuth client details from the deployment, and the public address for redirects. */
+  sso?: {
+    publicUrl?: string;
+    google?: { clientId: string; clientSecret: string };
+    microsoft?: { clientId: string; clientSecret: string };
+    /** A stand-in sign-in page for demos, used when a provider has no client details. */
+    demo?: boolean;
+  };
 }
 
 const now = (o: ClassroomOptions) => (o.now ? o.now() : new Date()).toISOString();
@@ -163,6 +177,13 @@ function parseQuestions(v: unknown): Question[] {
   });
 }
 
+type RosterRowOut = { line: number; name: string; email: string; group: string; error: string | null; status: 'error' | 'already' | 'enroll' | 'new'; password: string | null };
+
+/** Who is making the current request, for metering AI calls. */
+const reqCtx = new AsyncLocalStorage<{ userId: string | null }>();
+/** The only API paths a parent account can use. */
+const PARENT_OK = /^\/api\/(me|me\/timezone|logout|notifications(\/.*)?|parent\/.*)$/;
+
 export function createClassroomServer(opts: ClassroomOptions) {
   const db = new Db(opts.dbPath);
   migrateClassroom(db);
@@ -230,7 +251,17 @@ export function createClassroomServer(opts: ClassroomOptions) {
   };
   const requireStaff = (c: Ctx): UserRow => {
     const u = requireUser(c);
-    if (u.role === 'student') throw new HttpError(403, 'Only teachers can do this.');
+    if (u.role !== 'teacher' && u.role !== 'admin') throw new HttpError(403, 'Only teachers can do this.');
+    return u;
+  };
+  const requireParent = (c: Ctx): UserRow => {
+    const u = requireUser(c);
+    if (u.role !== 'parent') throw new HttpError(403, 'Only parents can do this.');
+    return u;
+  };
+  const requireAdmin = (c: Ctx): UserRow => {
+    const u = requireUser(c);
+    if (u.role !== 'admin') throw new HttpError(403, 'Only the school admin can do this.');
     return u;
   };
   const requireStudent = (c: Ctx): UserRow => {
@@ -285,9 +316,53 @@ export function createClassroomServer(opts: ClassroomOptions) {
     createdAt: a.created_at,
   });
   const isAssigned = (assignmentId: string, studentId: string) => !!db.get('SELECT 1 FROM assignment_targets WHERE assignment_id = ? AND student_id = ?', [assignmentId, studentId]);
-  const schoolAi = (schoolId: string): SchoolAi => {
+  const schoolAiRaw = (schoolId: string): SchoolAi => {
     const s = db.get<{ ai_provider: string; ai_model: string; ai_base_url: string; ai_key: string }>('SELECT ai_provider, ai_model, ai_base_url, ai_key FROM schools WHERE id = ?', [schoolId]);
     return { provider: s?.ai_provider ?? 'demo', model: s?.ai_model ?? '', baseUrl: s?.ai_base_url ?? '', key: s?.ai_key ?? '' };
+  };
+  const monthSpentCents = (schoolId: string) =>
+    Number(db.get<{ c: number }>('SELECT COALESCE(SUM(cost_cents), 0) AS c FROM ai_usage WHERE school_id = ? AND created_at >= ?', [schoolId, `${monthKey(now(opts))}-01`])?.c ?? 0);
+  /**
+   * The school's model for one feature, metered. Once the month's AI budget is spent, every feature falls back to
+   * the built-in tutor (free, scripted) until the next month, and the admin is told.
+   */
+  const schoolAi = (schoolId: string, feature = 'other', classId: string | null = null): SchoolAi => {
+    const raw = schoolAiRaw(schoolId);
+    if (raw.provider === 'demo') return raw;
+    const sc = db.get<{ ai_budget_cents: number | null; ai_price_in: number | null; ai_price_out: number | null }>('SELECT ai_budget_cents, ai_price_in, ai_price_out FROM schools WHERE id = ?', [schoolId]);
+    const month = monthKey(now(opts));
+    if (sc?.ai_budget_cents !== null && sc?.ai_budget_cents !== undefined) {
+      const spent = monthSpentCents(schoolId);
+      const admins = db.all<{ id: string }>("SELECT id FROM users WHERE school_id = ? AND role = 'admin'", [schoolId]);
+      if (spent >= sc.ai_budget_cents) {
+        for (const ad of admins)
+          notifyOnce(ad.id, { kind: 'budget', title: 'AI budget used up for this month', body: 'Students now get the built-in tutor until next month. Raise the budget under School to switch back.', link: 'school/ai-usage', key: `budget100:${month}` });
+        return { provider: 'demo', model: '', baseUrl: '', key: '' };
+      }
+      if (spent >= sc.ai_budget_cents * 0.8)
+        for (const ad of admins)
+          notifyOnce(ad.id, { kind: 'budget', title: '80% of this month’s AI budget is used', body: `$${(spent / 100).toFixed(2)} of $${(sc.ai_budget_cents / 100).toFixed(2)}.`, link: 'school/ai-usage', key: `budget80:${month}` });
+    }
+    return {
+      ...raw,
+      meter: (call, reply) => {
+        const input = estimateTokens(call.system + call.history.map((h) => h.content).join(' '));
+        const output = estimateTokens(reply);
+        const store = reqCtx.getStore();
+        db.run('INSERT INTO ai_usage (id, school_id, user_id, class_id, feature, provider, input_tokens, output_tokens, cost_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+          randomUUID(),
+          schoolId,
+          store?.userId ?? null,
+          classId,
+          feature,
+          raw.provider,
+          input,
+          output,
+          costCents(input, output, sc?.ai_price_in ?? null, sc?.ai_price_out ?? null),
+          now(opts),
+        ]);
+      },
+    };
   };
   const toMsg = (m: MsgRow): ChatMessage => ({ id: m.id, role: m.role, content: m.content, flags: JSON.parse(m.flags) as Flag[], createdAt: m.created_at });
   const gradeOf = (submissionId: string): GradeView | null => {
@@ -437,7 +512,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
 
   // ---------- grading ----------
   const writtenGrader = (schoolId: string): WrittenGrader => async (q, answer) => {
-    const ai = schoolAi(schoolId);
+    const ai = schoolAi(schoolId, 'grading');
     if (ai.provider === 'demo') return null;
     const text = await callModel(ai, {
       system: 'You grade a secondary-school answer against the teacher\'s model answer or rubric. Reply with JSON only: {"fraction": number from 0 to 1, "note": "one sentence of feedback for the student"}.',
@@ -458,7 +533,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       .map((m) => ({ role: m.role, content: m.content, flags: JSON.parse(m.flags) as Flag[], draft: m.draft, createdAt: m.created_at }));
   /** Show-your-thinking: a quarter of each question's points is for the working. The AI judges it when the school has a key. */
   const applyThinking = async (questions: Question[], answers: Record<string, string>, work: GradeView['workDetail'], schoolId: string, photos: Set<string> = new Set()) => {
-    const ai = schoolAi(schoolId);
+    const ai = schoolAi(schoolId, 'grading');
     for (const q of questions) {
       if (q.type === 'long') continue;
       const r = work.find((x) => x.questionId === q.id);
@@ -629,10 +704,10 @@ export function createClassroomServer(opts: ClassroomOptions) {
   });
   route('POST', '/school/test-ai', async (c) => {
     const u = requireStaff(c);
-    const ai = schoolAi(u.school_id);
+    const ai = schoolAiRaw(u.school_id);
     if (ai.provider === 'demo') return { ok: true, reply: 'The built-in demo tutor is active.' };
     try {
-      const reply = await callModel(ai, { system: 'Reply with one short sentence.', history: [{ role: 'user', content: 'Say hello to the teacher.' }] });
+      const reply = await callModel(schoolAiRaw(u.school_id), { system: 'Reply with one short sentence.', history: [{ role: 'user', content: 'Say hello to the teacher.' }] });
       return { ok: true, reply };
     } catch (e) {
       return { ok: false, reply: e instanceof Error ? e.message : String(e) };
@@ -1531,6 +1606,12 @@ export function createClassroomServer(opts: ClassroomOptions) {
     }
     if (s.paused) throw new HttpError(423, 'Your teacher has paused AI help for you. Keep working on your own for now.');
     const content = str(c.body, 'content', { max: 4000 });
+    const capHit = dailyCapReached(u);
+    if (capHit) {
+      const sm = insertMsg(s.id, 'student', content, [{ kind: 'cap_reached', note: 'Asked after reaching the school’s daily AI limit.' }], null);
+      const am = insertMsg(s.id, 'system', capHit, [], null);
+      return { messages: [sm, am], remaining: 0 };
+    }
     const draft = c.body.draft && typeof c.body.draft === 'object' ? JSON.stringify(c.body.draft).slice(0, 50000) : null;
     const used = Number(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM ai_messages WHERE session_id = ? AND role = 'student'", [s.id])?.n ?? 0);
     const k = s.class_id ? classFor(s.class_id) : null;
@@ -1543,7 +1624,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     // Outside an assignment the same guard applies: self-study can't be used to solve work that is still open.
     const questions = a ? (JSON.parse(a.questions) as Question[]) : openQuestionsFor(u.id, s.class_id);
     const flags = classifyStudentMessage(content, policy, questions);
-    const ai = schoolAi(u.school_id);
+    const ai = schoolAi(u.school_id, a ? 'tutor' : 'self-study', s.class_id);
     // Second line of defence: with a real model, an AI judge reads messages the patterns let through and
     // catches indirect attempts ("what would you get for…", a reworded question, role play).
     if (questions.length && ai.provider !== 'demo' && policy.mode !== 'open' && !gate(flags, policy.mode) && !flags.some((f) => f.kind === 'safety')) {
@@ -1625,7 +1706,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const flags = classifyStudentMessage(content, { ...policy, mode: 'open', materials: '' });
     const sm = insertMsg(s.id, 'student', content, flags, null);
     const items = reviewItems(a, rel.answers, rel.grade);
-    const ai = schoolAi(u.school_id);
+    const ai = schoolAi(u.school_id, 'answer review', a.class_id);
     let reply: string;
     try {
       if (flags.some((f) => f.kind === 'safety')) reply = demoTutor(policy, content, flags);
@@ -2303,7 +2384,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       if (got.length) questions.push(...got);
       else missing.push(code);
     }
-    const ai = schoolAi(k.school_id);
+    const ai = schoolAi(k.school_id, 'co-pilot', k.id);
     if (missing.length && ai.provider !== 'demo') {
       const list = missing.map((m) => `${m}: ${exps.find((e) => e.code === m)!.description}`).join('\n');
       const text = await callModel(ai, {
@@ -2999,7 +3080,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const notes = classNotes(k.id);
     const policy: AiPolicy = { mode: 'tutor', maxMessages: 1000, blockedTopics: [], materials: notes.text, instructions: `Study group for ${k.name}.`, title: g.name };
     const flags = classifyStudentMessage(content, policy, questions);
-    const ask = c.body.askFacilitator === true || /@(facilitator|tutor|ai)\b/i.test(content);
+    const capHit = dailyCapReached(u);
+    const ask = !capHit && (c.body.askFacilitator === true || /@(facilitator|tutor|ai)\b/i.test(content));
     groupMsg(g.id, 'student', u.id, content, flags);
     if (flags.some((f) => f.kind === 'safety')) {
       publish(k.teacher_id, 'safety', { groupId: g.id, classId: k.id, studentName: u.name });
@@ -3012,7 +3094,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       let reply: string;
       if (refusal) reply = `${refusal} Try asking the group how they would start it instead.`;
       else {
-        const ai = schoolAi(u.school_id);
+        const ai = schoolAi(u.school_id, 'study group', g.class_id);
         try {
           if (ai.provider === 'demo') reply = demoFacilitator(policy, content.replace(/@(facilitator|tutor|ai)\b/gi, '').trim(), flags, first(u.name), others);
           else {
@@ -3036,6 +3118,502 @@ export function createClassroomServer(opts: ClassroomOptions) {
   });
   const first2 = (n: string) => n.split(' ')[0]!;
 
+
+  // ---------- AI cost controls ----------
+
+  /** The school's limit on student AI messages per day, if any; returns the message to show once it is reached. */
+  const dailyCapReached = (u: UserRow): string | null => {
+    const cap = db.get<{ ai_daily_cap: number | null }>('SELECT ai_daily_cap FROM schools WHERE id = ?', [u.school_id])?.ai_daily_cap;
+    if (cap === null || cap === undefined) return null;
+    const tz = tzOf(u.id);
+    const today = localDate(now(opts), tz);
+    const since = new Date(Date.parse(now(opts)) - 36 * 36e5).toISOString();
+    const n =
+      db
+        .all<{ created_at: string }>(
+          `SELECT m.created_at FROM ai_messages m JOIN ai_sessions s ON s.id = m.session_id WHERE s.student_id = ? AND m.role = 'student' AND m.created_at >= ?
+           UNION ALL SELECT created_at FROM group_messages WHERE author_id = ? AND role = 'student' AND created_at >= ? AND (content LIKE '%@facilitator%' OR content LIKE '%@tutor%')`,
+          [u.id, since, u.id, since],
+        )
+        .filter((r) => localDate(r.created_at, tz) === today).length;
+    return n >= cap ? `You've used today's ${cap} AI messages, the limit your school set. Keep going on your own; it resets tomorrow.` : null;
+  };
+  route('GET', '/school/ai-usage', (c): AiUsageView => {
+    const u = requireAdmin(c);
+    const month = monthKey(now(opts));
+    const sc = db.get<{ ai_provider: string; ai_budget_cents: number | null; ai_daily_cap: number | null; ai_price_in: number | null; ai_price_out: number | null }>('SELECT * FROM schools WHERE id = ?', [u.school_id])!;
+    const rows = db.all<{ feature: string; class_id: string | null; user_id: string | null; input_tokens: number; output_tokens: number; cost_cents: number; created_at: string }>(
+      'SELECT feature, class_id, user_id, input_tokens, output_tokens, cost_cents, created_at FROM ai_usage WHERE school_id = ? AND created_at >= ?',
+      [u.school_id, new Date(Date.parse(now(opts)) - 30 * 864e5).toISOString()],
+    );
+    const thisMonth = rows.filter((r) => monthKey(r.created_at) === month);
+    const group = <K extends string | null>(key: (r: (typeof rows)[number]) => K) => {
+      const m = new Map<K, { calls: number; cents: number }>();
+      for (const r of thisMonth) {
+        const g = m.get(key(r)) ?? { calls: 0, cents: 0 };
+        g.calls++;
+        g.cents += r.cost_cents;
+        m.set(key(r), g);
+      }
+      return [...m.entries()].sort((a, b) => b[1].cents - a[1].cents || b[1].calls - a[1].calls);
+    };
+    const spent = thisMonth.reduce((t, r) => t + r.cost_cents, 0);
+    const days: AiUsageView['byDay'] = [];
+    for (let i = 29; i >= 0; i--) {
+      const d = new Date(Date.parse(now(opts)) - i * 864e5).toISOString().slice(0, 10);
+      const day = rows.filter((r) => r.created_at.slice(0, 10) === d);
+      days.push({ date: d, calls: day.length, cents: Math.round(day.reduce((t, r) => t + r.cost_cents, 0) * 100) / 100 });
+    }
+    const names = new Map(db.all<{ id: string; name: string; role: string }>('SELECT id, name, role FROM users WHERE school_id = ?', [u.school_id]).map((x) => [x.id, x]));
+    return {
+      month,
+      provider: sc.ai_provider,
+      spentCents: Math.round(spent * 100) / 100,
+      budgetCents: sc.ai_budget_cents,
+      dailyCap: sc.ai_daily_cap,
+      priceIn: sc.ai_price_in,
+      priceOut: sc.ai_price_out,
+      overBudget: sc.ai_budget_cents !== null && spent >= sc.ai_budget_cents,
+      calls: thisMonth.length,
+      tokens: thisMonth.reduce((t, r) => t + r.input_tokens + r.output_tokens, 0),
+      byFeature: group((r) => r.feature).map(([feature, g]) => ({ feature: feature ?? 'other', calls: g.calls, cents: Math.round(g.cents * 100) / 100 })),
+      byClass: group((r) => r.class_id).map(([classId, g]) => ({ classId, name: classId ? (db.get<{ name: string }>('SELECT name FROM classes WHERE id = ?', [classId])?.name ?? 'Deleted class') : 'Not in a class', calls: g.calls, cents: Math.round(g.cents * 100) / 100 })),
+      byDay: days,
+      topStudents: group((r) => r.user_id)
+        .filter(([id]) => id && names.get(id)?.role === 'student')
+        .sort((a, b) => b[1].calls - a[1].calls)
+        .slice(0, 6)
+        .map(([id, g]) => ({ name: names.get(id!)!.name, calls: g.calls })),
+    };
+  });
+  route('PUT', '/school/ai-limits', (c) => {
+    const u = requireAdmin(c);
+    const money = (v: unknown) => (v === null || v === '' || v === undefined ? null : Number(v));
+    const budget = money(c.body.budgetDollars);
+    const cap = money(c.body.dailyCap);
+    const pin = money(c.body.priceIn);
+    const pout = money(c.body.priceOut);
+    for (const [label, v] of [['Budget', budget], ['Daily limit', cap], ['Input price', pin], ['Output price', pout]] as const)
+      if (v !== null && (!Number.isFinite(v) || v < 0)) throw new HttpError(400, `${label} must be a positive number or blank.`);
+    db.run('UPDATE schools SET ai_budget_cents = ?, ai_daily_cap = ?, ai_price_in = ?, ai_price_out = ? WHERE id = ?', [
+      budget === null ? null : Math.round(budget * 100),
+      cap === null ? null : Math.round(cap),
+      pin,
+      pout,
+      u.school_id,
+    ]);
+    return { ok: true };
+  });
+
+  // ---------- school admin dashboard ----------
+
+  route('GET', '/school/overview', (c): SchoolOverview => {
+    const u = requireAdmin(c);
+    const t = Date.parse(now(opts));
+    const weekAgo = new Date(t - 7 * 864e5).toISOString();
+    const monthAgo = new Date(t - 30 * 864e5).toISOString();
+    const count = (sql: string, params: (string | number)[] = [u.school_id]) => Number(db.get<{ n: number }>(sql, params)?.n ?? 0);
+    const classes = db.all<ClassRow & { teacher_name: string }>('SELECT k.*, t.name AS teacher_name FROM classes k JOIN users t ON t.id = k.teacher_id WHERE k.school_id = ? ORDER BY k.name', [u.school_id]);
+    const out: SchoolOverview = {
+      totals: {
+        teachers: count("SELECT COUNT(*) AS n FROM users WHERE school_id = ? AND role IN ('teacher', 'admin')"),
+        students: count("SELECT COUNT(*) AS n FROM users WHERE school_id = ? AND role = 'student'"),
+        classes: classes.length,
+        parents: count("SELECT COUNT(*) AS n FROM users WHERE school_id = ? AND role = 'parent'"),
+        activeStudents7d: count(
+          `SELECT COUNT(DISTINCT x.id) AS n FROM (
+             SELECT s.student_id AS id FROM submissions s JOIN users us ON us.id = s.student_id WHERE us.school_id = ? AND s.started_at >= ?
+             UNION SELECT a.student_id FROM ai_sessions a JOIN users ua ON ua.id = a.student_id WHERE ua.school_id = ? AND a.last_active_at >= ?
+           ) x`,
+          [u.school_id, weekAgo, u.school_id, weekAgo],
+        ),
+      },
+      classes: [],
+      teachers: [],
+      ai: { days: [], flaggedPct: 0, kinds: [] },
+      atRisk: [],
+    };
+    for (const k of classes) {
+      const m = classMatrix(k.id);
+      const all = m.students.flatMap((s2) => Object.values(m.cells[s2.id] ?? {}));
+      const st = statsOf(all);
+      out.classes.push({
+        id: k.id,
+        name: k.name,
+        teacherName: k.teacher_name,
+        students: m.students.length,
+        average: st.average,
+        aiAverage: st.aiAverage,
+        missing: st.missing,
+        flagged7d: count(
+          "SELECT COUNT(*) AS n FROM ai_messages mm JOIN ai_sessions ss ON ss.id = mm.session_id WHERE ss.class_id = ? AND mm.role = 'student' AND mm.flags != '[]' AND mm.flags NOT LIKE '%off_topic%' AND mm.created_at >= ?",
+          [k.id, weekAgo],
+        ),
+        posted30d: count("SELECT COUNT(*) AS n FROM assignments WHERE class_id = ? AND status = 'published' AND practice_for IS NULL AND published_at >= ?", [k.id, monthAgo]),
+      });
+      for (const s2 of m.students) {
+        const ss = statsOf(Object.values(m.cells[s2.id] ?? {}));
+        if ((ss.average !== null && ss.average < 60) || ss.missing >= 2) out.atRisk.push({ studentId: s2.id, name: s2.name, classId: k.id, className: k.name, average: ss.average, missing: ss.missing });
+      }
+    }
+    out.atRisk.sort((a, b) => b.missing - a.missing || (a.average ?? 100) - (b.average ?? 100));
+    for (const te of db.all<{ id: string; name: string }>("SELECT id, name FROM users WHERE school_id = ? AND role IN ('teacher', 'admin') ORDER BY name", [u.school_id])) {
+      const mine = classes.filter((k) => k.teacher_id === te.id);
+      out.teachers.push({
+        id: te.id,
+        name: te.name,
+        classes: mine.length,
+        posted30d: out.classes.filter((k) => mine.some((x) => x.id === k.id)).reduce((t2, k) => t2 + k.posted30d, 0),
+        toGrade: mine.length
+          ? count(
+              `SELECT COUNT(*) AS n FROM grades g JOIN submissions s ON s.id = g.submission_id JOIN assignments a ON a.id = s.assignment_id WHERE a.class_id IN (${mine.map(() => '?').join(',')}) AND g.needs_review = 1 AND g.status != 'reviewed'`,
+              mine.map((k) => k.id),
+            )
+          : 0,
+        lastActive: mine.length ? (db.get<{ at: string | null }>(`SELECT MAX(created_at) AS at FROM assignments WHERE class_id IN (${mine.map(() => '?').join(',')})`, mine.map((k) => k.id))?.at ?? null) : null,
+      });
+    }
+    const msgs = db.all<{ created_at: string; flags: string }>(
+      "SELECT m.created_at, m.flags FROM ai_messages m JOIN ai_sessions s ON s.id = m.session_id JOIN users us ON us.id = s.student_id WHERE us.school_id = ? AND m.role = 'student' AND m.created_at >= ?",
+      [u.school_id, new Date(t - 14 * 864e5).toISOString()],
+    );
+    const cheat = ['answer_seeking', 'check_work', 'jailbreak', 'assigned_question'];
+    const kinds = new Map<string, number>();
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date(t - i * 864e5).toISOString().slice(0, 10);
+      const day = msgs.filter((m) => m.created_at.slice(0, 10) === d);
+      out.ai.days.push({ date: d, messages: day.length, flagged: day.filter((m) => (JSON.parse(m.flags) as Flag[]).some((f) => cheat.includes(f.kind))).length });
+    }
+    for (const m of msgs) for (const f of JSON.parse(m.flags) as Flag[]) if (cheat.includes(f.kind)) kinds.set(f.kind, (kinds.get(f.kind) ?? 0) + 1);
+    const flagged = out.ai.days.reduce((t2, d) => t2 + d.flagged, 0);
+    out.ai.flaggedPct = msgs.length ? Math.round((flagged / msgs.length) * 1000) / 10 : 0;
+    out.ai.kinds = [...kinds.entries()].map(([kind, n]) => ({ kind, count: n })).sort((a, b) => b.count - a.count);
+    return out;
+  });
+
+  // ---------- class list import ----------
+
+  route('POST', '/classes/:id/roster/import', (c, [id]) => {
+    const u = requireStaff(c);
+    const k = teacherClass(u, id!);
+    const rows = parseRoster(str(c.body, 'csv', { max: 200_000 }));
+    if (!rows.length) throw new HttpError(400, 'Paste a class list first: one student per line with a name and an email.');
+    if (rows.length > 300) throw new HttpError(400, 'Import up to 300 students at a time.');
+    const apply = c.body.apply === true;
+    if (apply && c.body.confirm13 !== true) throw new HttpError(400, 'Confirm that every student on the list is 13 or older.');
+    type Out = RosterRowOut;
+    const out = rows.map((r): Out => {
+      if (r.error) return { ...r, status: 'error', password: null };
+      const existing = db.get<UserRow>('SELECT * FROM users WHERE email = ?', [r.email]);
+      if (existing && (existing.school_id !== k.school_id || existing.role !== 'student'))
+        return { ...r, status: 'error', error: existing.school_id !== k.school_id ? 'Has an account at another school' : 'This email belongs to a staff or parent account', password: null };
+      if (existing) return { ...r, status: isEnrolled(k.id, existing.id) ? 'already' : 'enroll', password: null };
+      return { ...r, status: 'new', password: null };
+    });
+    if (!apply) return { rows: out, applied: false };
+    db.tx(() => {
+      for (const r of out) {
+        if (r.status === 'error' || r.status === 'already') continue;
+        let sid = db.get<{ id: string }>('SELECT id FROM users WHERE email = ?', [r.email])?.id;
+        if (!sid) {
+          sid = randomUUID();
+          const pw = `${code(4)}-${code(4)}`.toLowerCase();
+          r.password = pw;
+          db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, 'student', ?, ?)", [sid, k.school_id, r.email, r.name, hashPassword(pw), now(opts)]);
+        }
+        enroll(k, sid);
+        if (r.group) db.run('UPDATE enrollments SET grp = ? WHERE class_id = ? AND student_id = ?', [r.group, k.id, sid]);
+      }
+    });
+    return { rows: out, applied: true };
+  });
+
+  // ---------- parents ----------
+
+  route('POST', '/me/parent-code', (c) => {
+    const u = requireStudent(c);
+    const cd = code(8);
+    db.run('INSERT INTO parent_codes (code, student_id, created_at) VALUES (?, ?, ?)', [cd, u.id, now(opts)]);
+    return { code: cd, expiresAt: new Date(Date.parse(now(opts)) + 14 * 864e5).toISOString() };
+  });
+  route('GET', '/me/parents', (c) => {
+    const u = requireStudent(c);
+    return db.all<{ name: string; email: string; created_at: string }>('SELECT p.name, p.email, l.created_at FROM parent_links l JOIN users p ON p.id = l.parent_id WHERE l.student_id = ? ORDER BY l.created_at', [u.id]);
+  });
+  const useParentCode = (raw: unknown) => {
+    const cd = String(raw ?? '').trim().toUpperCase();
+    const row = db.get<{ code: string; student_id: string; created_at: string; used_by: string | null }>('SELECT * FROM parent_codes WHERE code = ?', [cd]);
+    if (!row) throw new HttpError(404, 'That parent code was not found. Ask your child to make a new one under My progress.');
+    if (row.used_by) throw new HttpError(409, 'That code has already been used. Ask your child for a new one.');
+    if (Date.parse(row.created_at) + 14 * 864e5 < Date.parse(now(opts))) throw new HttpError(410, 'That code has expired. Ask your child for a new one.');
+    return row;
+  };
+  const linkParent = (parentId: string, row: { code: string; student_id: string }) => {
+    db.run('INSERT OR IGNORE INTO parent_links (parent_id, student_id, created_at) VALUES (?, ?, ?)', [parentId, row.student_id, now(opts)]);
+    db.run('UPDATE parent_codes SET used_by = ?, used_at = ? WHERE code = ?', [parentId, now(opts), row.code]);
+    const p = db.get<{ name: string }>('SELECT name FROM users WHERE id = ?', [parentId]);
+    notify(row.student_id, { kind: 'parent', title: `${p?.name ?? 'A parent'} can now see your progress`, body: 'They see grades, due dates and a weekly summary. They can’t read your chats.', link: 'progress' });
+  };
+  route('POST', '/signup/parent', (c) => {
+    const row = useParentCode(c.body.code);
+    const school = db.get<{ school_id: string }>('SELECT school_id FROM users WHERE id = ?', [row.student_id])!.school_id;
+    const name = str(c.body, 'name');
+    const email = str(c.body, 'email').toLowerCase();
+    const password = str(c.body, 'password', { min: 8 });
+    if (db.get('SELECT 1 FROM users WHERE email = ?', [email])) throw new HttpError(409, 'That email already has an account. Sign in, then add your child with this code.');
+    const id = randomUUID();
+    db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, 'parent', ?, ?)", [id, school, email, name, hashPassword(password), now(opts)]);
+    linkParent(id, row);
+    const u = db.get<UserRow>('SELECT * FROM users WHERE id = ?', [id])!;
+    return { token: issueToken(id), me: meOf(u) };
+  });
+  route('POST', '/parent/link', (c) => {
+    const u = requireParent(c);
+    linkParent(u.id, useParentCode(c.body.code));
+    return { ok: true };
+  });
+  const childrenOf = (parentId: string) =>
+    db.all<{ id: string; name: string }>('SELECT u.id, u.name FROM parent_links l JOIN users u ON u.id = l.student_id WHERE l.parent_id = ? ORDER BY u.name', [parentId]);
+  const childOf = (parentId: string, studentId: string) => {
+    const ch = childrenOf(parentId).find((x) => x.id === studentId);
+    if (!ch) throw new HttpError(403, 'You are not linked to this student.');
+    return ch;
+  };
+  const childSummary = (studentId: string, name: string): ChildSummary => {
+    const t = now(opts);
+    const classes = db.all<ClassRow & { teacher_name: string }>(
+      'SELECT k.*, t.name AS teacher_name FROM enrollments e JOIN classes k ON k.id = e.class_id JOIN users t ON t.id = k.teacher_id WHERE e.student_id = ? ORDER BY k.name',
+      [studentId],
+    );
+    const p = progressFor(studentId);
+    return {
+      id: studentId,
+      name,
+      level: p.enabled ? p.level : null,
+      streak: p.enabled ? p.streak : 0,
+      classes: classes.map((k) => {
+        const assignments = publishedIn(k.id);
+        const cells = assignments.map((a) => ({ a, cell: cellFor(a, studentId) })).filter((x): x is { a: (typeof assignments)[number]; cell: Cell } => !!x.cell);
+        const st = statsOf(cells.map((x) => x.cell));
+        const recent = cells
+          .filter((x) => x.cell.state === 'submitted' && x.cell.percent !== null && !x.cell.needsReview && x.cell.submissionId)
+          .map((x) => {
+            const g = db.get<{ teacher_comment: string; updated_at: string }>('SELECT teacher_comment, updated_at FROM grades WHERE submission_id = ?', [x.cell.submissionId!]);
+            return { title: x.a.title, percent: x.cell.percent!, aiScore: x.cell.aiScore, comment: g?.teacher_comment ?? '', gradedAt: g?.updated_at ?? x.cell.submittedAt ?? t };
+          })
+          .sort((a, b) => b.gradedAt.localeCompare(a.gradedAt))
+          .slice(0, 4);
+        return {
+          id: k.id,
+          name: k.name,
+          teacherName: k.teacher_name,
+          average: st.average,
+          aiAverage: st.aiAverage,
+          missing: cells.filter((x) => x.cell.state === 'missing').map((x) => ({ title: x.a.title, dueAt: x.cell.dueAt })),
+          upcoming: cells
+            .filter((x) => x.cell.dueAt && x.cell.dueAt > t && x.cell.state !== 'submitted' && x.cell.state !== 'excused')
+            .sort((a, b) => a.cell.dueAt!.localeCompare(b.cell.dueAt!))
+            .slice(0, 4)
+            .map((x) => ({ title: x.a.title, kind: x.a.kind, dueAt: x.cell.dueAt! })),
+          recent,
+          skills: learningMap(k.id, studentId, true).summary,
+        };
+      }),
+    };
+  };
+  route('GET', '/parent/children', (c) => {
+    const u = requireParent(c);
+    return childrenOf(u.id).map((ch) => childSummary(ch.id, ch.name));
+  });
+  /** Monday (YYYY-MM-DD) of the week containing a date. */
+  const mondayOf = (date: string) => {
+    const d = new Date(`${date}T12:00:00Z`);
+    return addDays(date, -((d.getUTCDay() + 6) % 7));
+  };
+  const digestFor = (parentId: string, studentId: string, weekOf: string): DigestView => {
+    const ch = childOf(parentId, studentId);
+    const tz = tzOf(parentId) === 'UTC' ? 'America/Toronto' : tzOf(parentId);
+    const from = new Date(`${weekOf}T00:00:00Z`).toISOString();
+    const to = new Date(Date.parse(from) + 7 * 864e5).toISOString();
+    const nextTo = new Date(Date.parse(to) + 7 * 864e5).toISOString();
+    const fmt = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', timeZone: tz });
+    const classes = db.all<ClassRow & { teacher_name: string }>(
+      'SELECT k.*, t.name AS teacher_name FROM enrollments e JOIN classes k ON k.id = e.class_id JOIN users t ON t.id = k.teacher_id WHERE e.student_id = ? ORDER BY k.name',
+      [studentId],
+    );
+    const cheat = ['answer_seeking', 'check_work', 'jailbreak', 'assigned_question'];
+    const input: DigestInput = {
+      studentName: ch.name,
+      weekLabel: `week of ${new Date(`${weekOf}T12:00:00Z`).toLocaleDateString('en-CA', { month: 'long', day: 'numeric', timeZone: 'UTC' })}`,
+      classes: classes.map((k) => {
+        const assignments = publishedIn(k.id);
+        const cells = assignments.map((a) => ({ a, cell: cellFor(a, studentId) })).filter((x): x is { a: (typeof assignments)[number]; cell: Cell } => !!x.cell);
+        const msgs = db.all<{ flags: string }>(
+          "SELECT m.flags FROM ai_messages m JOIN ai_sessions s ON s.id = m.session_id WHERE s.student_id = ? AND s.class_id = ? AND m.role = 'student' AND m.created_at >= ? AND m.created_at < ?",
+          [studentId, k.id, from, to],
+        );
+        return {
+          name: k.name,
+          teacher: k.teacher_name,
+          average: statsOf(cells.map((x) => x.cell)).average,
+          graded: cells
+            .filter((x) => x.cell.state === 'submitted' && x.cell.percent !== null && !x.cell.needsReview && x.cell.submissionId)
+            .map((x) => ({ x, g: db.get<{ teacher_comment: string; updated_at: string }>('SELECT teacher_comment, updated_at FROM grades WHERE submission_id = ?', [x.cell.submissionId!]) }))
+            .filter(({ g }) => g && g.updated_at >= from && g.updated_at < to)
+            .map(({ x, g }) => ({ title: x.a.title, percent: x.cell.percent!, aiScore: x.cell.aiScore, comment: g!.teacher_comment })),
+          turnedIn: cells.filter((x) => x.cell.submittedAt && x.cell.submittedAt >= from && x.cell.submittedAt < to).length,
+          missing: cells.filter((x) => x.cell.state === 'missing').map((x) => x.a.title),
+          upcoming: cells
+            .filter((x) => x.cell.dueAt && x.cell.dueAt >= to && x.cell.dueAt < nextTo && x.cell.state !== 'submitted')
+            .map((x) => ({ title: x.a.title, kind: x.a.kind, due: fmt(x.cell.dueAt!) })),
+          aiAverage: null,
+          honestQuestions: msgs.filter((m) => !(JSON.parse(m.flags) as Flag[]).some((f) => cheat.includes(f.kind))).length,
+          answerRequests: msgs.filter((m) => (JSON.parse(m.flags) as Flag[]).some((f) => cheat.includes(f.kind))).length,
+        };
+      }),
+      streak: progressFor(studentId).streak,
+      badges: db
+        .all<{ title: string }>("SELECT title FROM notifications WHERE user_id = ? AND kind = 'badge' AND created_at >= ? AND created_at < ?", [studentId, from, to])
+        .map((r) => r.title.replace(/^Badge earned: /, '')),
+    };
+    const d = buildDigest(input);
+    const view: DigestView = { studentId, studentName: ch.name, weekOf, ...d };
+    db.run('INSERT INTO digests (id, parent_id, student_id, week_of, body, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(parent_id, student_id, week_of) DO UPDATE SET body = excluded.body, created_at = excluded.created_at', [
+      randomUUID(),
+      parentId,
+      studentId,
+      weekOf,
+      JSON.stringify(view),
+      now(opts),
+    ]);
+    return view;
+  };
+  route('GET', '/parent/digest/:sid', (c, [sid]) => {
+    const u = requireParent(c);
+    const tz = tzOf(u.id) === 'UTC' ? 'America/Toronto' : tzOf(u.id);
+    const week = c.url.searchParams.get('week');
+    const weekOf = week && /^\d{4}-\d{2}-\d{2}$/.test(week) ? mondayOf(week) : mondayOf(localDate(now(opts), tz));
+    return digestFor(u.id, sid!, weekOf);
+  });
+  route('PUT', '/parent/settings', (c) => {
+    const u = requireParent(c);
+    db.run('UPDATE users SET digest_email = ? WHERE id = ?', [c.body.digestEmail === false ? 0 : 1, u.id]);
+    return { ok: true };
+  });
+  route('GET', '/parent/settings', (c) => {
+    const u = requireParent(c);
+    return { digestEmail: !!db.get<{ digest_email: number }>('SELECT digest_email FROM users WHERE id = ?', [u.id])?.digest_email };
+  });
+  /** Fridays from 4 PM (parent's time): this week's summary arrives once per child. */
+  const tickDigests = () => {
+    for (const l of db.all<{ parent_id: string; student_id: string; name: string }>('SELECT l.parent_id, l.student_id, u.name FROM parent_links l JOIN users u ON u.id = l.student_id')) {
+      const tz = tzOf(l.parent_id) === 'UTC' ? 'America/Toronto' : tzOf(l.parent_id);
+      const local = new Date(new Date(now(opts)).toLocaleString('en-US', { timeZone: tz }));
+      if (local.getDay() !== 5 || local.getHours() < 16) continue;
+      const weekOf = mondayOf(localDate(now(opts), tz));
+      if (db.get('SELECT 1 FROM notifications WHERE user_id = ? AND dedupe_key = ?', [l.parent_id, `digest:${l.student_id}:${weekOf}`])) continue;
+      const d = digestFor(l.parent_id, l.student_id, weekOf);
+      notifyOnce(l.parent_id, { kind: 'digest', title: d.subject, body: d.headline, link: `parent/${l.student_id}/digest`, key: `digest:${l.student_id}:${weekOf}` });
+    }
+  };
+
+  // ---------- sign in with Google or Microsoft ----------
+
+  const ssoEnabled = () => ({
+    google: !!opts.sso?.google || !!opts.sso?.demo,
+    microsoft: !!opts.sso?.microsoft || !!opts.sso?.demo,
+  });
+  route('GET', '/auth/providers', () => ssoEnabled());
+  route('GET', '/school/sign-in', (c) => {
+    const u = requireAdmin(c);
+    const sc = db.get<{ sso_google: number; sso_microsoft: number; sso_domain: string }>('SELECT sso_google, sso_microsoft, sso_domain FROM schools WHERE id = ?', [u.school_id])!;
+    return { available: ssoEnabled(), demo: !!opts.sso?.demo && !opts.sso?.google && !opts.sso?.microsoft, google: !!sc.sso_google, microsoft: !!sc.sso_microsoft, domain: sc.sso_domain };
+  });
+  route('PUT', '/school/sign-in', (c) => {
+    const u = requireAdmin(c);
+    const domain = String(c.body.domain ?? '').trim().toLowerCase().replace(/^@/, '');
+    if (domain && !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) throw new HttpError(400, 'Enter a domain like myschool.ca, or leave it blank.');
+    db.run('UPDATE schools SET sso_google = ?, sso_microsoft = ?, sso_domain = ? WHERE id = ?', [c.body.google === false ? 0 : 1, c.body.microsoft === false ? 0 : 1, domain, u.school_id]);
+    return { ok: true };
+  });
+  /** Finds the TeachAID account for an email a provider vouched for, under the school's sign-in rules. */
+  const ssoUser = (provider: 'google' | 'microsoft', email: string): { user: UserRow } | { error: string } => {
+    const u = db.get<UserRow>('SELECT * FROM users WHERE email = ?', [email.toLowerCase()]);
+    if (!u) return { error: `There is no TeachAID account for ${email}. Ask your teacher to add you to their class list.` };
+    const sc = db.get<{ sso_google: number; sso_microsoft: number; sso_domain: string }>('SELECT sso_google, sso_microsoft, sso_domain FROM schools WHERE id = ?', [u.school_id])!;
+    if (!(provider === 'google' ? sc.sso_google : sc.sso_microsoft)) return { error: `Your school has turned off signing in with ${SSO_PROVIDERS[provider].label}.` };
+    if (sc.sso_domain && !email.toLowerCase().endsWith(`@${sc.sso_domain}`)) return { error: `Your school only allows ${SSO_PROVIDERS[provider].label} accounts ending in @${sc.sso_domain}.` };
+    return { user: u };
+  };
+  const ssoFinish = (res: http.ServerResponse, out: { user: UserRow } | { error: string }) => {
+    const target = 'error' in out ? `/#/sso-error/${encodeURIComponent(out.error)}` : `/#/sso/${issueToken(out.user.id)}`;
+    res.writeHead(302, { location: target }).end();
+  };
+  const publicUrl = (req: http.IncomingMessage) => opts.sso?.publicUrl ?? `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`;
+  const esc = (x: string) => x.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+  /** Raw (non-JSON) routes for the sign-in redirects. Returns true when it handled the request. */
+  const handleSso = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<boolean> => {
+    const m = url.pathname.match(/^\/api\/auth\/(google|microsoft)\/(start|callback|demo)$/);
+    if (!m || req.method !== 'GET') return false;
+    const provider = m[1] as 'google' | 'microsoft';
+    const step = m[2]!;
+    const cfg = opts.sso?.[provider];
+    const p = SSO_PROVIDERS[provider];
+    if (step === 'start') {
+      const state = randomBytes(16).toString('hex');
+      db.run('INSERT INTO sso_states (state, provider, created_at) VALUES (?, ?, ?)', [state, provider, now(opts)]);
+      if (!cfg) {
+        if (!opts.sso?.demo) return res.writeHead(404).end('Not set up.'), true;
+        return res.writeHead(302, { location: `/api/auth/${provider}/demo?state=${state}` }).end(), true;
+      }
+      const q = new URLSearchParams({ client_id: cfg.clientId, redirect_uri: `${publicUrl(req)}/api/auth/${provider}/callback`, response_type: 'code', scope: p.scope, state, prompt: 'select_account' });
+      return res.writeHead(302, { location: `${p.authorizeUrl}?${q}` }).end(), true;
+    }
+    const state = url.searchParams.get('state') ?? '';
+    const st = db.get<{ provider: string; created_at: string }>('SELECT provider, created_at FROM sso_states WHERE state = ?', [state]);
+    if (!st || st.provider !== provider || Date.parse(st.created_at) + 10 * 60_000 < Date.parse(now(opts))) {
+      ssoFinish(res, { error: 'That sign-in link expired. Please try again.' });
+      return true;
+    }
+    if (step === 'demo') {
+      if (!opts.sso?.demo || cfg) return res.writeHead(404).end(), true;
+      const pick = url.searchParams.get('email');
+      if (pick) {
+        db.run('DELETE FROM sso_states WHERE state = ?', [state]);
+        ssoFinish(res, ssoUser(provider, pick));
+        return true;
+      }
+      // A stand-in for the provider's account picker, so the flow can be shown without real OAuth credentials.
+      const people = db.all<{ name: string; email: string; role: string }>("SELECT name, email, role FROM users WHERE email LIKE '%@demo.teachaid' AND role != 'parent' ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'teacher' THEN 1 ELSE 2 END, name LIMIT 6");
+      const items = people
+        .map((x) => `<a class="acct" href="/api/auth/${provider}/demo?state=${state}&email=${encodeURIComponent(x.email)}"><span class="av">${esc(x.name[0] ?? '?')}</span><span><b>${esc(x.name)}</b><br>${esc(x.email)}</span></a>`)
+        .join('');
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html><meta charset="utf-8"><title>Choose an account</title>
+<style>body{font-family:system-ui,sans-serif;background:#f1f3f6;margin:0;display:grid;place-items:center;min-height:100vh}.box{background:#fff;border-radius:14px;padding:32px 36px;width:420px;box-shadow:0 8px 30px rgba(0,0,0,.08)}h1{font-size:22px;margin:0 0 4px}.sub{color:#555;margin:0 0 20px}.note{font-size:12px;color:#777;background:#f6f6f6;border-radius:8px;padding:8px 10px;margin-bottom:16px}.acct{display:flex;gap:12px;align-items:center;padding:10px;border-top:1px solid #eee;color:#222;text-decoration:none;font-size:14px;line-height:1.35}.acct:hover{background:#f7f9ff}.av{width:34px;height:34px;border-radius:50%;background:#4b5bdc;color:#fff;display:grid;place-items:center;font-weight:600}</style>
+<div class="box"><h1>Choose an account</h1><p class="sub">to continue to TeachAID with your ${p.label} school account</p><div class="note">Demo sign-in. With real ${p.label} credentials set up, this is ${p.label}'s own sign-in page.</div>${items}</div>`);
+      return true;
+    }
+    // callback from the real provider
+    db.run('DELETE FROM sso_states WHERE state = ?', [state]);
+    if (!cfg) return res.writeHead(404).end(), true;
+    try {
+      const tok = await fetch(p.tokenUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ code: url.searchParams.get('code') ?? '', client_id: cfg.clientId, client_secret: cfg.clientSecret, redirect_uri: `${publicUrl(req)}/api/auth/${provider}/callback`, grant_type: 'authorization_code' }),
+      }).then((r) => r.json() as Promise<{ access_token?: string }>);
+      if (!tok.access_token) throw new Error('No access token');
+      const info = await fetch(p.userinfoUrl, { headers: { authorization: `Bearer ${tok.access_token}` } }).then((r) => r.json() as Promise<{ email?: string; email_verified?: boolean; preferred_username?: string }>);
+      const email = info.email ?? info.preferred_username;
+      if (!email || info.email_verified === false) throw new Error('No verified email');
+      ssoFinish(res, ssoUser(provider, email));
+    } catch (e) {
+      log(`sso ${provider} failed: ${e instanceof Error ? e.message : String(e)}`);
+      ssoFinish(res, { error: `Signing in with ${p.label} didn't work. Try again, or use your TeachAID password.` });
+    }
+    return true;
+  };
+
   route('GET', '/me/progress', (c) => progressFor(requireStudent(c).id));
   route('GET', '/classes/:id/students/:sid/progress', (c, [id, sid]) => {
     teacherClass(requireStaff(c), id!);
@@ -3046,7 +3624,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
   // ---------- teacher time savers: grading assistant, bulk actions, shared library, unit planner ----------
   /** Suggests points and feedback for a written answer. Uses the school's model, or compares against the rubric's key ideas. */
   const suggestGrade = async (schoolId: string, q: Question, answer: string): Promise<{ earned: number; note: string; feedback: string }> => {
-    const ai = schoolAi(schoolId);
+    const ai = schoolAi(schoolId, 'grading');
     if (ai.provider !== 'demo') {
       const text = await callModel(ai, {
         system:
@@ -3320,6 +3898,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (!url.pathname.startsWith('/api/')) return serveStatic(url, res);
     const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : null;
     const user = userFromToken(bearer ?? url.searchParams.get('token'));
+    if (url.pathname.startsWith('/api/auth/') && (await handleSso(req, res, url))) return;
     const feed = url.pathname.match(/^\/api\/calendar\/([A-Za-z0-9_-]{10,})\.ics$/);
     if (feed && req.method === 'GET') {
       const host = req.headers.host ?? 'localhost';
@@ -3351,7 +3930,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
       if (!match) return send(404, { error: 'Not found.' });
       const params = (url.pathname.match(match.pattern) ?? []).slice(1);
       const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readBody(req);
-      const out = await match.handler({ method: req.method ?? 'GET', url, body, user }, params);
+      if (user?.role === 'parent' && !PARENT_OK.test(url.pathname)) return send(403, { error: 'Parents can see their own children\'s progress only.' });
+      const out = await reqCtx.run({ userId: user?.id ?? null }, () => match.handler({ method: req.method ?? 'GET', url, body, user }, params));
       send(200, out ?? { ok: true });
     } catch (e) {
       if (e instanceof HttpError) return send(e.status, { error: e.message });
@@ -3364,6 +3944,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     try {
       tickRules();
       tickSchedule();
+      tickDigests();
     } catch (e) {
       log(`rule tick failed: ${String(e)}`);
     }
@@ -3375,6 +3956,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     db,
     tickRules,
     tickSchedule,
+    tickDigests,
     backfillPractice,
     close: () =>
       new Promise<void>((resolve) => {

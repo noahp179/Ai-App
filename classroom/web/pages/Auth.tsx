@@ -1,19 +1,21 @@
 import { useState } from 'react';
+import { useLoad } from '../api';
 import type { Me } from '../../shared';
 import { api } from '../api';
 import { Err, Field, Tabs, useAction } from '../ui';
 
-type Mode = 'signin' | 'student' | 'teacher' | 'school';
+type Mode = 'signin' | 'student' | 'parent' | 'teacher' | 'school';
 
-export function AuthPage({ onAuthed }: { onAuthed: (token: string, me: Me) => void }) {
+export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string, me: Me) => void; initialError?: string | null }) {
+  const sso = useLoad<{ google: boolean; microsoft: boolean }>('/auth/providers');
   const [mode, setMode] = useState<Mode>('signin');
-  const [f, setF] = useState({ email: '', password: '', name: '', joinCode: '', teacherCode: '', schoolName: '', over13: false });
+  const [f, setF] = useState({ email: '', password: '', name: '', joinCode: '', teacherCode: '', schoolName: '', over13: false, code: '' });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const a = useAction();
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     void a.run(async () => {
-      const path = { signin: '/login', student: '/signup/student', teacher: '/signup/teacher', school: '/schools' }[mode];
+      const path = { signin: '/login', student: '/signup/student', parent: '/signup/parent', teacher: '/signup/teacher', school: '/schools' }[mode];
       const out = await api<{ token: string; me: Me }>('POST', path, f);
       onAuthed(out.token, out.me);
     });
@@ -40,7 +42,8 @@ export function AuthPage({ onAuthed }: { onAuthed: (token: string, me: Me) => vo
           tabs={[
             { id: 'signin', label: 'Sign in' },
             { id: 'student', label: 'Join a class' },
-            { id: 'teacher', label: 'Teacher sign-up' },
+            { id: 'parent', label: 'Parent' },
+            { id: 'teacher', label: 'Teacher' },
             { id: 'school', label: 'New school' },
           ]}
         />
@@ -52,6 +55,11 @@ export function AuthPage({ onAuthed }: { onAuthed: (token: string, me: Me) => vo
         {mode === 'student' && (
           <Field label="Class code" hint="Your teacher gives you this.">
             <input required value={f.joinCode} onChange={(e) => setF({ ...f, joinCode: e.target.value.toUpperCase() })} />
+          </Field>
+        )}
+        {mode === 'parent' && (
+          <Field label="Parent code" hint="Your child makes this under My progress, then Invite a parent.">
+            <input required value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} />
           </Field>
         )}
         {mode === 'teacher' && (
@@ -75,10 +83,31 @@ export function AuthPage({ onAuthed }: { onAuthed: (token: string, me: Me) => vo
             <input type="checkbox" checked={f.over13} onChange={set('over13')} /> I am 13 or older
           </label>
         )}
-        <Err msg={a.error} />
+        <Err msg={a.error ?? (mode === 'signin' ? initialError : null)} />
         <button className="primary wide" disabled={a.busy}>
           {mode === 'signin' ? 'Sign in' : mode === 'school' ? 'Create school' : 'Create account'}
         </button>
+        {mode === 'signin' && (sso.data?.google || sso.data?.microsoft) && (
+          <div className="sso">
+            <div className="or muted small">or use your school account</div>
+            {sso.data.google && (
+              <a className="button wide sso-btn" href="/api/auth/google/start">
+                <span className="sso-logo g">G</span> Sign in with Google
+              </a>
+            )}
+            {sso.data.microsoft && (
+              <a className="button wide sso-btn" href="/api/auth/microsoft/start">
+                <span className="sso-logo ms">
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                </span>{' '}
+                Sign in with Microsoft
+              </a>
+            )}
+          </div>
+        )}
         {mode === 'signin' && (
           <p className="muted small">
             Demo (when started with --seed-demo):{' '}
@@ -88,6 +117,10 @@ export function AuthPage({ onAuthed }: { onAuthed: (token: string, me: Me) => vo
             ·{' '}
             <button type="button" className="link" onClick={() => demo('ava@demo.teachaid')}>
               student
+            </button>{' '}
+            ·{' '}
+            <button type="button" className="link" onClick={() => demo('parent@demo.teachaid')}>
+              parent
             </button>
           </p>
         )}

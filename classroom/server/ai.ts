@@ -11,6 +11,8 @@ export interface SchoolAi {
   model: string;
   baseUrl: string;
   key: string;
+  /** Called after each successful model call, so the school's AI spending can be counted. */
+  meter?: (call: ModelCall, reply: string) => void;
 }
 
 export const PROVIDERS: { id: string; label: string; needsKey: boolean; defaultModel: string }[] = [
@@ -406,7 +408,9 @@ export async function callModel(ai: SchoolAi, call: ModelCall): Promise<string> 
     () => {},
     ctl.signal,
   );
-  return result.text.trim();
+  const text = result.text.trim();
+  ai.meter?.(call, text);
+  return text;
 }
 
 const JUDGE_SYSTEM = [

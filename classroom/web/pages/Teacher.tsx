@@ -1,3 +1,4 @@
+import { RosterImport } from './Roster';
 import { GroupsTab } from './Study';
 import { useState } from 'react';
 import { AI_MODE_LABELS, type Assignment, type ChatMessage, type LiveSession } from '../../shared';
@@ -502,8 +503,11 @@ function StudentsTab({ k, reload }: { k: ClassDetail; reload: () => void }) {
   return (
     <div>
       <p className="muted">
-        Students join with the class code <code className="code">{k.joinCode}</code>. Groups let you post work to part of the class. Click a name to see everything for that student.
+        Students join with the class code <code className="code">{k.joinCode}</code>, or you can import your class list. Groups let you post work to part of the class. Click a name to see everything for that student.
       </p>
+      <div className="roster-bar">
+        <RosterImport classId={k.id} onDone={() => { reload(); book.reload(); }} />
+      </div>
       <Err msg={a.error} />
       {k.students.length === 0 ? (
         <Empty>No students yet.</Empty>

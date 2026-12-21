@@ -16,12 +16,22 @@ import { CalendarPage } from './pages/Calendar';
 import { ProgressPage } from './pages/Learning';
 import { LibraryPage } from './pages/TeacherTools';
 import type { ProgressView } from '../shared';
+import { InviteParentCard, ParentShell } from './pages/Parent';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [checked, setChecked] = useState(false);
+  const [ssoError] = useState(() => {
+    const m = location.hash.match(/^#\/sso-error\/(.*)$/);
+    return m ? decodeURIComponent(m[1]!) : null;
+  });
   useEffect(() => {
+    const sso = location.hash.match(/^#\/sso\/([^/]+)$/);
+    if (sso) {
+      setToken(sso[1]!);
+      history.replaceState(null, '', '#/');
+    } else if (ssoError) history.replaceState(null, '', '#/');
     if (!getToken()) return setChecked(true);
     api<Me>('GET', '/me')
       .then((m) => {
@@ -30,11 +40,12 @@ export function App() {
       })
       .catch(() => setToken(null))
       .finally(() => setChecked(true));
-  }, []);
+  }, [ssoError]);
   if (!checked) return null;
   if (!me)
     return (
       <AuthPage
+        initialError={ssoError}
         onAuthed={(token, m) => {
           setToken(token);
           setMe(m);
@@ -42,7 +53,7 @@ export function App() {
         }}
       />
     );
-  return <Shell me={me} />;
+  return me.role === 'parent' ? <ParentShell me={me} /> : <Shell me={me} />;
 }
 
 function Shell({ me }: { me: Me }) {
@@ -69,11 +80,19 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'self-study') page = <SelfStudyPage classId={id} />;
   else if (section === 'review' && id && sub && !staff) page = <ReviewQuizPage classId={id} code={sub} />;
   else if (section === 'group' && id) page = <GroupPage groupId={id} meId={me.id} staff={staff} />;
-  else if (section === 'progress' && !staff) page = <ProgressPage />;
+  else if (section === 'progress' && !staff)
+    page = (
+      <>
+        <ProgressPage />
+        <div className="page no-top narrow-page">
+          <InviteParentCard />
+        </div>
+      </>
+    );
   else if (section === 'library' && staff) page = <LibraryPage meId={me.id} isAdmin={me.role === 'admin'} />;
   else if (section === 'calendar') page = <CalendarPage me={me} />;
   else if (section === 'notifications') page = <NotificationsPage />;
-  else if (section === 'school' && staff) page = <SchoolPage />;
+  else if (section === 'school' && staff) page = <SchoolPage isAdmin={me.role === 'admin'} tab={id ?? 'overview'} />;
   else page = <Home me={me} classes={classes.data} reload={classes.reload} error={classes.error} />;
 
   return (
@@ -119,7 +138,7 @@ function Shell({ me }: { me: Me }) {
                 Library
               </a>
               <a href="#/school" className={section === 'school' ? 'nav active' : 'nav'}>
-                Settings and AI
+                {me.role === 'admin' ? 'School' : 'Settings and AI'}
               </a>
             </>
           )}

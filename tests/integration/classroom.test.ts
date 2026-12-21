@@ -30,7 +30,7 @@ const QUESTIONS: Question[] = [
 
 beforeEach(async () => {
   clock = new Date('2026-12-21T09:00:00Z');
-  srv = createClassroomServer({ dbPath: ':memory:', now: () => clock });
+  srv = createClassroomServer({ dbPath: ':memory:', now: () => clock, sso: { demo: true }, log: (l) => l.startsWith('error') && console.error(l) });
   await new Promise<void>((r) => srv.server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(srv.server.address() as AddressInfo).port}`;
 });
@@ -813,4 +813,143 @@ describe('students: self-study guard, spaced review, daily plan, study groups an
     await expect(call('DELETE', `/photos/${ph.id}`, s1)).rejects.toThrow(/turned in/);
   });
 });
+describe('parents and schools', () => {
+  const sid = async (token: string) => ((await call('GET', '/me', token)) as { id: string }).id;
+
+  it('links a parent with a one-time code and shows only grades, due dates and the weekly summary', async () => {
+    const { t, classId, s1, s2 } = await setup();
+    const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'Cells quiz', kind: 'homework', questions: QUESTIONS.slice(0, 2), aiMode: 'off', publish: true, dueAt: '2026-12-22T23:00:00Z' })) as { id: string };
+    await call('POST', `/assignments/${aid}/start`, s1);
+    await call('POST', `/assignments/${aid}/submit`, s1, { answers: { q1: 'Chloroplast', q2: '6' } });
+    const { code } = (await call('POST', '/me/parent-code', s1)) as { code: string };
+    await expect(call('POST', '/signup/parent', null, { code: 'NOPE1234', name: 'Dana', email: 'dana@x.test', password: 'password1' })).rejects.toThrow(/not found/);
+    const parent = ((await call('POST', '/signup/parent', null, { code, name: 'Dana', email: 'dana@x.test', password: 'password1' })) as { token: string; me: { role: string } });
+    expect(parent.me.role).toBe('parent');
+    const p = parent.token;
+    // A code works once.
+    await expect(call('POST', '/signup/parent', null, { code, name: 'Eve', email: 'eve@x.test', password: 'password1' })).rejects.toThrow(/already been used/);
+    expect(((await call('GET', '/me/parents', s1)) as { name: string }[]).map((x) => x.name)).toEqual(['Dana']);
+    const kids = (await call('GET', '/parent/children', p)) as { name: string; classes: { name: string; average: number; recent: { title: string; percent: number }[] }[] }[];
+    expect(kids).toHaveLength(1);
+    expect(kids[0]!.name).toBe('Ava');
+    expect(kids[0]!.classes[0]!.recent[0]).toMatchObject({ title: 'Cells quiz', percent: 100 });
+    const digest = (await call('GET', `/parent/digest/${await sid(s1)}`, p)) as { subject: string; text: string; weekOf: string };
+    expect(digest.weekOf).toBe('2026-12-21');
+    expect(digest.subject).toMatch(/^Ava's week at school/);
+    // Parents can't open class pages, chats or other children.
+    await expect(call('GET', `/classes/${classId}`, p)).rejects.toThrow();
+    await expect(call('GET', `/assignments/${aid}`, p)).rejects.toThrow();
+    await expect(call('GET', `/parent/digest/${await sid(s2)}`, p)).rejects.toThrow(/not linked/);
+    // Linking a second child from the parent account.
+    const { code: c2 } = (await call('POST', '/me/parent-code', s2)) as { code: string };
+    await call('POST', '/parent/link', p, { code: c2 });
+    expect(((await call('GET', '/parent/children', p)) as unknown[]).length).toBe(2);
+    // The summary arrives on Friday afternoon, once.
+    clock = new Date('2026-12-25T22:00:00Z');
+    srv.tickDigests();
+    srv.tickDigests();
+    const notes = (await call('GET', '/notifications', p)) as { items: { kind: string }[] };
+    expect(notes.items.filter((n) => n.kind === 'digest')).toHaveLength(2);
+  });
+
+  it('gives admins a school overview and keeps it from teachers', async () => {
+    const { t, teacherCode, s1 } = await setup();
+    const ov = (await call('GET', '/school/overview', t)) as { totals: { students: number; teachers: number; classes: number }; classes: { students: number }[] };
+    expect(ov.totals).toMatchObject({ students: 2, teachers: 1, classes: 1 });
+    expect(ov.classes[0]!.students).toBe(2);
+    const t2 = ((await call('POST', '/signup/teacher', null, { teacherCode, name: 'Mr. B', email: 'b@x.test', password: 'password1' })) as { token: string }).token;
+    await expect(call('GET', '/school/overview', t2)).rejects.toThrow(/admin/i);
+    await expect(call('GET', '/school/overview', s1)).rejects.toThrow();
+  });
+
+  it('meters AI calls, falls back to the free tutor over budget, and enforces the daily cap', async () => {
+    let calls = 0;
+    const fake = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (d) => (body += d));
+      req.on('end', () => {
+        calls++;
+        const msgs = (JSON.parse(body) as { messages: { content: string }[] }).messages;
+        const judge = msgs[0]!.content.startsWith('You check messages');
+        const content = judge ? JSON.stringify({ verdict: 'ok', reason: 'fine' }) : 'Good question. What do you notice about the leaf colour?';
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ model: 'fake', choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }] }));
+      });
+    });
+    await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
+    try {
+      const { t, classId, s1 } = await setup();
+      await call('PUT', '/school', t, { ai: { provider: 'openai_compatible', model: 'fake', baseUrl: `http://127.0.0.1:${(fake.address() as AddressInfo).port}` } });
+      await call('PUT', '/school/ai-limits', t, { budgetDollars: '1', dailyCap: '3', priceIn: '3', priceOut: '15' });
+      const { id: aid } = (await call('POST', `/classes/${classId}/assignments`, t, { title: 'HW', kind: 'homework', questions: QUESTIONS, aiMode: 'hints', publish: true })) as { id: string };
+      await call('POST', `/assignments/${aid}/start`, s1);
+      const ses = (await call('POST', '/ai/sessions', s1, { assignmentId: aid })) as { id: string };
+      await call('POST', `/ai/sessions/${ses.id}/messages`, s1, { content: 'Why do leaves look green?' });
+      let use = (await call('GET', '/school/ai-usage', t)) as { calls: number; spentCents: number; byFeature: { feature: string }[]; byClass: { name: string }[] };
+      expect(use.calls).toBeGreaterThanOrEqual(1);
+      expect(use.spentCents).toBeGreaterThan(0);
+      expect(use.byFeature.map((f) => f.feature)).toContain('tutor');
+      expect(use.byClass[0]!.name).toBe('Bio');
+      // Over budget: the next call goes to the built-in tutor, not the paid model, and the admin is told.
+      await call('PUT', '/school/ai-limits', t, { budgetDollars: '0.0001', dailyCap: '3', priceIn: '3', priceOut: '15' });
+      const before = calls;
+      const out = (await call('POST', `/ai/sessions/${ses.id}/messages`, s1, { content: 'How does light get into the leaf?' })) as { messages: { role: string }[] };
+      expect(out.messages).toHaveLength(2);
+      expect(calls).toBe(before);
+      use = (await call('GET', '/school/ai-usage', t)) as typeof use & { overBudget: boolean };
+      expect((use as unknown as { overBudget: boolean }).overBudget).toBe(true);
+      const notes = (await call('GET', '/notifications', t)) as { items: { title: string }[] };
+      expect(notes.items.some((n) => /budget used up/.test(n.title))).toBe(true);
+      // Daily cap of 3 student messages.
+      await call('POST', `/ai/sessions/${ses.id}/messages`, s1, { content: 'What is chlorophyll for?' });
+      const capped = (await call('POST', `/ai/sessions/${ses.id}/messages`, s1, { content: 'One more question about roots?' })) as { messages: { role: string; content: string }[] };
+      expect(capped.messages[1]!.role).toBe('system');
+      expect(capped.messages[1]!.content).toMatch(/limit/i);
+    } finally {
+      fake.close();
+    }
+  });
+
+  it('imports a class list: previews problems, then makes accounts and enrolls everyone once', async () => {
+    const { t, classId, s1 } = await setup();
+    const csv = 'Name,Email,Group\n"Lee, Jordan",jordan@x.test,P2\nPriya Shah,priya@x.test,\nNo Email,,\nAva,ava@x.test,\nPriya Shah,priya@x.test,';
+    const pre = (await call('POST', `/classes/${classId}/roster/import`, t, { csv })) as { applied: boolean; rows: { name: string; status: string; error: string | null }[] };
+    expect(pre.applied).toBe(false);
+    expect(pre.rows.map((r) => r.status)).toEqual(['new', 'new', 'error', 'already', 'error']);
+    expect(pre.rows[0]!.name).toBe('Lee, Jordan');
+    await expect(call('POST', `/classes/${classId}/roster/import`, t, { csv, apply: true })).rejects.toThrow(/13/);
+    await expect(call('POST', `/classes/${classId}/roster/import`, s1, { csv })).rejects.toThrow();
+    const done = (await call('POST', `/classes/${classId}/roster/import`, t, { csv, apply: true, confirm13: true })) as { rows: { email: string; password: string | null }[] };
+    const pw = done.rows.find((r) => r.email === 'jordan@x.test')!.password!;
+    const login = (await call('POST', '/login', null, { email: 'jordan@x.test', password: pw })) as { token: string };
+    const classes = (await call('GET', '/classes', login.token)) as { id: string }[];
+    expect(classes.map((k) => k.id)).toEqual([classId]);
+    const again = (await call('POST', `/classes/${classId}/roster/import`, t, { csv })) as { rows: { status: string }[] };
+    expect(again.rows.filter((r) => r.status === 'already')).toHaveLength(3);
+  });
+
+  it('signs in with a school Google account and follows the school domain rule', async () => {
+    const { t } = await setup();
+    expect(await call('GET', '/auth/providers', null)).toEqual({ google: true, microsoft: true });
+    const start = await fetch(`${base}/api/auth/google/start`, { redirect: 'manual' });
+    expect(start.status).toBe(302);
+    const picker = new URL(start.headers.get('location')!, base);
+    expect(picker.pathname).toBe('/api/auth/google/demo');
+    const pick = await fetch(`${picker}&email=${encodeURIComponent('ava@x.test')}`, { redirect: 'manual' });
+    const token = pick.headers.get('location')!.match(/#\/sso\/(.+)$/)![1]!;
+    expect(((await call('GET', '/me', token)) as { name: string }).name).toBe('Ava');
+    // The state can't be reused.
+    const reuse = await fetch(`${picker}&email=${encodeURIComponent('ava@x.test')}`, { redirect: 'manual' });
+    expect(reuse.headers.get('location')).toMatch(/sso-error/);
+    // Only school addresses.
+    await call('PUT', '/school/sign-in', t, { google: true, microsoft: false, domain: 'school.ca' });
+    const s2 = new URL((await fetch(`${base}/api/auth/google/start`, { redirect: 'manual' })).headers.get('location')!, base);
+    const denied = await fetch(`${s2}&email=${encodeURIComponent('ava@x.test')}`, { redirect: 'manual' });
+    expect(decodeURIComponent(denied.headers.get('location')!)).toMatch(/ending in @school\.ca/);
+    const s3 = new URL((await fetch(`${base}/api/auth/microsoft/start`, { redirect: 'manual' })).headers.get('location')!, base);
+    const off = await fetch(`${s3}&email=${encodeURIComponent('t@x.test')}`, { redirect: 'manual' });
+    expect(decodeURIComponent(off.headers.get('location')!)).toMatch(/turned off/);
+  });
+});
+
 type GroupMessageT = { role: string; content: string; flags: { kind: string }[] };

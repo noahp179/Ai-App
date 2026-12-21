@@ -15,7 +15,16 @@ const port = Number(arg('port', process.env.PORT ?? '8080'));
 const host = arg('host', process.env.HOST ?? '127.0.0.1');
 const dbPath = path.resolve(arg('db', process.env.TEACHAID_DB ?? 'classroom.db'));
 const staticDir = path.resolve(__dirname, '../classroom-web');
-const { server, db, close, tickSchedule, backfillPractice } = createClassroomServer({ dbPath, staticDir, log: (l) => console.log(`${new Date().toISOString()} ${l}`) });
+const env = process.env;
+const ssoApp = (id: string | undefined, secret: string | undefined) => (id && secret ? { clientId: id, clientSecret: secret } : undefined);
+const sso = {
+  publicUrl: env.TEACHAID_PUBLIC_URL,
+  google: ssoApp(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET),
+  microsoft: ssoApp(env.MICROSOFT_CLIENT_ID, env.MICROSOFT_CLIENT_SECRET),
+  // The demo shows a pretend provider page so sign-in can be tried without app keys.
+  demo: process.argv.includes('--seed-demo'),
+};
+const { server, db, close, tickSchedule, backfillPractice } = createClassroomServer({ dbPath, staticDir, sso, log: (l) => console.log(`${new Date().toISOString()} ${l}`) });
 async function start() {
   if (process.argv.includes('--seed-demo')) {
     const r = await seedDemo(db);

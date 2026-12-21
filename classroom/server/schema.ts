@@ -191,6 +191,79 @@ export function migrateClassroom(db: Db): void {
       db.userVersion = 8;
     });
   }
+  if (db.userVersion < 9) {
+    // Parents become users. SQLite can't change a CHECK constraint in place, so the users table is rebuilt
+    // from its own definition with 'parent' added (foreign keys are paused while it is swapped).
+    db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      db.tx(() => {
+        const sql = db.get<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'")!.sql;
+        const next = sql
+          .replace("CHECK (role IN ('admin', 'teacher', 'student'))", "CHECK (role IN ('admin', 'teacher', 'student', 'parent'))")
+          .replace(/^CREATE TABLE "?users"?/, 'CREATE TABLE users_new');
+        db.exec(next);
+        db.exec('INSERT INTO users_new SELECT * FROM users');
+        db.exec('DROP TABLE users');
+        db.exec('ALTER TABLE users_new RENAME TO users');
+        db.exec(`
+          ALTER TABLE users ADD COLUMN digest_email INTEGER NOT NULL DEFAULT 1;
+          -- A student makes a code; a parent signs up (or links another child) with it.
+          CREATE TABLE parent_codes (
+            code TEXT PRIMARY KEY,
+            student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL,
+            used_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+            used_at TEXT
+          );
+          CREATE TABLE parent_links (
+            parent_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (parent_id, student_id)
+          );
+          CREATE TABLE digests (
+            id TEXT PRIMARY KEY,
+            parent_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            week_of TEXT NOT NULL,
+            body TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (parent_id, student_id, week_of)
+          );
+          -- Every model call, for the school's AI budget.
+          CREATE TABLE ai_usage (
+            id TEXT PRIMARY KEY,
+            school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+            user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+            class_id TEXT REFERENCES classes(id) ON DELETE SET NULL,
+            feature TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            input_tokens INTEGER NOT NULL,
+            output_tokens INTEGER NOT NULL,
+            cost_cents REAL NOT NULL,
+            created_at TEXT NOT NULL
+          );
+          CREATE INDEX ai_usage_school ON ai_usage(school_id, created_at);
+          ALTER TABLE schools ADD COLUMN ai_budget_cents INTEGER;
+          ALTER TABLE schools ADD COLUMN ai_daily_cap INTEGER;
+          ALTER TABLE schools ADD COLUMN ai_price_in REAL;
+          ALTER TABLE schools ADD COLUMN ai_price_out REAL;
+          ALTER TABLE schools ADD COLUMN budget_alerted TEXT;
+          ALTER TABLE schools ADD COLUMN sso_google INTEGER NOT NULL DEFAULT 1;
+          ALTER TABLE schools ADD COLUMN sso_microsoft INTEGER NOT NULL DEFAULT 1;
+          ALTER TABLE schools ADD COLUMN sso_domain TEXT NOT NULL DEFAULT '';
+          CREATE TABLE sso_states (
+            state TEXT PRIMARY KEY,
+            provider TEXT NOT NULL,
+            created_at TEXT NOT NULL
+          );
+        `);
+        db.userVersion = 9;
+      });
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
+    }
+  }
 }
 
 function migrateV1(db: Db): void {

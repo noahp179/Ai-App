@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { api, useLoad } from '../api';
-import { Err, Field, useAction } from '../ui';
+import type { AiUsageView, SchoolOverview } from '../../shared';
+import { api, go, useLoad } from '../api';
+import { Badge, Empty, Err, Field, Tabs, pct, tone, useAction } from '../ui';
 
 interface School {
   name: string;
@@ -11,7 +12,371 @@ interface School {
   teachers: { id: string; name: string; email: string; role: string }[];
 }
 
-export function SchoolPage() {
+export function SchoolPage({ isAdmin, tab }: { isAdmin: boolean; tab: string }) {
+  if (!isAdmin) return <SettingsPage />;
+  const t = ['overview', 'ai-usage', 'sign-in', 'settings'].includes(tab) ? tab : 'overview';
+  return (
+    <div className="page">
+      <h1>School</h1>
+      <Tabs
+        active={t}
+        onChange={(x) => go(`school/${x}`)}
+        tabs={[
+          { id: 'overview', label: 'Overview' },
+          { id: 'ai-usage', label: 'AI usage and budget' },
+          { id: 'sign-in', label: 'Sign-in' },
+          { id: 'settings', label: 'Settings and AI' },
+        ]}
+      />
+      {t === 'overview' && <OverviewTab />}
+      {t === 'ai-usage' && <AiUsageTab />}
+      {t === 'sign-in' && <SignInTab />}
+      {t === 'settings' && <SettingsPage embedded />}
+    </div>
+  );
+}
+
+const KIND_LABEL: Record<string, string> = {
+  answer_seeking: 'Asked for answers',
+  check_work: 'Asked to check work',
+  jailbreak: 'Tried to trick the tutor',
+  assigned_question: 'Pasted an assigned question',
+};
+const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+const shortDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+function OverviewTab() {
+  const { data, error } = useLoad<SchoolOverview>('/school/overview');
+  if (!data) return <Err msg={error} />;
+  const t = data.totals;
+  const peak = Math.max(1, ...data.ai.days.map((d) => d.messages));
+  return (
+    <div>
+      <div className="stats five">
+        {[
+          ['Students', t.students],
+          ['Active this week', t.activeStudents7d],
+          ['Teachers', t.teachers],
+          ['Classes', t.classes],
+          ['Parents linked', t.parents],
+        ].map(([label, n]) => (
+          <div key={label} className="card stat">
+            <div className="muted small">{label}</div>
+            <div className="mid-num">{n}</div>
+          </div>
+        ))}
+      </div>
+      <h2 className="section-title">Classes</h2>
+      <table className="compact">
+        <thead>
+          <tr>
+            <th>Class</th>
+            <th>Teacher</th>
+            <th>Students</th>
+            <th>Average</th>
+            <th>AI-use score</th>
+            <th>Missing work</th>
+            <th>Flagged chats (7 days)</th>
+            <th>Posted (30 days)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.classes.map((k) => (
+            <tr key={k.id}>
+              <td>
+                <strong>{k.name}</strong>
+              </td>
+              <td>{k.teacherName}</td>
+              <td>{k.students}</td>
+              <td>
+                <Badge tone={tone(k.average)}>{pct(k.average)}</Badge>
+              </td>
+              <td>{k.aiAverage === null ? '–' : Math.round(k.aiAverage)}</td>
+              <td>{k.missing > 0 ? <Badge tone="bad">{k.missing}</Badge> : 0}</td>
+              <td>{k.flagged7d > 0 ? <Badge tone="warn">{k.flagged7d}</Badge> : 0}</td>
+              <td>{k.posted30d}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="split even">
+        <div className="card">
+          <h3>Student AI use, last 14 days</h3>
+          <p className="muted small">
+            {data.ai.flaggedPct}% of messages were attempts to get answers or trick the tutor. The tutor refused every one.
+          </p>
+          <div className="chart-bars" role="img" aria-label="Tutor messages per day">
+            {data.ai.days.map((d) => (
+              <div key={d.date} className="chart-col" title={`${shortDay(d.date)}: ${d.messages} messages, ${d.flagged} flagged`}>
+                <div className="chart-stack" style={{ height: `${(d.messages / peak) * 100}%` }}>
+                  <span className="flagged" style={{ height: d.messages ? `${(d.flagged / d.messages) * 100}%` : 0 }} />
+                </div>
+                <div className="chart-label">{new Date(`${d.date}T12:00:00Z`).getUTCDate()}</div>
+              </div>
+            ))}
+          </div>
+          <div className="row small muted chart-key">
+            <span>
+              <i className="key ok" /> Honest questions
+            </span>
+            <span>
+              <i className="key flagged" /> Flagged
+            </span>
+          </div>
+          {data.ai.kinds.length > 0 && (
+            <ul className="plain small">
+              {data.ai.kinds.map((k) => (
+                <li key={k.kind}>
+                  {KIND_LABEL[k.kind] ?? k.kind}: <strong>{k.count}</strong>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="card">
+          <h3>Teachers</h3>
+          <table className="compact">
+            <thead>
+              <tr>
+                <th>Teacher</th>
+                <th>Classes</th>
+                <th>Posted (30 days)</th>
+                <th>To grade</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.teachers.map((x) => (
+                <tr key={x.id}>
+                  <td>{x.name}</td>
+                  <td>{x.classes}</td>
+                  <td>{x.posted30d}</td>
+                  <td>{x.toGrade > 0 ? <Badge tone="warn">{x.toGrade}</Badge> : 0}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <h2 className="section-title">Students who may need support</h2>
+      {data.atRisk.length === 0 ? (
+        <Empty>No students are below 60% or missing 3 or more pieces of work.</Empty>
+      ) : (
+        <table className="compact">
+          <thead>
+            <tr>
+              <th>Student</th>
+              <th>Class</th>
+              <th>Average</th>
+              <th>Missing</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.atRisk.map((r) => (
+              <tr key={`${r.studentId}${r.classId}`}>
+                <td>
+                  <a href={`#/class/${r.classId}/student/${r.studentId}`}>{r.name}</a>
+                </td>
+                <td>{r.className}</td>
+                <td>
+                  <Badge tone={tone(r.average)}>{pct(r.average)}</Badge>
+                </td>
+                <td>{r.missing}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+const FEATURE_LABEL: Record<string, string> = {
+  tutor: 'Assignment tutor',
+  'self-study': 'Self-study tutor',
+  'answer review': 'Answer review',
+  grading: 'Grading assistant',
+  'co-pilot': 'Assignment co-pilot',
+  'study group': 'Study group facilitator',
+};
+
+function AiUsageTab() {
+  const { data, error, reload } = useLoad<AiUsageView>('/school/ai-usage');
+  const [f, setF] = useState({ budgetDollars: '', dailyCap: '', priceIn: '', priceOut: '' });
+  const [saved, setSaved] = useState(false);
+  const a = useAction();
+  useEffect(() => {
+    if (data)
+      setF({
+        budgetDollars: data.budgetCents === null ? '' : String(data.budgetCents / 100),
+        dailyCap: data.dailyCap === null ? '' : String(data.dailyCap),
+        priceIn: data.priceIn === null ? '' : String(data.priceIn),
+        priceOut: data.priceOut === null ? '' : String(data.priceOut),
+      });
+  }, [data]);
+  if (!data) return <Err msg={error} />;
+  const used = data.budgetCents ? Math.min(100, (data.spentCents / data.budgetCents) * 100) : 0;
+  const peak = Math.max(1, ...data.byDay.map((d) => d.cents));
+  const monthName = new Date(`${data.month}-15T12:00:00Z`).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  return (
+    <div>
+      <div className="card">
+        <div className="row between">
+          <h3 className="no-margin">{monthName}</h3>
+          {data.overBudget ? <Badge tone="bad">Over budget: using the free demo tutor</Badge> : <Badge tone="good">Within budget</Badge>}
+        </div>
+        <div className="row between budget-line">
+          <span className="big-num">{money(data.spentCents)}</span>
+          <span className="muted">{data.budgetCents ? `of ${money(data.budgetCents)} monthly budget` : 'No monthly budget set'}</span>
+        </div>
+        {data.budgetCents !== null && (
+          <div className={`meter tall ${used >= 100 ? 'bad' : used >= 80 ? 'warn' : 'good'}`}>
+            <span style={{ width: `${used}%` }} />
+          </div>
+        )}
+        <p className="muted small">
+          {data.calls.toLocaleString()} AI calls this month, about {data.tokens.toLocaleString()} tokens. When the budget runs out, students keep a tutor: TeachAID switches to the free scripted tutor until next month, and admins are told at 80% and 100%.
+        </p>
+      </div>
+      <div className="split even">
+        <div className="card">
+          <h3>Spending by day</h3>
+          <div className="chart-bars" role="img" aria-label="AI spending per day">
+            {data.byDay.filter((d) => d.date.startsWith(data.month)).map((d) => (
+              <div key={d.date} className="chart-col" title={`${shortDay(d.date)}: ${money(d.cents)}, ${d.calls} calls`}>
+                <div className="chart-stack" style={{ height: `${(d.cents / peak) * 100}%` }} />
+                <div className="chart-label">{new Date(`${d.date}T12:00:00Z`).getUTCDate()}</div>
+              </div>
+            ))}
+          </div>
+          <h3>By feature</h3>
+          <table className="compact">
+            <tbody>
+              {data.byFeature.map((x) => (
+                <tr key={x.feature}>
+                  <td>{FEATURE_LABEL[x.feature] ?? x.feature}</td>
+                  <td className="muted">{x.calls.toLocaleString()} calls</td>
+                  <td>
+                    <strong>{money(x.cents)}</strong>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="card">
+          <h3>By class</h3>
+          <table className="compact">
+            <tbody>
+              {data.byClass.map((x) => (
+                <tr key={x.classId ?? 'none'}>
+                  <td>{x.name}</td>
+                  <td className="muted">{x.calls.toLocaleString()} calls</td>
+                  <td>
+                    <strong>{money(x.cents)}</strong>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {data.topStudents.length > 0 && (
+            <>
+              <h3>Heaviest tutor users this month</h3>
+              <ul className="plain small">
+                {data.topStudents.map((s) => (
+                  <li key={s.name}>
+                    {s.name}: {s.calls} messages
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      </div>
+      <div className="card narrow">
+        <h3>Limits</h3>
+        <div className="form-grid">
+          <Field label="Monthly budget (dollars)" hint="Blank means no limit.">
+            <input inputMode="decimal" value={f.budgetDollars} onChange={(e) => setF({ ...f, budgetDollars: e.target.value })} />
+          </Field>
+          <Field label="Tutor messages per student per day" hint="Blank means no limit.">
+            <input inputMode="numeric" value={f.dailyCap} onChange={(e) => setF({ ...f, dailyCap: e.target.value })} />
+          </Field>
+          <Field label="Price per million input tokens ($)" hint="From your AI provider's price list.">
+            <input inputMode="decimal" value={f.priceIn} onChange={(e) => setF({ ...f, priceIn: e.target.value })} />
+          </Field>
+          <Field label="Price per million output tokens ($)">
+            <input inputMode="decimal" value={f.priceOut} onChange={(e) => setF({ ...f, priceOut: e.target.value })} />
+          </Field>
+        </div>
+        <Err msg={a.error} />
+        <div className="row">
+          <button
+            className="primary"
+            disabled={a.busy}
+            onClick={() =>
+              a.run(async () => {
+                await api('PUT', '/school/ai-limits', f);
+                setSaved(true);
+                reload();
+              })
+            }
+          >
+            Save limits
+          </button>
+          {saved && <span className="ok small">Saved.</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SignInTab() {
+  const { data, error, reload } = useLoad<{ available: { google: boolean; microsoft: boolean }; demo: boolean; google: boolean; microsoft: boolean; domain: string }>('/school/sign-in');
+  const [f, setF] = useState({ google: true, microsoft: true, domain: '' });
+  const [saved, setSaved] = useState(false);
+  const a = useAction();
+  useEffect(() => {
+    if (data) setF({ google: data.google, microsoft: data.microsoft, domain: data.domain });
+  }, [data]);
+  if (!data) return <Err msg={error} />;
+  return (
+    <div className="card narrow">
+      <h3>Sign in with school accounts</h3>
+      <p className="muted">
+        Students and staff can use the Google or Microsoft account the school already gave them, so there are no new passwords to remember. Add students with a class list import first: sign-in only works for people who already have a TeachAID account.
+      </p>
+      {data.demo && <p className="small notice">This demo uses a pretend Google and Microsoft sign-in page. A hosted copy uses the real ones once the school's app keys are set.</p>}
+      <label className="check">
+        <input type="checkbox" checked={f.google} disabled={!data.available.google} onChange={(e) => setF({ ...f, google: e.target.checked })} /> Allow Sign in with Google
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={f.microsoft} disabled={!data.available.microsoft} onChange={(e) => setF({ ...f, microsoft: e.target.checked })} /> Allow Sign in with Microsoft
+      </label>
+      <Field label="Only accounts ending in" hint="For example tdsb.on.ca. Blank allows any address that matches a TeachAID account.">
+        <input placeholder="myschool.ca" value={f.domain} onChange={(e) => setF({ ...f, domain: e.target.value })} />
+      </Field>
+      <Err msg={a.error} />
+      <div className="row">
+        <button
+          className="primary"
+          disabled={a.busy}
+          onClick={() =>
+            a.run(async () => {
+              await api('PUT', '/school/sign-in', f);
+              setSaved(true);
+              reload();
+            })
+          }
+        >
+          Save
+        </button>
+        {saved && <span className="ok small">Saved.</span>}
+      </div>
+    </div>
+  );
+}
+
+function SettingsPage({ embedded }: { embedded?: boolean }) {
   const { data, error, reload } = useLoad<School>('/school');
   const [ai, setAi] = useState({ provider: 'demo', model: '', baseUrl: '', key: '' });
   const [name, setName] = useState('');
@@ -23,7 +388,7 @@ export function SchoolPage() {
       setName(data.name);
     }
   }, [data]);
-  if (!data) return <div className="page"><Err msg={error} /></div>;
+  if (!data) return <div className={embedded ? '' : 'page'}><Err msg={error} /></div>;
   const provider = data.providers.find((p) => p.id === ai.provider);
   const save = () =>
     a.run(async () => {
@@ -32,8 +397,8 @@ export function SchoolPage() {
       reload();
     });
   return (
-    <div className="page">
-      <h1>School settings</h1>
+    <div className={embedded ? '' : 'page'}>
+      {!embedded && <h1>School settings</h1>}
       <div className="card narrow">
         <h3>School</h3>
         <Field label="Name">

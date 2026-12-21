@@ -828,5 +828,69 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     ['ava@demo.teachaid', 'yes, the air gets pulled out so they are denser than the water'],
   ]);
 
+  // A parent linked to Ava, with last Friday's weekly summary waiting in their inbox.
+  const parent = randomUUID();
+  db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at, timezone) VALUES (?, ?, 'parent@demo.teachaid', 'Dana Chen', 'parent', ?, ?, 'America/Toronto')", [parent, school, hash, t0]);
+  const ava = byEmail('ava@demo.teachaid');
+  db.run('INSERT INTO parent_links (parent_id, student_id, created_at) VALUES (?, ?, ?)', [parent, ava.id, iso(NOW - 20 * D)]);
+  const lastFriday = new Date(NOW);
+  lastFriday.setUTCDate(lastFriday.getUTCDate() - ((lastFriday.getUTCDay() + 2) % 7 || 7));
+  lastFriday.setUTCHours(21, 0, 0, 0);
+  db.run("INSERT INTO notifications (id, user_id, kind, title, body, link, created_at) VALUES (?, ?, 'digest', ?, ?, ?, ?)", [
+    randomUUID(),
+    parent,
+    `${ava.name.split(' ')[0]}'s week at school`,
+    'Your weekly summary is ready: grades, anything missing and what is due next week.',
+    `parent/${ava.id}/digest`,
+    lastFriday.toISOString(),
+  ]);
+
+  // Sample AI spending for this month, so the admin's usage page has something to show.
+  // Prices are $3 / $15 per million input / output tokens; the budget is $40 a month.
+  db.run('UPDATE schools SET ai_budget_cents = 4000, ai_daily_cap = 60, ai_price_in = 3, ai_price_out = 15 WHERE id = ?', [school]);
+  let seedN = 7;
+  const rnd = () => ((seedN = (seedN * 16807) % 2147483647) / 2147483647);
+  const everyone = [...bioStudents.map((x) => ({ id: x.id, cls: [bio, math] })), ...chemStudents.map((x) => ({ id: x.id, cls: [chem] }))];
+  const monthStart = new Date(NOW);
+  monthStart.setUTCDate(1);
+  monthStart.setUTCHours(12, 0, 0, 0);
+  const features: [string, number, number, number][] = [
+    // feature, share of calls, input tokens, output tokens
+    ['tutor', 0.62, 2400, 260],
+    ['self-study', 0.18, 1900, 320],
+    ['answer review', 0.07, 2600, 380],
+    ['grading', 0.08, 1500, 180],
+    ['co-pilot', 0.02, 1800, 1600],
+    ['study group', 0.03, 2100, 240],
+  ];
+  db.tx(() => {
+    for (let day = new Date(monthStart); day.getTime() <= NOW; day.setUTCDate(day.getUTCDate() + 1)) {
+      const dow = day.getUTCDay();
+      const calls = dow === 0 || dow === 6 ? 18 + Math.floor(rnd() * 20) : 90 + Math.floor(rnd() * 70);
+      for (let i = 0; i < calls; i++) {
+        let r = rnd();
+        const f = features.find(([, share]) => (r -= share) < 0) ?? features[0]!;
+        const who = f[0] === 'grading' || f[0] === 'co-pilot' ? null : everyone[Math.floor(rnd() * everyone.length)]!;
+        const cls = who ? who.cls[Math.floor(rnd() * who.cls.length)]! : [bio, math, chem][Math.floor(rnd() * 3)]!;
+        const tin = Math.round(f[2] * (0.6 + rnd() * 0.8));
+        const tout = Math.round(f[3] * (0.6 + rnd() * 0.8));
+        const at = new Date(day.getTime() - 4 * H + Math.floor(rnd() * 9 * H));
+        if (at.getTime() > NOW) continue;
+        db.run('INSERT INTO ai_usage (id, school_id, user_id, class_id, feature, provider, input_tokens, output_tokens, cost_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+          randomUUID(),
+          school,
+          who?.id ?? teacher,
+          cls,
+          f[0],
+          'anthropic',
+          tin,
+          tout,
+          ((tin * 3 + tout * 15) / 1e6) * 100,
+          at.toISOString(),
+        ]);
+      }
+    }
+  });
+
   return { teacher: 'teacher@demo.teachaid', students: ['ava@demo.teachaid', 'liam@demo.teachaid', 'maya@demo.teachaid'], password: DEMO_PASSWORD };
 }

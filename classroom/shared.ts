@@ -1,6 +1,6 @@
 // Types shared by the classroom server and web app.
 
-export type Role = 'admin' | 'teacher' | 'student';
+export type Role = 'admin' | 'teacher' | 'student' | 'parent';
 export type AssignmentKind = 'homework' | 'practice' | 'test';
 export type AiMode = 'off' | 'hints' | 'tutor' | 'open';
 export type QuestionType = 'mc' | 'numeric' | 'short' | 'long';
@@ -366,4 +366,59 @@ export interface WorkPhoto {
   questionId: string;
   dataUrl: string;
   createdAt: string;
+}
+
+// ---------- parents and schools ----------
+
+export interface ChildSummary {
+  id: string;
+  name: string;
+  classes: {
+    id: string;
+    name: string;
+    teacherName: string;
+    average: number | null;
+    aiAverage: number | null;
+    missing: { title: string; dueAt: string | null }[];
+    upcoming: { title: string; kind: string; dueAt: string }[];
+    recent: { title: string; percent: number; aiScore: number | null; comment: string; gradedAt: string }[];
+    skills: string[];
+  }[];
+  level: number | null;
+  streak: number;
+}
+
+export interface DigestView {
+  studentId: string;
+  studentName: string;
+  weekOf: string;
+  subject: string;
+  headline: string;
+  sections: { title: string; lines: string[] }[];
+  text: string;
+}
+
+export interface SchoolOverview {
+  totals: { teachers: number; students: number; classes: number; parents: number; activeStudents7d: number };
+  classes: { id: string; name: string; teacherName: string; students: number; average: number | null; aiAverage: number | null; missing: number; flagged7d: number; posted30d: number }[];
+  teachers: { id: string; name: string; classes: number; posted30d: number; toGrade: number; lastActive: string | null }[];
+  ai: { days: { date: string; messages: number; flagged: number }[]; flaggedPct: number; kinds: { kind: string; count: number }[] };
+  atRisk: { studentId: string; name: string; classId: string; className: string; average: number | null; missing: number }[];
+}
+
+export interface AiUsageView {
+  month: string;
+  provider: string;
+  spentCents: number;
+  budgetCents: number | null;
+  dailyCap: number | null;
+  priceIn: number | null;
+  priceOut: number | null;
+  overBudget: boolean;
+  calls: number;
+  tokens: number;
+  byFeature: { feature: string; calls: number; cents: number }[];
+  byClass: { classId: string | null; name: string; calls: number; cents: number }[];
+  byDay: { date: string; calls: number; cents: number }[];
+  topStudents: { name: string; calls: number }[];
 }
