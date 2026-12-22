@@ -1,0 +1,26 @@
+# The public TeachAID demo on Render's free plan. See docs/DEMO-HOSTING.md.
+services:
+  - type: web
+    name: teachaid-demo
+    runtime: node
+    plan: free
+    region: ohio
+    branch: claude/project-thread-dyylb3
+    buildCommand: npm ci --include=dev --ignore-scripts && npm run classroom:build
+    startCommand: node --max-old-space-size=350 dist/classroom/main.js --public-demo
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.0
+      - key: HOST
+        value: 0.0.0.0
+      # The real AI. Without it the tutor uses its built-in replies.
+      - key: GROQ_API_KEY
+        sync: false
+      # Opens /demo-results, and lets the server save to the results database.
+      - key: DEMO_OWNER_CODE
+        sync: false
+      - key: DEMO_STORE_URL
+        sync: false
+      - key: DEMO_STORE_KEY
+        sync: false

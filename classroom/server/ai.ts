@@ -9,7 +9,7 @@ import type { ProviderKind } from '../../src/shared/types';
 import type { AiPolicy, Flag, Question } from '../shared';
 
 export interface SchoolAi {
-  provider: string; // 'demo' or a ProviderKind
+  provider: string; // 'demo', 'free' (the public demo's shared free models, see freeAi.ts) or a ProviderKind
   model: string;
   baseUrl: string;
   key: string;
@@ -17,6 +17,8 @@ export interface SchoolAi {
   meter?: (call: ModelCall, reply: string) => void;
   /** What the school's own documents say about a request. Added to the instructions of every call. */
   guide?: (call: ModelCall) => string;
+  /** Makes the call itself, instead of a provider and key. When it fails, the built-in tutor answers. */
+  call?: (call: ModelCall, small?: boolean) => Promise<string>;
 }
 
 export const PROVIDERS: { id: string; label: string; needsKey: boolean; defaultModel: string }[] = [
@@ -427,9 +429,15 @@ export interface ModelCall {
   history: ChatTurn[];
 }
 
-export async function callModel(ai: SchoolAi, call: ModelCall): Promise<string> {
+/** `small` marks a quick check rather than a reply, which a shared free model can hand to its lightest model. */
+export async function callModel(ai: SchoolAi, call: ModelCall, small = false): Promise<string> {
   const extra = ai.guide?.(call);
   if (extra) call = { ...call, system: `${call.system}\n\n${extra}` };
+  if (ai.call) {
+    const text = await ai.call(call, small);
+    ai.meter?.(call, text);
+    return text;
+  }
   const adapter = adapterFor(ai.provider as ProviderKind);
   const ctl = new AbortController();
   const result = await adapter.chat(
@@ -455,7 +463,7 @@ const JUDGE_SYSTEM = [
 /** Asks the school's model whether a message is an indirect attempt to get answers. Returns a flag, or null when it's fine. */
 export async function judgeMessage(ai: SchoolAi, text: string, questions: Question[]): Promise<Flag | null> {
   const list = questions.map((q, i) => `${i + 1}. ${q.prompt}`).join('\n');
-  const out = await callModel({ ...ai, guide: undefined }, { system: JUDGE_SYSTEM, history: [{ role: 'user', content: `Assigned questions:\n${list || '(none)'}\n\nStudent message: ${text}` }] });
+  const out = await callModel({ ...ai, guide: undefined }, { system: JUDGE_SYSTEM, history: [{ role: 'user', content: `Assigned questions:\n${list || '(none)'}\n\nStudent message: ${text}` }] }, true);
   const m = out.match(/\{[\s\S]*\}/);
   if (!m) return null;
   let j: { verdict?: string; reason?: string };

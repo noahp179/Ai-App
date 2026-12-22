@@ -55,8 +55,9 @@ import type {
   OnboardingView,
 } from '../shared';
 import { STUDENT_TOOLS, thinkingKey } from '../shared';
-import { callModel, checkLeak, checkReply, NOT_IN_SOURCES, outsideSources, classifyStudentMessage, judgeMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ReviewItem, type SchoolAi } from './ai';
+import { callModel, checkLeak, checkReply, NOT_IN_SOURCES, outsideSources, classifyStudentMessage, judgeMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ModelCall, type ReviewItem, type SchoolAi } from './ai';
 import { combine, gradeWork, readNumber, scoreAiUse, type LoggedMessage, type WrittenGrader } from './grading';
+import { FREE_FEATURES } from './freeAi';
 import { migrateClassroom } from './schema';
 import { code, HttpError, num, parseQuestions, str, type AssignmentRow, type ClassRow, type Ctx, type Handler, type Row, type UserRow } from './core';
 import type { AppCtx, Cell } from './context';
@@ -99,6 +100,8 @@ export interface ClassroomOptions {
     /** A stand-in sign-in page for demos, used when a provider has no client details. */
     demo?: boolean;
   };
+  /** One visitor's copy of the public demo (publicDemo.ts): shared free AI, and nothing that reaches other servers. */
+  publicDemo?: { ai: { ready: () => boolean; call: NonNullable<SchoolAi['call']> } | null };
 }
 
 const now = (o: ClassroomOptions) => (o.now ? o.now() : new Date()).toISOString();
@@ -123,7 +126,7 @@ const reqCtx = new AsyncLocalStorage<{ userId: string | null }>();
 /** Uploads of whole files. Everything else is small. */
 const FILE_ROUTES = /^\/api\/(classes\/[^/]+\/sources|lessons\/[^/]+\/files|project-groups\/[^/]+\/files|school\/library-files)$/;
 const PARENT_OK =
-  /^\/api\/(me|me\/timezone|me\/password|me\/reminders|logout|notifications(\/.*)?|parent\/.*|report-cards\/[^/]+\/[^/]+|messages(\/.*)?|students\/[^/]+\/portfolio|interviews\/slots\/[^/]+\/(book|cancel)|forms\/[^/]+\/(respond|pay)|payments\/[^/]+(\/demo-confirm)?|announcements(\/[^/]+\/read)?|calendar(\/feed)?|emergency|surveys(\/[^/]+\/answer)?|school\/ai-policy|onboarding(\/(welcome|mark|visit|dismiss|restart|quiz))?)$/;
+  /^\/api\/(me|me\/timezone|me\/password|me\/reminders|logout|notifications(\/.*)?|parent\/.*|report-cards\/[^/]+\/[^/]+|messages(\/.*)?|students\/[^/]+\/portfolio|interviews\/slots\/[^/]+\/(book|cancel)|forms\/[^/]+\/(respond|pay)|payments\/[^/]+(\/demo-confirm)?|announcements(\/[^/]+\/read)?|calendar(\/feed)?|emergency|surveys(\/[^/]+\/answer)?|demo\/guide|school\/ai-policy|onboarding(\/(welcome|mark|visit|dismiss|restart|quiz))?)$/;
 
 /** Kinds where the same words twice in a day means it was sent twice. */
 const SAME_ONCE = new Set(['announcement', 'form', 'bus', 'event', 'invite']);
@@ -335,6 +338,11 @@ export function createClassroomServer(opts: ClassroomOptions) {
    */
   const schoolAi = (schoolId: string, feature = 'other', classId: string | null = null): SchoolAi => {
     const raw = schoolAiRaw(schoolId);
+    if (opts.publicDemo) {
+      const free = opts.publicDemo.ai;
+      if (!free?.ready() || !FREE_FEATURES.has(feature)) return { provider: 'demo', model: '', baseUrl: '', key: '' };
+      Object.assign(raw, { provider: 'free', call: free.call });
+    }
     if (raw.provider === 'demo') return raw;
     const sc = db.get<{ ai_budget_cents: number | null; ai_price_in: number | null; ai_price_out: number | null }>('SELECT ai_budget_cents, ai_price_in, ai_price_out FROM schools WHERE id = ?', [schoolId]);
     const month = monthKey(now(opts));
@@ -371,6 +379,16 @@ export function createClassroomServer(opts: ClassroomOptions) {
         ]);
       },
     };
+  };
+  /** The school's model, or the built-in reply when there is no model or the shared free one can't answer just now. */
+  const modelOr = async (ai: SchoolAi, call: ModelCall, builtIn: () => string): Promise<string> => {
+    if (ai.provider === 'demo') return builtIn();
+    try {
+      return await callModel(ai, call);
+    } catch (e) {
+      if (!ai.call) throw e;
+      return builtIn();
+    }
   };
   const toMsg = (m: MsgRow): ChatMessage => ({ id: m.id, role: m.role, content: m.content, flags: JSON.parse(m.flags) as Flag[], createdAt: m.created_at, attachment: m.attachment ? (JSON.parse(m.attachment) as ChatAttachment) : null, ...(m.sources ? { sources: JSON.parse(m.sources) as ChatMessage['sources'] } : {}) });
   const revisionOf = (submissionId: string, g: Row): Pick<GradeView, 'revision'> => {
@@ -634,6 +652,11 @@ export function createClassroomServer(opts: ClassroomOptions) {
     return { grade: g, assignment: a, studentId: s.student_id };
   };
 
+  /** A visitor to the public demo can't store keys or point the server at an address of their choosing. */
+  const notInDemo = (what: string) => {
+    if (opts.publicDemo) throw new HttpError(403, `${what} is switched off in the demo. It works in a real school.`);
+  };
+
   // ---------- routes ----------
   const routes: { method: string; pattern: RegExp; handler: Handler }[] = [];
   const route = (method: string, p: string, handler: Handler) =>
@@ -753,6 +776,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       providers: PROVIDERS,
       teachers,
       isAdmin: u.role === 'admin',
+      publicDemo: !!opts.publicDemo,
     };
   });
   route('PUT', '/school', (c) => {
@@ -760,7 +784,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (u.role !== 'admin') throw new HttpError(403, 'Only the school admin can change school settings.');
     const name = str(c.body, 'name', { optional: true });
     if (name) db.run('UPDATE schools SET name = ? WHERE id = ?', [name, u.school_id]);
-    const ai = c.body.ai as Row | undefined;
+    const ai = opts.publicDemo ? undefined : (c.body.ai as Row | undefined);
     if (ai) {
       const provider = str(ai, 'provider');
       if (!PROVIDERS.some((p) => p.id === provider)) throw new HttpError(400, 'Unknown AI provider.');
@@ -1841,15 +1865,14 @@ export function createClassroomServer(opts: ClassroomOptions) {
       publishChat();
       return { messages: [sm, am], remaining: Math.max(0, policy.maxMessages - used - 1) };
     }
+    const builtIn = () =>
+      attachment
+        ? demoVisualReply(attachment, content)
+        : scenario && !flags.some((f) => f.kind === 'safety')
+          ? demoPartner(scenario, content, used, rows.map((m) => m.content).join('\n'))
+          : inCharacter(policy.character, styled(policy.style, demoTutor(policy, content, flags), ruleNudge(policy.rules, content)), used, flags);
     try {
-      reply =
-        ai.provider === 'demo'
-          ? attachment
-            ? demoVisualReply(attachment, content)
-            : scenario && !flags.some((f) => f.kind === 'safety')
-              ? demoPartner(scenario, content, used, rows.map((m) => m.content).join('\n'))
-              : inCharacter(policy.character, styled(policy.style, demoTutor(policy, content, flags), ruleNudge(policy.rules, content)), used, flags)
-          : await callModel(ai, { system: scenario ? scenarioPrompt(scenario) : systemPrompt(policy), history });
+      reply = await modelOr(ai, { system: scenario ? scenarioPrompt(scenario) : systemPrompt(policy), history }, builtIn);
     } catch (e) {
       log(`AI error: ${e instanceof Error ? e.message : String(e)}`);
       const m = insertMsg(s.id, 'system', 'The AI tutor is not available right now. Please try again in a minute, or ask your teacher.', [], null);
@@ -1884,13 +1907,12 @@ export function createClassroomServer(opts: ClassroomOptions) {
     let reply: string;
     try {
       if (flags.some((f) => f.kind === 'safety')) reply = demoTutor(policy, content, flags);
-      else if (ai.provider === 'demo') reply = demoReviewTutor(content, items);
       else {
         const history = db
           .all<MsgRow>("SELECT * FROM ai_messages WHERE session_id = ? AND role IN ('student', 'assistant') ORDER BY created_at, rowid", [s.id])
           .slice(-30)
           .map((m) => ({ role: m.role === 'student' ? ('user' as const) : ('assistant' as const), content: m.content }));
-        reply = await callModel(ai, { system: reviewPrompt(a.title, a.materials, items), history });
+        reply = await modelOr(ai, { system: reviewPrompt(a.title, a.materials, items), history }, () => demoReviewTutor(content, items));
       }
     } catch (e) {
       log(`AI error: ${e instanceof Error ? e.message : String(e)}`);
@@ -3276,14 +3298,13 @@ export function createClassroomServer(opts: ClassroomOptions) {
       else {
         const ai = schoolAi(u.school_id, 'study group', g.class_id);
         try {
-          if (ai.provider === 'demo') reply = demoFacilitator(policy, content.replace(/@(facilitator|tutor|ai)\b/gi, '').trim(), flags, first(u.name), others);
-          else {
-            const history = groupMessages(g.id, false)
-              .filter((m) => m.role === 'student' || m.role === 'facilitator')
-              .slice(-20)
-              .map((m) => (m.role === 'facilitator' ? { role: 'assistant' as const, content: m.content } : { role: 'user' as const, content: `${m.authorName}: ${m.content}` }));
-            reply = await callModel(ai, { system: facilitatorPrompt(k.name, notes.text, members.map((m) => m.name)), history });
-          }
+          const history = groupMessages(g.id, false)
+            .filter((m) => m.role === 'student' || m.role === 'facilitator')
+            .slice(-20)
+            .map((m) => (m.role === 'facilitator' ? { role: 'assistant' as const, content: m.content } : { role: 'user' as const, content: `${m.authorName}: ${m.content}` }));
+          reply = await modelOr(ai, { system: facilitatorPrompt(k.name, notes.text, members.map((m) => m.name)), history }, () =>
+            demoFacilitator(policy, content.replace(/@(facilitator|tutor|ai)\b/gi, '').trim(), flags, first(u.name), others),
+          );
           reply = checkReply(reply, questions, 'tutor').text;
         } catch (e) {
           log(`AI error: ${e instanceof Error ? e.message : String(e)}`);
@@ -3712,7 +3733,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     google: !!opts.sso?.google || !!opts.sso?.demo,
     microsoft: !!opts.sso?.microsoft || !!opts.sso?.demo,
   });
-  route('GET', '/auth/providers', () => ({ ...ssoEnabled(), demo: !!opts.sso?.demo }));
+  route('GET', '/auth/providers', () => ({ ...ssoEnabled(), demo: !!opts.sso?.demo || !!opts.publicDemo, ...(opts.publicDemo ? { publicDemo: true } : {}) }));
   route('GET', '/school/sign-in', (c) => {
     const u = requireAdmin(c);
     const sc = db.get<{ sso_google: number; sso_microsoft: number; sso_domain: string }>('SELECT sso_google, sso_microsoft, sso_domain FROM schools WHERE id = ?', [u.school_id])!;
@@ -6086,6 +6107,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const provider = str(c.body, 'provider', { max: 20 });
     if (provider !== 'demo' && provider !== 'stripe') throw new HttpError(400, 'Pick a payment provider.');
     const key = str(c.body, 'key', { optional: true, max: 300 });
+    if (provider === 'stripe') notInDemo('Taking real payments');
     if (provider === 'stripe' && !key && !db.get<{ pay_key: string }>('SELECT pay_key FROM schools WHERE id = ?', [u.school_id])?.pay_key) throw new HttpError(400, 'Add the school’s Stripe secret key.');
     db.run(`UPDATE schools SET pay_provider = ?${key ? ', pay_key = ?' : ''} WHERE id = ?`, key ? [provider, key, u.school_id] : [provider, u.school_id]);
     return { provider, hasKey: provider === 'stripe' };
@@ -6211,6 +6233,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const kind = str(c.body, 'kind', { max: 10 });
     if (kind !== 'paste' && kind !== 'url') throw new HttpError(400, 'Pick paste or link.');
     const url = str(c.body, 'url', { optional: true, max: 1000 });
+    if (kind === 'url') notInDemo('Downloading class lists from a link');
     if (kind === 'url' && !/^https:\/\//.test(url)) throw new HttpError(400, 'The export link must start with https://');
     db.run(
       'INSERT INTO roster_sync (school_id, kind, url, csv, auto) VALUES (?, ?, ?, ?, ?) ON CONFLICT (school_id) DO UPDATE SET kind = excluded.kind, url = excluded.url, csv = excluded.csv, auto = excluded.auto',
@@ -6805,6 +6828,27 @@ export function createClassroomServer(opts: ClassroomOptions) {
         now(opts),
       ]);
     return { unit, plan };
+  });
+
+  // ---------- the public demo's "three things to try" ----------
+  route('GET', '/demo/guide', (c) => {
+    const u = requireUser(c);
+    if (!opts.publicDemo) throw new HttpError(404, 'Not found.');
+    if (u.role === 'parent') return { child: childrenOf(u.id)[0]?.id ?? null };
+    if (u.role === 'student') {
+      const a = db.get<{ id: string }>(
+        `SELECT a.id FROM assignments a JOIN assignment_targets t ON t.assignment_id = a.id LEFT JOIN submissions s ON s.assignment_id = a.id AND s.student_id = t.student_id
+         WHERE t.student_id = ? AND a.status = 'published' AND a.ai_mode IN ('hints', 'tutor') AND a.kind != 'test' AND a.due_at > ? AND s.submitted_at IS NULL ORDER BY a.due_at LIMIT 1`,
+        [u.id, now(opts)],
+      );
+      return { assignment: a?.id ?? null };
+    }
+    const s = db.get<{ id: string; class_id: string }>(
+      `SELECT s.id, s.class_id FROM ai_messages m JOIN ai_sessions s ON s.id = m.session_id JOIN classes k ON k.id = s.class_id
+       WHERE k.teacher_id = ? AND s.kind = 'work' AND m.flags LIKE '%answer_seeking%' ORDER BY m.created_at DESC LIMIT 1`,
+      [u.id],
+    );
+    return { flagged: s ? `class/${s.class_id}/live/${s.id}` : null };
   });
 
   // ---------- feature modules ----------

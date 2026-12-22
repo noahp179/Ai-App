@@ -196,7 +196,7 @@ export function registerTutorModes(ctx: AppCtx) {
       system:
         'You write worked examples for a secondary-school student. Reply with JSON only: {"problem": string, "steps": [{"say": string, "work": string, "accept": string[]}]}. Write 3 to 5 steps. "say" tells the student what to do in the step without giving its result. "work" is the short result of the step, something a student could type. "accept" lists other correct ways to write it. Use numbers you make up. Never use a problem from the list of assigned questions, or one like it.',
       history: [{ role: 'user', content: `Skill: ${topic}\n\nAssigned questions to stay away from:\n${open.map((q) => `- ${q.prompt}`).join('\n').slice(0, 6000) || '(none)'}` }],
-    });
+    }).catch(() => '');
     try {
       const j = JSON.parse(out.match(/\{[\s\S]*\}/)?.[0] ?? '') as WorkedExample;
       const steps = (j.steps ?? []).slice(0, 6).map((s) => ({ say: String(s.say), work: String(s.work), accept: (Array.isArray(s.accept) ? s.accept : []).map(String) }));
@@ -289,7 +289,11 @@ export function registerTutorModes(ctx: AppCtx) {
     const { u, a } = staffAssignment(c, id!);
     if (!a.materials.trim()) throw new HttpError(400, 'Add class notes or a reading to this assignment first.');
     const ai = ctx.schoolAi(u.school_id, 'reading levels', a.class_id);
-    const write = (l: 'easier' | 'stretch') => (ai.provider === 'demo' ? Promise.resolve(l === 'easier' ? simplify(a.materials) : stretch(a.materials, a.title)) : callModel(ai, { system: READING_PROMPT[l], history: [{ role: 'user', content: a.materials.slice(0, 20_000) }] }));
+    const builtIn = (l: 'easier' | 'stretch') => (l === 'easier' ? simplify(a.materials) : stretch(a.materials, a.title));
+    const write = (l: 'easier' | 'stretch') => (ai.provider === 'demo' ? Promise.resolve(builtIn(l)) : callModel(ai, { system: READING_PROMPT[l], history: [{ role: 'user', content: a.materials.slice(0, 20_000) }] }).catch((e: unknown) => {
+      if (ai.call) return builtIn(l);
+      throw e;
+    }));
     const [easier, harder] = await Promise.all([write('easier'), write('stretch')]);
     return { easier, stretch: harder };
   });

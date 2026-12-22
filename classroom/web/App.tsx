@@ -33,6 +33,7 @@ import { api, go, greetName, setToken, getToken, useLoad, useRoute } from './api
 import { AssignmentEditor } from './pages/AssignmentEditor';
 import { AccountPage } from './pages/Account';
 import { AuthPage } from './pages/Auth';
+import { DemoStrip } from './pages/Demo';
 import { SchoolPage } from './pages/School';
 import { StudentAssignmentPage, StudentClassPage } from './pages/Student';
 import { GroupPage, ReviewQuizPage, ReviewsCard, SelfStudyPage, TodayPlan } from './pages/Study';
@@ -78,6 +79,7 @@ export function App() {
 
 function SignedApp() {
   const [me, setMe] = useState<Me | null>(null);
+  const setup = useLoad<{ publicDemo?: boolean }>('/auth/providers');
   const [checked, setChecked] = useState(false);
   const [ssoError] = useState(() => {
     const m = location.hash.match(/^#\/sso-error\/(.*)$/);
@@ -110,7 +112,12 @@ function SignedApp() {
         }}
       />
     );
-  return me.role === 'parent' ? <ParentShell me={me} /> : <Shell me={me} />;
+  return (
+    <>
+      {setup.data?.publicDemo && me.email.endsWith('@demo.teachaid') && <DemoStrip me={me} />}
+      {me.role === 'parent' ? <ParentShell me={me} /> : <Shell me={me} />}
+    </>
+  );
 }
 
 function Shell({ me }: { me: Me }) {

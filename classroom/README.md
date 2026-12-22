@@ -21,6 +21,8 @@ npm run classroom:demo     # builds, seeds a demo school, serves http://127.0.0.
 
 The demo school has one teacher with three full classes (Biology 10 and Math 10 with the same 24 students, Chemistry 11 with 18) and a simulated term: graded and ungraded work, missing and late work, auto-assigned review sets, and AI tutor chats from students who use AI well and badly. Logins (password `teachaid-demo`): teacher `teacher@demo.teachaid`; any student by first name, for example `ava@demo.teachaid`, `liam@demo.teachaid` or `maya@demo.teachaid`. The demo uses the built-in scripted tutor, so no AI key is needed.
 
+To put a demo online where every visitor gets their own copy, see [the public demo](../docs/DEMO-HOSTING.md).
+
 Without demo data: `npm run classroom`, then choose **I’m setting up a school** on the sign-in page.
 
 Options: `node dist/classroom/main.js --port 8080 --host 0.0.0.0 --db ./classroom.db` (or `PORT`, `HOST`, `TEACHAID_DB`). For UI work, run the server and `npm run classroom:web-dev` (hot reload on port 5174, proxying `/api`).

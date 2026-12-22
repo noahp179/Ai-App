@@ -3,6 +3,7 @@ import { useLoad } from '../api';
 import type { Me } from '../../shared';
 import { api } from '../api';
 import { Err, Field, PasswordInput, useAction } from '../ui';
+import { DEMO_PEOPLE, demoSignIn, DemoWelcome } from './Demo';
 import { inviteFromHash } from './Onboarding';
 
 type Mode = 'signin' | 'student' | 'parent' | 'teacher' | 'school';
@@ -20,14 +21,9 @@ const NEW_HERE: { mode: Mode; who: string; need: string }[] = [
   { mode: 'teacher', who: 'I’m a teacher', need: 'You need the school code from your office' },
   { mode: 'school', who: 'I’m setting up a school', need: 'You’ll be its admin' },
 ];
-const DEMO = [
-  { who: 'Teacher', email: 'teacher@demo.teachaid' },
-  { who: 'Student', email: 'ava@demo.teachaid' },
-  { who: 'Parent', email: 'parent@demo.teachaid' },
-];
 
 export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string, me: Me) => void; initialError?: string | null }) {
-  const sso = useLoad<{ google: boolean; microsoft: boolean; demo: boolean }>('/auth/providers');
+  const sso = useLoad<{ google: boolean; microsoft: boolean; demo: boolean; publicDemo?: boolean }>('/auth/providers');
   const [invite] = useState(inviteFromHash);
   const [mode, setMode] = useState<Mode>(invite?.mode ?? 'signin');
   const [f, setF] = useState({
@@ -43,6 +39,8 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const a = useAction();
   const [forgot, setForgot] = useState(false);
+  const [pastDoor, setPastDoor] = useState(false);
+  const door = !!sso.data?.publicDemo && !pastDoor && !invite;
   const pick = (m: Mode) => {
     setMode(m);
     a.setError(null);
@@ -58,9 +56,11 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
   };
   const demo = (email: string) =>
     a.run(async () => {
-      const out = await api<{ token: string; me: Me }>('POST', '/login', { email, password: 'teachaid-demo' });
+      const out = await demoSignIn(email);
       onAuthed(out.token, out.me);
     });
+  // The first screen depends on whether this is the public demo, so wait rather than flash the wrong one.
+  if (!sso.data && !sso.error) return null;
   return (
     <div className="auth">
       <div className="auth-hero">
@@ -75,6 +75,9 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
           <li>Auto-grading, including how well each student used AI</li>
         </ul>
       </div>
+      {door ? (
+        <DemoWelcome onAuthed={onAuthed} onSignIn={() => (setPastDoor(true), pick('school'))} />
+      ) : (
       <form className="card auth-card" onSubmit={submit}>
         {invite && mode === invite.mode && (
           <div className="invite-note">
@@ -152,9 +155,9 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
             {sso.data?.demo && (
               <div className="demo-in">
                 <span className="muted small">Try the demo school as a</span>
-                {DEMO.map((d) => (
+                {DEMO_PEOPLE.map((d) => (
                   <button key={d.email} type="button" className="small" disabled={a.busy} onClick={() => void demo(d.email)}>
-                    {d.who}
+                    {d.label}
                   </button>
                 ))}
               </div>
@@ -179,6 +182,7 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
           </p>
         )}
       </form>
+      )}
     </div>
   );
 }

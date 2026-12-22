@@ -16,6 +16,7 @@ import { QualityTab } from './Tutoring';
 import { MessagesPage } from './Messages';
 
 interface School {
+  publicDemo?: boolean;
   name: string;
   teacherCode: string | null;
   isAdmin: boolean;
@@ -497,11 +498,12 @@ function SettingsPage({ embedded, meId }: { embedded?: boolean; meId: string }) 
       </div>
       <div className="card narrow">
         <h3>AI provider</h3>
+        {data.publicDemo && <p className="notice">In this demo the AI is already set up, so these choices aren’t saved. A real school picks its own provider and adds its key here.</p>}
         <p className="muted">
           Every student chat goes through TeachAID's server using the school's key. Students never see the key. The demo tutor gives scripted hints so you can try everything without a key.
         </p>
         <Field label="Provider">
-          <select disabled={!data.isAdmin} value={ai.provider} onChange={(e) => setAi({ ...ai, provider: e.target.value, model: data.providers.find((p) => p.id === e.target.value)?.defaultModel ?? '' })}>
+          <select disabled={!data.isAdmin || data.publicDemo} value={ai.provider} onChange={(e) => setAi({ ...ai, provider: e.target.value, model: data.providers.find((p) => p.id === e.target.value)?.defaultModel ?? '' })}>
             {data.providers.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
@@ -512,15 +514,15 @@ function SettingsPage({ embedded, meId }: { embedded?: boolean; meId: string }) 
         {ai.provider !== 'demo' && (
           <>
             <Field label="Model" hint="For example claude-sonnet-5-5 or a model name from your OpenAI account.">
-              <input disabled={!data.isAdmin} value={ai.model} onChange={(e) => setAi({ ...ai, model: e.target.value })} />
+              <input disabled={!data.isAdmin || data.publicDemo} value={ai.model} onChange={(e) => setAi({ ...ai, model: e.target.value })} />
             </Field>
             {(ai.provider === 'openai_compatible' || ai.provider === 'ollama') && (
               <Field label="Server address">
-                <input disabled={!data.isAdmin} placeholder="http://127.0.0.1:11434" value={ai.baseUrl} onChange={(e) => setAi({ ...ai, baseUrl: e.target.value })} />
+                <input disabled={!data.isAdmin || data.publicDemo} placeholder="http://127.0.0.1:11434" value={ai.baseUrl} onChange={(e) => setAi({ ...ai, baseUrl: e.target.value })} />
               </Field>
             )}
             <Field label="API key" hint={data.ai.hasKey ? 'A key is saved. Leave blank to keep it.' : provider?.needsKey ? 'Required.' : 'Optional.'}>
-              <input disabled={!data.isAdmin} type="password" value={ai.key} onChange={(e) => setAi({ ...ai, key: e.target.value })} />
+              <input disabled={!data.isAdmin || data.publicDemo} type="password" value={ai.key} onChange={(e) => setAi({ ...ai, key: e.target.value })} />
             </Field>
           </>
         )}
