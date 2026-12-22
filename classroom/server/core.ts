@@ -61,29 +61,48 @@ export const code = (n: number) => {
   return s;
 };
 
+/** What a field is called on screen, so an error never shows the name used in the code. */
+const LABELS: Record<string, string> = {
+  joinCode: 'The class code',
+  teacherCode: 'The school code',
+  code: 'The code',
+  schoolName: 'The school name',
+  dueAt: 'The due date',
+  timeLimitMin: 'The time limit',
+  aiMaxMessages: 'Messages per student',
+  aiWeight: 'How much AI use counts',
+  dueDays: 'The number of days',
+  csv: 'The list',
+  body: 'The message',
+  current: 'Your current password',
+  password: 'The password',
+  prompt: 'The question',
+};
+const label = (key: string) => LABELS[key] ?? `The ${key.replace(/([A-Z])/g, ' $1').toLowerCase()}`;
+
 export function str(body: Row, key: string, opts: { max?: number; optional?: boolean; min?: number } = {}): string {
   const v = body[key];
   if (v === undefined || v === null || v === '') {
     if (opts.optional) return '';
-    throw new HttpError(400, `${key} is required.`);
+    throw new HttpError(400, `${label(key)} is missing.`);
   }
-  if (typeof v !== 'string') throw new HttpError(400, `${key} must be text.`);
+  if (typeof v !== 'string') throw new HttpError(400, `${label(key)} must be text.`);
   const t = v.trim();
-  if (opts.min && t.length < opts.min) throw new HttpError(400, `${key} must be at least ${opts.min} characters.`);
-  if (t.length > (opts.max ?? 200)) throw new HttpError(400, `${key} is too long.`);
+  if (opts.min && t.length < opts.min) throw new HttpError(400, `${label(key)} must be at least ${opts.min} characters.`);
+  if (t.length > (opts.max ?? 200)) throw new HttpError(400, `${label(key)} is too long. Keep it under ${(opts.max ?? 200).toLocaleString('en-CA')} characters.`);
   return t;
 }
 export function num(body: Row, key: string, fallback: number | null, min: number, max: number): number | null {
   const v = body[key];
   if (v === undefined || v === null || v === '') return fallback;
   const n = Number(v);
-  if (!Number.isFinite(n) || n < min || n > max) throw new HttpError(400, `${key} must be between ${min} and ${max}.`);
+  if (!Number.isFinite(n) || n < min || n > max) throw new HttpError(400, `${label(key)} must be between ${min} and ${max}.`);
   return n;
 }
 
 export function parseQuestions(v: unknown): Question[] {
   if (v === undefined) return [];
-  if (!Array.isArray(v) || v.length > 100) throw new HttpError(400, 'questions must be a list of up to 100 questions.');
+  if (!Array.isArray(v) || v.length > 100) throw new HttpError(400, 'An assignment can have up to 100 questions.');
   return v.map((raw, i) => {
     const q = raw as Row;
     const type = q.type;
@@ -92,9 +111,9 @@ export function parseQuestions(v: unknown): Question[] {
     const answer = typeof q.answer === 'string' ? q.answer.trim().slice(0, 4000) : String(q.answer ?? '');
     const choices = type === 'mc' ? (Array.isArray(q.choices) ? q.choices.map((c) => String(c).trim()).filter(Boolean).slice(0, 10) : []) : undefined;
     if (type === 'mc' && (!choices || choices.length < 2)) throw new HttpError(400, `Question ${i + 1} needs at least two choices.`);
-    if (type === 'mc' && choices && !choices.includes(answer)) throw new HttpError(400, `Question ${i + 1}: the answer must be one of the choices.`);
+    if (type === 'mc' && choices && !choices.includes(answer)) throw new HttpError(400, `Question ${i + 1}: pick which choice is the right answer.`);
     const vars = type === 'numeric' || type === 'mc' || type === 'short' ? cleanVars(q.vars) : undefined;
-    if (type === 'numeric' && !vars && !Number.isFinite(Number(answer))) throw new HttpError(400, `Question ${i + 1}: the answer must be a number.`);
+    if (type === 'numeric' && !vars && (!answer || !Number.isFinite(Number(answer)))) throw new HttpError(400, `Question ${i + 1}: the answer must be a number.`);
     if (vars) {
       const problem = checkVars({ id: 'x', type, prompt, answer, points: 1, vars } as Question);
       if (problem) throw new HttpError(400, `Question ${i + 1} ${problem}.`);

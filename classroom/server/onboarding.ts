@@ -83,7 +83,7 @@ export const STEPS: Record<OnboardingRole, StepDef[]> = {
     { id: 'link', title: 'Add your child', why: 'Your child makes a parent code under My progress.', href: '', badge: '🔗', badgeName: 'Connected' },
     { id: 'child', title: 'Look at your child’s classes', why: 'Grades, teacher comments, missing work and what’s due.', href: 'child', badge: '📚', badgeName: 'In the loop' },
     { id: 'digest', title: 'Read the weekly summary', why: 'It comes every Friday afternoon, in your language.', href: 'digest', badge: '📰', badgeName: 'Reader' },
-    { id: 'forms', title: 'Find forms and interviews', why: 'Sign permission slips, pay fees and book parent-teacher interviews.', href: 'forms', badge: '✍️', badgeName: 'Signed' },
+    { id: 'forms', title: 'Find forms and interviews', why: 'Sign permission slips, pay fees and book parent-teacher interviews.', href: 'forms', badge: '✍️', badgeName: 'In the know' },
     { id: 'tour', title: 'Take the tour', why: 'A quick walk around the menu, so you know where everything lives.', href: '', action: 'tour', badge: '🧭', badgeName: 'Explorer' },
   ],
 };

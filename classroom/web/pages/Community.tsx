@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { AiMode, ClassSummary, Me, StudentTool } from '../../shared';
 import { AI_MODE_LABELS, STUDENT_TOOLS } from '../../shared';
 import { api, fmtDate, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Md, Tabs, pct, tone, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, Tabs, pct, tone, useAction, sure } from '../ui';
 
 // ---------- shared shapes ----------
 
@@ -224,7 +224,7 @@ export function AnnouncementsPage({ me }: { me: Me }) {
                 {a.expiresOn ? ` · until ${a.expiresOn}` : ''}
               </div>
             </div>
-            <button className="link" onClick={() => act.run(async () => (await api('DELETE', `/announcements/${a.id}`), list.reload()))}>
+            <button className="link" onClick={() => sure('Remove this announcement for everyone who got it?', 'Remove it', () => act.run(async () => (await api('DELETE', `/announcements/${a.id}`), list.reload())))}>
               Remove
             </button>
           </div>
@@ -286,7 +286,7 @@ export function InterviewsTeacherPage() {
               ))}
             </select>
           </label>
-          <input placeholder="Room or video link" value={location} onChange={(e) => setLocation(e.target.value)} />
+          <input className="grow-input" aria-label="Room or video link" placeholder="Room or video link" value={location} onChange={(e) => setLocation(e.target.value)} />
           <button className="primary" disabled={act.busy} onClick={() => act.run(async () => (await api('POST', '/interviews/slots', { date, from, to, minutes, gap, location }), slots.reload()))}>
             Add times
           </button>
@@ -335,7 +335,7 @@ export function InterviewsParentPage() {
   const act = useAction();
   const [pick, setPick] = useState<{ teacherId: string; slotId: string } | null>(null);
   const [note, setNote] = useState('');
-  if (!d.data) return <div className="page"><Err msg={d.error} /></div>;
+  if (!d.data) return <Loading page error={d.error} />;
   return (
     <div className="page">
       <h1>Parent-teacher interviews</h1>
@@ -530,7 +530,7 @@ function FormDetail({ formId }: { formId: string }) {
   const act = useAction();
   const [msg, setMsg] = useState('');
   const [filter, setFilter] = useState('all');
-  if (!f.data) return <div className="page"><Err msg={f.error} /></div>;
+  if (!f.data) return <Loading page error={f.error} />;
   const x = f.data;
   const rows = x.students.filter((s) => filter === 'all' || (filter === 'waiting' ? !s.done : s.done));
   return (
@@ -627,7 +627,7 @@ function FormDetail({ formId }: { formId: string }) {
 
 export function ParentFormsPage() {
   const forms = useLoad<ParentForm[]>('/parent/forms');
-  if (!forms.data) return <div className="page"><Err msg={forms.error} /></div>;
+  if (!forms.data) return <Loading page error={forms.error} />;
   const todo = forms.data.filter((f) => !f.done && !f.closed);
   const done = forms.data.filter((f) => f.done || f.closed);
   return (
@@ -724,7 +724,7 @@ function ParentFormCard({ f, onDone }: { f: ParentForm; onDone: () => void }) {
 export function PayPage({ paymentId }: { paymentId: string }) {
   const p = useLoad<{ id: string; amountCents: number; status: string; provider: string; formTitle: string; studentName: string; schoolName: string; paidAt: string | null }>(`/payments/${paymentId}`);
   const act = useAction();
-  if (!p.data) return <div className="page"><Err msg={p.error} /></div>;
+  if (!p.data) return <Loading page error={p.error} />;
   const x = p.data;
   return (
     <div className="page narrow-page">
@@ -742,7 +742,7 @@ export function PayPage({ paymentId }: { paymentId: string }) {
           </>
         ) : x.provider === 'demo' ? (
           <>
-            <div className="notice">Demo payments: no card is needed and no money moves. A school connects its payment provider under School settings.</div>
+            <div className="notice">Demo payments: no card is needed and no money moves. A school connects its payment provider under Manage school, then Settings.</div>
             <div className="row top-gap">
               <button className="primary" disabled={act.busy} onClick={() => act.run(async () => (await api('POST', `/payments/${paymentId}/demo-confirm`), p.reload()))}>
                 Complete demo payment
@@ -766,14 +766,14 @@ export function PaymentSettings() {
   const [provider, setProvider] = useState<string | null>(null);
   const [key, setKey] = useState('');
   const act = useAction();
-  if (!d.data) return <Err msg={d.error} />;
+  if (!d.data) return <Loading error={d.error} />;
   const cur = provider ?? d.data.provider;
   return (
     <div className="card">
       <h3 className="no-margin">Fee payments</h3>
       <p className="muted small">Parents pay trip and activity fees from the Forms page. Stripe sends them to its own secure checkout page, so TeachAID never sees card details.</p>
       <div className="row wrap">
-        <select value={cur} onChange={(e) => setProvider(e.target.value)}>
+        <select aria-label="Payment provider" value={cur} onChange={(e) => setProvider(e.target.value)}>
           <option value="demo">Demo payments (no money moves)</option>
           <option value="stripe">Stripe</option>
         </select>
@@ -840,7 +840,7 @@ export function AiPolicyBuilder() {
       setText(d.data.text);
     }
   }, [d.data]);
-  if (!p) return <Err msg={d.error} />;
+  if (!p) return <Loading error={d.error} />;
   const set = (patch: Partial<Policy>) => (setP({ ...p, ...patch }), setSaved(false));
   return (
     <div className="policy-builder">
@@ -882,7 +882,7 @@ export function AiPolicyBuilder() {
             <input type="checkbox" checked={p.oralCheck} onChange={(e) => set({ oralCheck: e.target.checked })} /> Oral check after turning work in
           </label>
           <label className="check">
-            <input type="checkbox" checked={p.selfStudy} onChange={(e) => set({ selfStudy: e.target.checked })} /> Self-study tutor is on
+            <input type="checkbox" checked={p.selfStudy} onChange={(e) => set({ selfStudy: e.target.checked })} /> Students can use the AI tutor outside assignments
           </label>
         </div>
         <Field label="Anything else from the school" hint="For example: how students should credit AI help.">
@@ -920,13 +920,13 @@ export function AiPolicyBuilder() {
 export function GuidesPage({ guideId }: { guideId?: string }) {
   const g = useLoad<{ id: string; title: string; minutes: number; for: string; body: string }[]>('/guides');
   const [q, setQ] = useState('');
-  if (!g.data) return <div className="page"><Err msg={g.error} /></div>;
+  if (!g.data) return <Loading page error={g.error} />;
   const open = g.data.find((x) => x.id === guideId);
   if (open)
     return (
       <div className="page narrow-page">
         <div className="muted small">
-          <a href="#/guides">Staff guides</a>
+          <a href="#/guides">How-to guides</a>
         </div>
         <h1>{open.title}</h1>
         <div className="muted small">{open.minutes} minute read</div>
@@ -938,7 +938,7 @@ export function GuidesPage({ guideId }: { guideId?: string }) {
   const shown = g.data.filter((x) => !q.trim() || `${x.title} ${x.body}`.toLowerCase().includes(q.toLowerCase()));
   return (
     <div className="page">
-      <h1>Staff guides</h1>
+      <h1>How-to guides</h1>
       <p className="muted">Short how-tos. Each one takes a few minutes.</p>
       <input className="search" placeholder="Search guides" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="grid cards top-gap">
@@ -990,7 +990,7 @@ function Spark({ values }: { values: number[] }) {
 
 export function DistrictPage() {
   const d = useLoad<{ district: { name: string }; schools: DistrictSchool[] }>('/district');
-  if (!d.data) return <div className="page"><Err msg={d.error} /></div>;
+  if (!d.data) return <Loading page error={d.error} />;
   const s = d.data.schools;
   const sum = (f: (x: DistrictSchool) => number) => s.reduce((t, x) => t + f(x), 0);
   const students = sum((x) => x.students);
@@ -1102,7 +1102,7 @@ export function SyncTab() {
   const [codes, setCodes] = useState<Record<string, string>>({});
   const [result, setResult] = useState<{ summary: Record<string, number>; changes: SyncChange[]; applied: boolean } | null>(null);
   const act = useAction();
-  if (!d.data) return <Err msg={d.error} />;
+  if (!d.data) return <Loading error={d.error} />;
   const cfg = { kind: kind ?? d.data.kind, url: url ?? d.data.url, csv: csv ?? d.data.csv, auto: auto ?? d.data.auto };
   const save = () => api('PUT', '/school/sync', cfg);
   const run = (apply: boolean) =>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ClassMarks, GradeScale, MarkCategory, Question, ReportCard, Rubric, Term } from '../../shared';
 import { api, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, pct, tone, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, pct, tone, useAction, sure } from '../ui';
 
 const DEFAULT_CATS: MarkCategory[] = [
   { id: 'K', name: 'Knowledge and understanding', weight: 25 },
@@ -18,8 +18,8 @@ export function MarksTab({ classId }: { classId: string }) {
   const [over, setOver] = useState<Record<string, string>>({});
   const a = useAction();
   useEffect(() => setOver(Object.fromEntries((data?.students ?? []).map((s) => [s.id, s.override === null ? '' : String(s.override)]))), [data]);
-  if (!data) return <Err msg={error} />;
-  if (!data.term) return <Empty>Your school admin hasn't set up terms yet. They can add them under School, then Settings and AI.</Empty>;
+  if (!data) return <Loading error={error} />;
+  if (!data.term) return <Empty>Your school admin hasn't set up terms yet. They can add them under School, then Settings.</Empty>;
   const t = data.term;
   const saveOverride = (sid: string) =>
     a.run(async () => {
@@ -32,7 +32,7 @@ export function MarksTab({ classId }: { classId: string }) {
     <div>
       <div className="row between wrap toolbar">
         <div className="row">
-          <select value={t.id} onChange={(e) => setTermId(e.target.value)}>
+          <select aria-label="Term" value={t.id} onChange={(e) => setTermId(e.target.value)}>
             {data.terms.map((x) => (
               <option key={x.id} value={x.id}>
                 {x.name}
@@ -55,7 +55,7 @@ export function MarksTab({ classId }: { classId: string }) {
               </button>
             </>
           ) : (
-            <button className="primary" disabled={a.busy} onClick={() => a.run(async () => (await api('POST', `/classes/${classId}/report-cards/release`, { termId: t.id }), reload()))}>
+            <button className="primary" disabled={a.busy} onClick={() => sure('Release report cards for this term? Students and their parents can see them right away.', 'Release report cards', () => a.run(async () => (await api('POST', `/classes/${classId}/report-cards/release`, { termId: t.id }), reload())))}>
               Release to students and parents
             </button>
           )}
@@ -296,7 +296,7 @@ function Card({ card }: { card: ReportCard }) {
 
 export function ReportCardPage({ termId, studentId }: { termId: string; studentId: string }) {
   const { data, error } = useLoad<ReportCard>(`/report-cards/${termId}/${studentId}`);
-  if (!data) return <div className="page"><Err msg={error} /></div>;
+  if (!data) return <Loading page error={error} />;
   return (
     <div className="page report-page">
       <div className="row between no-print">
@@ -458,7 +458,7 @@ export function RubricsPage() {
               {r.mine && <button onClick={() => setEdit({ id: r.id, title: r.title, criteria: r.criteria })}>Edit</button>}
               <button onClick={() => setEdit({ title: `${r.title} (copy)`, criteria: r.criteria })}>Copy</button>
               {r.mine && (
-                <button className="link danger" onClick={() => a.run(async () => (await api('DELETE', `/rubrics/${r.id}`), reload()))}>
+                <button className="link danger" onClick={() => sure('Delete this rubric?', 'Delete rubric', () => a.run(async () => (await api('DELETE', `/rubrics/${r.id}`), reload())))}>
                   Delete
                 </button>
               )}
@@ -589,7 +589,7 @@ export function MarksSettings() {
     setScale(data.scale);
     setTerms(data.terms);
   }, [data]);
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   return (
     <div className="card narrow">
       <h3>Marks and terms</h3>
@@ -606,8 +606,8 @@ export function MarksSettings() {
       {terms.map((t, i) => (
         <div key={i} className="row term-row">
           <input value={t.name} placeholder="Semester 1" onChange={(e) => setTerms(terms.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
-          <input type="date" value={t.startsOn} onChange={(e) => setTerms(terms.map((x, j) => (j === i ? { ...x, startsOn: e.target.value } : x)))} />
-          <input type="date" value={t.endsOn} onChange={(e) => setTerms(terms.map((x, j) => (j === i ? { ...x, endsOn: e.target.value } : x)))} />
+          <input type="date" aria-label={`First day of ${t.name || "term"}`} value={t.startsOn} onChange={(e) => setTerms(terms.map((x, j) => (j === i ? { ...x, startsOn: e.target.value } : x)))} />
+          <input type="date" aria-label={`Last day of ${t.name || "term"}`} value={t.endsOn} onChange={(e) => setTerms(terms.map((x, j) => (j === i ? { ...x, endsOn: e.target.value } : x)))} />
           <button className="link danger" onClick={() => setTerms(terms.filter((_, j) => j !== i))}>
             Remove
           </button>

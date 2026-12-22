@@ -342,18 +342,24 @@ export function skillStates(attempts: Attempt[], expectations: Expectation[], tu
   return out.sort((a, b) => a.mastery - b.mastery);
 }
 
+/** A skill in words. Only the first letter drops to lower case, so names and symbols keep theirs. */
+const plain = (s: SkillState) => {
+  const d = s.description.replace(/\.$/, '');
+  return /^[A-Z][a-z]/.test(d) ? d[0]!.toLowerCase() + d.slice(1) : d;
+};
+
 /** A plain-words summary of a student's map for the teacher and the student. */
 export function summarize(states: SkillState[], firstName: string): string[] {
-  if (!states.length) return [`No graded work tagged with curriculum expectations yet for ${firstName}.`];
+  if (!states.length) return [`Nothing to show yet for ${firstName}. Skills appear here once work is graded.`];
   const weak = states.filter((s) => s.mastery < 60);
   const strong = [...states].sort((a, b) => b.mastery - a.mastery).filter((s) => s.mastery >= 80);
   const rising = states.filter((s) => s.trend >= 15);
   const lines: string[] = [];
-  if (strong.length) lines.push(`Strong: ${strong.slice(0, 3).map((s) => `${s.code} (${s.description.replace(/\.$/, '').toLowerCase()})`).join('; ')}.`);
-  if (weak.length) lines.push(`Needs work: ${weak.slice(0, 3).map((s) => `${s.code} (${s.description.replace(/\.$/, '').toLowerCase()})`).join('; ')}.`);
-  if (rising.length) lines.push(`Improving: ${rising.map((s) => s.code).join(', ')}.`);
+  if (strong.length) lines.push(`Strong: ${strong.slice(0, 3).map((s) => plain(s)).join('; ')}.`);
+  if (weak.length) lines.push(`Needs work: ${weak.slice(0, 3).map((s) => plain(s)).join('; ')}.`);
+  if (rising.length) lines.push(`Improving: ${rising.slice(0, 3).map(plain).join('; ')}.`);
   const asked = states.filter((s) => s.tutorQuestions > 0 && s.mastery < 70);
-  if (asked.length) lines.push(`Asked the tutor about ${asked.map((s) => s.code).join(', ')}, which are still below 70%. A quick check-in could help.`);
+  if (asked.length) lines.push(`Asked the tutor about ${asked.slice(0, 3).map(plain).join('; ')}, which are still below 70%. A quick check-in could help.`);
   if (!weak.length) lines.push(`No weak spots right now.`);
   return lines;
 }

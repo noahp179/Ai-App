@@ -3,7 +3,7 @@ import { FeedbackCard } from './StudentTools';
 import { useEffect, useRef, useState } from 'react';
 import type { FocusRoster, FocusSession, HallPass, LiveNow, QuestionBank, QuizView, SeatingPlan, SubPlanClass } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Md, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, useAction } from '../ui';
 
 const clock = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, '0')}`;
 /** Re-renders every so often, for timers. */
@@ -168,7 +168,7 @@ export function SchoolPassesTab() {
   const { data, error, reload } = useLoad<{ out: HallPass[]; today: HallPass[] }>('/school/passes');
   useEvents((ev) => ev === 'pass' && reload());
   useTick(1000);
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const at = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '');
   return (
     <div>
@@ -299,7 +299,7 @@ export function FocusModeCard({ classId }: { classId: string }) {
     return () => clearInterval(t);
   }, [s?.id, reload]); // eslint-disable-line react-hooks/exhaustive-deps
   const left = useCountdown(s?.msLeft, s?.id ?? '');
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   if (!s)
     return (
       <div className="card">
@@ -308,7 +308,7 @@ export function FocusModeCard({ classId }: { classId: string }) {
         <div className="row wrap end">
           <Field label="Keep them on">
             <select value={target} onChange={(e) => setTarget(e.target.value)}>
-              <option value="">The self-study tutor</option>
+              <option value="">The AI tutor</option>
               {(work.data ?? [])
                 .filter((x) => x.status === 'published')
                 .map((x) => (
@@ -449,7 +449,7 @@ export function QuizPage({ quizId }: { quizId: string }) {
   useEffect(() => {
     if (timeUp) reload();
   }, [timeUp, reload]);
-  if (!g) return <div className="page"><Err msg={error} /></div>;
+  if (!g) return <Loading page error={error} />;
   const post = (path: string, body?: unknown) => a.run(async () => setG(await api<QuizView>('POST', `/quizzes/${quizId}/${path}`, body ?? {})));
   const joined = g.isHost || g.me?.joined;
   return (
@@ -582,7 +582,7 @@ const short = (n: string) => {
 };
 export function RoomTab({ classId }: { classId: string }) {
   const { data, error } = useLoad<Room>(`/classes/${classId}/room`);
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   return (
     <div className="stack">
       <QuizStartCard classId={classId} />
@@ -803,7 +803,7 @@ function RoutinesCard({ classId, initial }: { classId: string; initial: string }
 export function SubPlanPage() {
   const [date, setDate] = useState('');
   const { data, error } = useLoad<{ date: string; teacherName: string; classes: SubPlanClass[] }>(`/me/sub-plan${date ? `?date=${date}` : ''}`);
-  if (!data) return <div className="page"><Err msg={error} /></div>;
+  if (!data) return <Loading page error={error} />;
   const t = (hm: string) => new Date(`2026-01-01T${hm}`).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   return (
     <div className="page print-page">

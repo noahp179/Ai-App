@@ -56,7 +56,7 @@ import type {
 } from '../shared';
 import { STUDENT_TOOLS, thinkingKey } from '../shared';
 import { callModel, checkLeak, checkReply, NOT_IN_SOURCES, outsideSources, classifyStudentMessage, judgeMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ReviewItem, type SchoolAi } from './ai';
-import { combine, gradeWork, scoreAiUse, type LoggedMessage, type WrittenGrader } from './grading';
+import { combine, gradeWork, readNumber, scoreAiUse, type LoggedMessage, type WrittenGrader } from './grading';
 import { migrateClassroom } from './schema';
 import { code, HttpError, num, parseQuestions, str, type AssignmentRow, type ClassRow, type Ctx, type Handler, type Row, type UserRow } from './core';
 import type { AppCtx, Cell } from './context';
@@ -123,7 +123,7 @@ const reqCtx = new AsyncLocalStorage<{ userId: string | null }>();
 /** Uploads of whole files. Everything else is small. */
 const FILE_ROUTES = /^\/api\/(classes\/[^/]+\/sources|lessons\/[^/]+\/files|project-groups\/[^/]+\/files|school\/library-files)$/;
 const PARENT_OK =
-  /^\/api\/(me|me\/timezone|me\/reminders|logout|notifications(\/.*)?|parent\/.*|report-cards\/[^/]+\/[^/]+|messages(\/.*)?|students\/[^/]+\/portfolio|interviews\/slots\/[^/]+\/(book|cancel)|forms\/[^/]+\/(respond|pay)|payments\/[^/]+(\/demo-confirm)?|announcements(\/[^/]+\/read)?|calendar(\/feed)?|emergency|surveys(\/[^/]+\/answer)?|school\/ai-policy|onboarding(\/(welcome|mark|visit|dismiss|restart|quiz))?)$/;
+  /^\/api\/(me|me\/timezone|me\/password|me\/reminders|logout|notifications(\/.*)?|parent\/.*|report-cards\/[^/]+\/[^/]+|messages(\/.*)?|students\/[^/]+\/portfolio|interviews\/slots\/[^/]+\/(book|cancel)|forms\/[^/]+\/(respond|pay)|payments\/[^/]+(\/demo-confirm)?|announcements(\/[^/]+\/read)?|calendar(\/feed)?|emergency|surveys(\/[^/]+\/answer)?|school\/ai-policy|onboarding(\/(welcome|mark|visit|dismiss|restart|quiz))?)$/;
 
 /** Kinds where the same words twice in a day means it was sent twice. */
 const SAME_ONCE = new Set(['announcement', 'form', 'bus', 'event', 'invite']);
@@ -343,7 +343,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       const admins = db.all<{ id: string }>("SELECT id FROM users WHERE school_id = ? AND role = 'admin'", [schoolId]);
       if (spent >= sc.ai_budget_cents) {
         for (const ad of admins)
-          notifyOnce(ad.id, { kind: 'budget', title: 'AI budget used up for this month', body: 'Students now get the built-in tutor until next month. Raise the budget under School to switch back.', link: 'school/ai-usage', key: `budget100:${month}` });
+          notifyOnce(ad.id, { kind: 'budget', title: 'AI budget used up for this month', body: 'Students now get the built-in tutor until next month. Raise the budget under Manage school, then AI, to switch back.', link: 'school/ai-usage', key: `budget100:${month}` });
         return { provider: 'demo', model: '', baseUrl: '', key: '' };
       }
       if (spent >= sc.ai_budget_cents * 0.8)
@@ -501,12 +501,14 @@ export function createClassroomServer(opts: ClassroomOptions) {
   /** Runs weekly rules that are due. Called every minute and from tests. */
   const tickRules = () => {
     const at = opts.now ? opts.now() : new Date();
-    const today = at.toISOString().slice(0, 10);
-    const hhmm = at.toISOString().slice(11, 16);
     for (const r of db.all<RuleRow>("SELECT * FROM assign_rules WHERE kind = 'weekly' AND active = 1")) {
-      if (r.weekday !== at.getUTCDay()) continue;
+      // The day and time are the ones on the teacher's own clock.
+      const tz = tzOf(classFor(r.class_id).teacher_id);
+      const today = localDate(at, tz);
+      const hhmm = at.toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
+      if (r.weekday !== new Date(`${today}T12:00:00Z`).getUTCDay()) continue;
       if ((r.time ?? '00:00') > hhmm) continue;
-      if (r.last_run_at && r.last_run_at.slice(0, 10) === today) continue;
+      if (r.last_run_at && localDate(r.last_run_at, tz) === today) continue;
       runWeeklyRule(r);
     }
   };
@@ -695,6 +697,38 @@ export function createClassroomServer(opts: ClassroomOptions) {
     return { ok: true };
   });
   route('GET', '/me', (c) => meOf(requireUser(c)));
+  route('PUT', '/me/password', (c) => {
+    const u = requireUser(c);
+    if (!checkPassword(str(c.body, 'current'), u.password_hash)) throw new HttpError(400, 'Your current password is wrong.');
+    const password = str(c.body, 'password', { min: 8 });
+    db.tx(() => {
+      db.run('UPDATE users SET password_hash = ? WHERE id = ?', [hashPassword(password), u.id]);
+      db.run('DELETE FROM sessions WHERE user_id = ?', [u.id]);
+    });
+    // Every other device is signed out; this one carries on with a new token.
+    return { token: issueToken(u.id) };
+  });
+  /** There is no email, so staff hand out a new temporary password: teachers for their own students, admins for anyone at the school. */
+  route('POST', '/users/:id/reset-password', (c, [id]) => {
+    const u = requireStaff(c);
+    const target = db.get<UserRow>('SELECT * FROM users WHERE id = ?', [id!]);
+    if (!target || target.school_id !== u.school_id) throw new HttpError(404, 'That person was not found at your school.');
+    if (target.id === u.id) throw new HttpError(400, 'Change your own password under My account.');
+    const mine =
+      target.role === 'student' &&
+      db.all<{ class_id: string }>('SELECT class_id FROM enrollments WHERE student_id = ?', [target.id]).some((e) => {
+        const k = classFor(e.class_id);
+        return k.teacher_id === u.id || coRole(k.id, u.id) === 'co';
+      });
+    if (u.role !== 'admin' && !mine) throw new HttpError(403, 'You can reset passwords for students in your classes. Ask a school admin for anyone else.');
+    if (db.get('SELECT 1 FROM district_admins WHERE user_id = ?', [target.id]) && !db.get('SELECT 1 FROM district_admins WHERE user_id = ?', [u.id])) throw new HttpError(403, 'Only a district admin can reset this password.');
+    const password = `${code(4)}-${code(4)}`.toLowerCase();
+    db.tx(() => {
+      db.run('UPDATE users SET password_hash = ? WHERE id = ?', [hashPassword(password), target.id]);
+      db.run('DELETE FROM sessions WHERE user_id = ?', [target.id]);
+    });
+    return { name: target.name, email: target.email, password };
+  });
   route('POST', '/me/timezone', (c) => {
     const u = requireUser(c);
     const tz = str(c.body, 'timezone', { max: 64 });
@@ -905,13 +939,13 @@ export function createClassroomServer(opts: ClassroomOptions) {
     set('time_limit_min', 'timeLimitMin', num(body, 'timeLimitMin', null, 1, 600));
     if (!partial || body.dueAt !== undefined) {
       const d = body.dueAt;
-      if (d && (typeof d !== 'string' || Number.isNaN(Date.parse(d)))) throw new HttpError(400, 'dueAt must be a date.');
+      if (d && (typeof d !== 'string' || Number.isNaN(Date.parse(d)))) throw new HttpError(400, 'The due date isn’t a real date. Pick it again.');
       out.due_at = d ? new Date(d as string).toISOString() : null;
     }
     set('target_group', 'targetGroup', str(body, 'targetGroup', { optional: true, max: 40 }));
     if (body.publishAt !== undefined) {
       const d = body.publishAt;
-      if (d && (typeof d !== 'string' || Number.isNaN(Date.parse(d)))) throw new HttpError(400, 'publishAt must be a date.');
+      if (d && (typeof d !== 'string' || Number.isNaN(Date.parse(d)))) throw new HttpError(400, 'The posting date isn’t a real date. Pick it again.');
       out.publish_at = d ? new Date(d as string).toISOString() : null;
     }
     if (body.showThinking !== undefined) out.show_thinking = body.showThinking ? 1 : 0;
@@ -1507,7 +1541,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       source = s.id;
     }
     const time = kind === 'weekly' ? str(c.body, 'time') : null;
-    if (time && !/^\d{2}:\d{2}$/.test(time)) throw new HttpError(400, 'time must look like 08:00.');
+    if (time && !/^\d{2}:\d{2}$/.test(time)) throw new HttpError(400, 'Pick a time, like 8:00.');
     const rid = randomUUID();
     db.run(
       'INSERT INTO assign_rules (id, class_id, kind, template_id, target_group, weekday, time, due_days, source_assignment_id, threshold, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -1595,7 +1629,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       const a = assignmentRow(assignmentId);
       if (!isAssigned(a.id, u.id)) throw new HttpError(404, 'Assignment not found.');
       if (!releasedSubmission(a.id, u.id)) throw new HttpError(409, 'Answer review opens once your work is submitted and graded.');
-      if (!reviewIsOpen(a.id)) throw new HttpError(409, `Answer review opens after the due date, once everyone has handed in (${reviewOpensAt(a.id)}).`);
+      if (!reviewIsOpen(a.id)) throw new HttpError(409, 'Answer review opens after the due date, once everyone has handed in.');
       const existing = db.get<SessionRow>("SELECT * FROM ai_sessions WHERE assignment_id = ? AND student_id = ? AND kind = 'review'", [a.id, u.id]);
       if (existing) return sessionView(existing);
       const policy: AiPolicy = { mode: 'tutor', maxMessages: 40, blockedTopics: [], materials: a.materials, instructions: '', title: a.title };
@@ -1639,7 +1673,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       db.run("INSERT INTO ai_sessions (id, student_id, class_id, policy, started_at, last_active_at, kind, scenario_id) VALUES (?, ?, ?, ?, ?, ?, 'roleplay', ?)", [id, u.id, k.id, JSON.stringify(policy), now(opts), now(opts), sc.id]);
       return sessionView(sessionRow(id));
     }
-    if (!schoolPolicy(u.school_id).selfStudy) throw new HttpError(403, 'Your school has turned off the self-study tutor.');
+    if (!schoolPolicy(u.school_id).selfStudy) throw new HttpError(403, 'Your school has turned off the AI tutor outside assignments.');
     const studyClass = typeof c.body.classId === 'string' ? c.body.classId : null;
     if (studyClass) {
       const k = memberClass(u, studyClass);
@@ -2101,7 +2135,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const days = Math.min(60, Math.max(1, Number(c.url.searchParams.get('days') ?? 14) || 14));
     const exclude = (c.url.searchParams.get('exclude') ?? '').split(',').filter(Boolean);
     const loads = classLoads(id!, from, days, tz, exclude);
-    return { days: loads, suggested: suggestDay(loads.filter((d) => d.date >= today), c.url.searchParams.get('kind') === 'test') };
+    return { days: loads, suggested: suggestDay(loads.filter((d) => d.date > today), c.url.searchParams.get('kind') === 'test') };
   });
   /** Spreads drafts over school days around busy days, then (with apply) sets their due and posting times. */
   const scheduleDrafts = (u: UserRow, k: ClassRow, drafts: AssignmentRow[], body: Row) => {
@@ -2553,7 +2587,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       }
     }
     if (!questions.length)
-      throw new HttpError(400, `The co-pilot needs the school's AI key to write questions for ${missing.join(', ')}. Add one under School settings, or pick other expectations.`);
+      throw new HttpError(400, `The co-pilot needs the school's AI key to write questions for ${missing.join(', ')}. Add one under Manage school, then Settings, or pick other expectations.`);
     const covered = [...new Set(questions.flatMap((q) => q.skills ?? []))];
     const strands = [...new Set(covered.map((cd) => exps.find((e) => e.code === cd)?.strand).filter(Boolean))];
     const title = titleIn || `${strands.join(' and ') || 'Skills'} ${kind === 'test' ? 'test' : kind === 'practice' ? 'practice' : 'homework'}`;
@@ -3064,7 +3098,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       items.push({
         key: `r:${r.classId}:${r.code}`,
         kind: 'review',
-        title: `Review ${r.code}: ${r.description.replace(/\.$/, '')}`,
+        title: r.description.replace(/\.$/, ''),
         detail: `3 quick questions. ${r.overdueDays ? `Was due ${r.overdueDays} day${r.overdueDays === 1 ? '' : 's'} ago.` : 'Due today.'} Spacing reviews out helps you remember.`,
         classId: r.classId,
         className: r.className,
@@ -3075,7 +3109,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       });
     if (items.filter((i) => !i.done).length < 3) {
       const k = studentClassList(u.id)[0];
-      if (k) items.push({ key: `s:${k.id}`, kind: 'study', title: `Self-study: ${k.name}`, detail: 'Ask the tutor to quiz you on this week’s notes.', classId: k.id, className: k.name, link: `self-study/${k.id}`, minutes: 15, done: false, rank: 50 });
+      if (k) items.push({ key: `s:${k.id}`, kind: 'study', title: `Study ${k.name} with the AI tutor`, detail: 'Ask the tutor to quiz you on this week’s notes.', classId: k.id, className: k.name, link: `self-study/${k.id}`, minutes: 15, done: false, rank: 50 });
     }
     const ordered = orderPlan(items);
     return {
@@ -3501,7 +3535,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const p = db.get<{ name: string }>('SELECT name FROM users WHERE id = ?', [parentId]);
     if (!db.get('SELECT 1 FROM open_links WHERE parent_id = ? AND student_id = ?', [parentId, row.student_id])) {
       for (const ad of db.all<{ id: string }>("SELECT id FROM users WHERE school_id = ? AND role = 'admin'", [st.school_id]))
-        notify(ad.id, { kind: 'parent', title: `${p?.name ?? 'Someone'} asked to follow ${st.name}`, body: 'They can’t see anything until you allow it under School, Families.', link: 'school/families' });
+        notify(ad.id, { kind: 'parent', title: `${p?.name ?? 'Someone'} asked to follow ${st.name}`, body: 'They can’t see anything until you allow it under Manage school, then Families.', link: 'school/families' });
       return;
     }
     notify(row.student_id, { kind: 'parent', title: `${p?.name ?? 'A parent'} can now see your progress`, body: 'They see grades, due dates and a weekly summary. They can’t read your chats.', link: 'progress' });
@@ -3678,7 +3712,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     google: !!opts.sso?.google || !!opts.sso?.demo,
     microsoft: !!opts.sso?.microsoft || !!opts.sso?.demo,
   });
-  route('GET', '/auth/providers', () => ssoEnabled());
+  route('GET', '/auth/providers', () => ({ ...ssoEnabled(), demo: !!opts.sso?.demo }));
   route('GET', '/school/sign-in', (c) => {
     const u = requireAdmin(c);
     const sc = db.get<{ sso_google: number; sso_microsoft: number; sso_domain: string }>('SELECT sso_google, sso_microsoft, sso_domain FROM schools WHERE id = ?', [u.school_id])!;
@@ -4644,7 +4678,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
         const given = (answers[q.id] ?? '').trim();
         const wrongAnswer =
           q.type === 'numeric'
-            ? Number.isFinite(Number(given)) ? Math.abs(Number(given) - Number(q.answer)) > Math.max(1e-6, Math.abs(Number(q.answer)) * 0.01) : true
+            ? Number.isFinite(readNumber(given)) ? Math.abs(readNumber(given) - Number(q.answer)) > Math.max(1e-6, Math.abs(Number(q.answer)) * 0.01) : true
             : q.type === 'mc'
               ? given !== q.answer
               : r.earned < r.max * 0.5;
@@ -4854,7 +4888,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const given = str(c.body, 'answer', { max: 400 });
     const reason = str(c.body, 'reason', { optional: true, max: 2000 });
     if (run.level >= 3 && reason.trim().split(/\s+/).length < 4) throw new HttpError(400, 'At this level, explain how you got it in a sentence.');
-    const right = q.type === 'numeric' ? Math.abs(Number(given) - Number(q.answer)) <= Math.max(0.001, Math.abs(Number(q.answer)) * 0.001) : given.trim().toLowerCase() === q.answer.trim().toLowerCase();
+    const right = q.type === 'numeric' ? Math.abs(readNumber(given) - Number(q.answer)) <= Math.max(0.001, Math.abs(Number(q.answer)) * 0.001) : given.trim().toLowerCase() === q.answer.trim().toLowerCase();
     const step = nextLevel(run.level, run.streak, right);
     const history = [...(JSON.parse(run.history) as { right: boolean; level: number }[]), { right, level: run.level }].slice(-30);
     const next: RunRow = { ...run, level: step.level, streak: step.streak, best: Math.max(run.best, step.level), right_count: run.right_count + (right ? 1 : 0), total: run.total + 1, history: JSON.stringify(history) };
@@ -5105,7 +5139,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
   type GoalRow = { id: string; student_id: string; week_of: string; kind: string; text: string; target: number; done: number; created_at: string };
   const GOAL_KINDS: Record<string, (n: number) => string> = {
     flashcards: (n) => `Review ${n} flashcards`,
-    practice: (n) => `Answer ${n} adaptive practice questions`,
+    practice: (n) => `Answer ${n} practice questions`,
     ontime: () => 'Turn in everything due this week on time',
     custom: () => '',
   };
@@ -5778,7 +5812,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (!s) throw new HttpError(404, 'Time not found.');
     db.run('DELETE FROM interview_slots WHERE id = ?', [s.id]);
     if (s.parent_id)
-      notify(s.parent_id, { kind: 'interview', title: `${u.name} cancelled your interview`, body: `It was set for ${dueText(s.starts_at, s.parent_id)}. You can book another time.`, link: 'interviews' });
+      notify(s.parent_id, { kind: 'interview', title: `${u.name} cancelled your interview`, body: `It was set for ${dueText(s.starts_at, s.parent_id).replace('Due ', '')}. You can book another time.`, link: 'interviews' });
     return { ok: true };
   });
   /** The teachers of a parent's children, with their open times and the parent's bookings. */
@@ -5814,7 +5848,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       throw new HttpError(409, 'You already have a time with this teacher for this child. Cancel it first to pick another.');
     const r = db.run('UPDATE interview_slots SET parent_id = ?, student_id = ?, note = ?, booked_at = ? WHERE id = ? AND parent_id IS NULL', [u.id, sid, str(c.body, 'note', { optional: true, max: 500 }), now(opts), s.id]);
     if (!Number((r as { changes?: number }).changes ?? 1)) throw new HttpError(409, 'Someone just booked that time. Pick another one.');
-    notify(s.teacher_id, { kind: 'interview', title: `Interview booked: ${u.name} (${nameOf(sid)})`, body: dueText(s.starts_at, s.teacher_id), link: 'interviews' });
+    notify(s.teacher_id, { kind: 'interview', title: `Interview booked: ${u.name} (${nameOf(sid)})`, body: dueText(s.starts_at, s.teacher_id).replace('Due ', ''), link: 'interviews' });
     return slotView(db.get<SlotRow>('SELECT * FROM interview_slots WHERE id = ?', [s.id])!);
   });
   route('POST', '/interviews/slots/:id/cancel', (c, [id]) => {

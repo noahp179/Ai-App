@@ -500,7 +500,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   const reviewTpl = insertAssignment({ classId: bio, title: 'Photosynthesis review set', kind: 'practice', mode: 'tutor', qs: photo.slice(0, 2), due: null, status: 'template', instructions: 'Extra practice. The tutor can explain more here.', notes: bioNotes, topic: 'photosynthesis' });
   const quizTpl = insertAssignment({ classId: bio, title: 'Unit 1 review set (template)', kind: 'practice', mode: 'tutor', qs: quiz.slice(0, 3), due: null, status: 'template', instructions: 'Extra practice.', notes: bioNotes, topic: 'cells' });
   const bioIds = Object.fromEntries(db.all<{ id: string; title: string }>('SELECT id, title FROM assignments WHERE class_id = ?', [bio]).map((r) => [r.title, r.id]));
-  db.run("INSERT INTO assign_rules (id, class_id, kind, template_id, weekday, time, due_days, last_run_at, created_at) VALUES (?, ?, 'weekly', ?, 1, '13:00', 4, ?, ?)", [randomUUID(), bio, weeklyTpl.id, iso(NOW - 7 * D), t0]);
+  db.run("INSERT INTO assign_rules (id, class_id, kind, template_id, weekday, time, due_days, last_run_at, created_at) VALUES (?, ?, 'weekly', ?, 1, '08:00', 4, ?, ?)", [randomUUID(), bio, weeklyTpl.id, iso(NOW - 7 * D), t0]);
   db.run("INSERT INTO assign_rules (id, class_id, kind, template_id, source_assignment_id, threshold, due_days, created_at) VALUES (?, ?, 'score_below', ?, ?, 70, 5, ?)", [randomUUID(), bio, reviewTpl.id, bioIds['Photosynthesis homework']!, t0]);
   db.run("INSERT INTO assign_rules (id, class_id, kind, template_id, source_assignment_id, threshold, due_days, last_run_at, copy_id, created_at) VALUES (?, ?, 'score_below', ?, ?, 60, 4, ?, ?, ?)", [
     randomUUID(),
@@ -1297,7 +1297,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   // Ava's goals for this week.
   for (const [kind, text, target, done] of [
     ['flashcards', 'Review 20 flashcards', 20, 0],
-    ['practice', 'Answer 15 adaptive practice questions', 15, 0],
+    ['practice', 'Answer 15 practice questions', 15, 0],
     ['custom', 'Ask Ms. Rivera about the lab report rubric', 1, 1],
   ] as const)
     db.run('INSERT INTO goals (id, student_id, week_of, kind, text, target, done, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [randomUUID(), avaS.id, mondayT, kind, text, target, done, iso(NOW - 2 * D)]);
@@ -1371,7 +1371,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
       randomUUID(), school, author, title, body, audience, JSON.stringify(grades), JSON.stringify(classIds), pinned ? 1 : 0, expires, iso(NOW - ago),
     ]);
   ann(teacher, 'Winter break starts after Wednesday', 'The last day of classes is Wednesday, December 23. School reopens Monday, January 4. Have a restful break!', 'all', [], [], true, 20 * H, '2027-01-04');
-  ann(teacher, 'Grade 10 parent night, January 14', 'Meet your child’s teachers from 4 to 7 PM. Book a 10-minute interview under Interviews.', 'parents', [10], [], false, 26 * H, '2027-01-15');
+  ann(teacher, 'Grade 10 parent night, January 14', 'Meet your child’s teachers from 4 to 7 PM. You can book a 10-minute interview from the menu.', 'parents', [10], [], false, 26 * H, '2027-01-15');
   ann(teacher, 'Lab coats on Tuesday', 'We are dissecting flowers in Biology on Tuesday. Bring a lab coat or an old shirt.', 'students', [], [bio], false, 30 * H, null);
   ann(okafor, 'Chemistry 11 study session', 'Extra help for the moles unit test in room 112 at lunch on Tuesday.', 'students', [], [chem], false, 8 * H, null);
   // More parents, so the teacher's interview list and the form counts look like a real class.

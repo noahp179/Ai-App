@@ -94,7 +94,7 @@ export const TRAINING: TrainingModule[] = [
 4. **Ask the class assistant** who is missing work.
 5. **Take attendance** once from the class page.
 
-Short how-tos for each are under **Staff guides**.`,
+Short how-tos for each are under **How-to guides**.`,
     checks: [{ q: 'Where do you choose whether students can use the tutor on a task?', choices: ['On the assignment', 'In the gradebook', 'Only the office can'], answer: 0, why: 'Each assignment has its own AI rule, starting from the school’s default.' }],
   },
   {

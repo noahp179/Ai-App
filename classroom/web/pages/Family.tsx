@@ -1,8 +1,9 @@
 // Round 17: what parents see and do (news, alerts, absences, events, lunch and buses), and the staff side of each.
+import { ResetPassword } from './Account';
 import { useEffect, useState } from 'react';
 import type { AbsenceReport, BusStatus, ClassSummary, FamilyLink, GuardianAccess, LunchBus, NewsItem, ParentAlert, SchoolEvent } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Md, Tabs, useAction } from '../ui';
+import { Badge, Empty, Err, Loading, Md, Tabs, useAction, sure } from '../ui';
 
 type Kid = { id: string; name: string };
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -38,7 +39,7 @@ export function NewsPage() {
   useEvents((ev) => ev === 'notification' && reload());
   const [who, setWho] = useState('all');
   const a = useAction();
-  if (!data) return <div className="page"><Err msg={error} /></div>;
+  if (!data) return <Loading page error={error} />;
   const items = data.items.filter((i) => who === 'all' || (who === 'school' ? !i.children.length : i.children.some((k) => k.id === who)));
   return (
     <div className="page narrow-page">
@@ -470,7 +471,7 @@ export function StaffEventsPage({ isAdmin }: { isAdmin: boolean }) {
                   </ul>
                 </details>
               )}
-              <button className="link small" onClick={() => confirm(`Cancel “${e.title}”? Everyone who said yes is told.`) && void a.run(async () => (await api('DELETE', `/events-list/${e.id}`), reload()))}>
+              <button className="link small" onClick={() => sure(`Cancel “${e.title}”? Everyone who said yes is told.`, 'Cancel event', () => a.run(async () => (await api('DELETE', `/events-list/${e.id}`), reload())))}>
                 Cancel this event
               </button>
             </>
@@ -606,7 +607,7 @@ export function SchoolLunchBusTab() {
   const [msg, setMsg] = useState('');
   const [q, setQ] = useState('');
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const shown = data.students.filter((s) => s.name.toLowerCase().includes(q.toLowerCase()));
   const setBus = (s: { id: string; stop: string | null }, busId: string, stop: string) => void a.run(async () => (await api('PUT', `/school/bus-riders/${s.id}`, { busId, stop }), reload()));
   return (
@@ -747,7 +748,7 @@ export function SchoolFamiliesTab() {
   const { data, error, reload } = useLoad<FamilyLink[]>('/school/families');
   const [q, setQ] = useState('');
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const waiting = data.filter((s) => s.lock && s.guardians.some((g) => g.access === 'none' && !g.note));
   const shown = data.filter((s) => (q ? `${s.studentName} ${s.guardians.map((g) => g.name).join(' ')}`.toLowerCase().includes(q.toLowerCase()) : s.guardians.length > 0));
   const save = (sid: string, pid: string, access: GuardianAccess, note: string) => void a.run(async () => (await api('PUT', `/school/families/${sid}/${pid}`, { access, note }), reload()));
@@ -773,7 +774,7 @@ export function SchoolFamiliesTab() {
             <div key={g.id} className="guardian">
               <span>
                 {g.name}
-                <span className="muted small"> {g.email}</span>
+                <span className="muted small"> {g.email}</span> <ResetPassword id={g.id} name={g.name} />
               </span>
               <select aria-label={`What ${g.name} can do`} value={g.access} onChange={(e) => save(s.studentId, g.id, e.target.value as GuardianAccess, g.note)}>
                 {ACCESS.map((x) => (

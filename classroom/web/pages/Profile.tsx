@@ -1,7 +1,7 @@
 import { StudentPortfolioCard } from './Growth';
 import { AI_MODE_LABELS, type AiMode } from '../../shared';
 import { ago, fmtDate, go, useLoad } from '../api';
-import { Badge, Empty, Err, pct, tone } from '../ui';
+import { Badge, Empty, Loading, pct, tone } from '../ui';
 import { TeacherStudentMap, TeacherStudentProgress } from './Learning';
 import { AccommodationsCard } from './Supports';
 
@@ -127,7 +127,7 @@ const STATE: Record<string, { label: string; tone: 'plain' | 'good' | 'warn' | '
 
 export function StudentProfilePage({ classId, studentId }: { classId: string; studentId: string }) {
   const { data, error } = useLoad<Profile>(`/classes/${classId}/students/${studentId}`);
-  if (!data) return <div className="page"><Err msg={error} /></div>;
+  if (!data) return <Loading page error={error} />;
   const s = data.stats;
   return (
     <div className="page">
@@ -231,7 +231,7 @@ export function StudentProfilePage({ classId, studentId }: { classId: string; st
           <tbody>
             {data.sessions.map((x) => (
               <tr key={x.sessionId} className="click" onClick={() => go(`class/${classId}/live/${x.sessionId}`)}>
-                <td>{x.assignmentTitle ?? 'Self-study'}</td>
+                <td>{x.assignmentTitle ?? 'AI tutor, outside assignments'}</td>
                 <td>{x.messageCount}</td>
                 <td>{x.flagCount ? <Badge tone="bad">{x.flagCount}</Badge> : '–'}</td>
                 <td>{ago(x.lastAt)}</td>

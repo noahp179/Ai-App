@@ -2,7 +2,7 @@
 // work finished far faster than the class, and show-your-thinking working that doesn't lead to the answer.
 // These are signals for the teacher to look at, never automatic penalties.
 import type { Question } from '../shared';
-import { trigramSimilarity } from './grading';
+import { readNumber, trigramSimilarity } from './grading';
 
 export interface PasteEvent {
   chars: number;
@@ -163,7 +163,7 @@ export function scoreThinking(q: Question, answer: string, thinking: string): { 
   let mismatch = false;
   if (q.type === 'numeric' && answer.trim()) {
     const nums = (t.replace(/,/g, '').match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
-    const ans = Number(answer.replace(/,/g, ''));
+    const ans = readNumber(answer);
     if (!nums.length) {
       score = Math.min(score, 0.5);
       note = 'Show the steps and numbers, not just a sentence.';

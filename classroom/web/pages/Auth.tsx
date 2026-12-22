@@ -2,13 +2,32 @@ import { useState } from 'react';
 import { useLoad } from '../api';
 import type { Me } from '../../shared';
 import { api } from '../api';
-import { Err, Field, Tabs, useAction } from '../ui';
+import { Err, Field, PasswordInput, useAction } from '../ui';
 import { inviteFromHash } from './Onboarding';
 
 type Mode = 'signin' | 'student' | 'parent' | 'teacher' | 'school';
 
+const TITLES: Record<Mode, string> = {
+  signin: 'Sign in',
+  student: 'Make a student account',
+  parent: 'Make a parent account',
+  teacher: 'Make a teacher account',
+  school: 'Set up a new school',
+};
+const NEW_HERE: { mode: Mode; who: string; need: string }[] = [
+  { mode: 'student', who: 'I’m a student', need: 'You need the class code from your teacher' },
+  { mode: 'parent', who: 'I’m a parent', need: 'You need the parent code from your child' },
+  { mode: 'teacher', who: 'I’m a teacher', need: 'You need the school code from your office' },
+  { mode: 'school', who: 'I’m setting up a school', need: 'You’ll be its admin' },
+];
+const DEMO = [
+  { who: 'Teacher', email: 'teacher@demo.teachaid' },
+  { who: 'Student', email: 'ava@demo.teachaid' },
+  { who: 'Parent', email: 'parent@demo.teachaid' },
+];
+
 export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string, me: Me) => void; initialError?: string | null }) {
-  const sso = useLoad<{ google: boolean; microsoft: boolean }>('/auth/providers');
+  const sso = useLoad<{ google: boolean; microsoft: boolean; demo: boolean }>('/auth/providers');
   const [invite] = useState(inviteFromHash);
   const [mode, setMode] = useState<Mode>(invite?.mode ?? 'signin');
   const [f, setF] = useState({
@@ -23,6 +42,12 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
   });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const a = useAction();
+  const [forgot, setForgot] = useState(false);
+  const pick = (m: Mode) => {
+    setMode(m);
+    a.setError(null);
+    window.scrollTo(0, 0);
+  };
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     void a.run(async () => {
@@ -31,7 +56,11 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
       onAuthed(out.token, out.me);
     });
   };
-  const demo = (email: string) => setF({ ...f, email, password: 'teachaid-demo' });
+  const demo = (email: string) =>
+    a.run(async () => {
+      const out = await api<{ token: string; me: Me }>('POST', '/login', { email, password: 'teachaid-demo' });
+      onAuthed(out.token, out.me);
+    });
   return (
     <div className="auth">
       <div className="auth-hero">
@@ -52,17 +81,7 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
             {invite.mode === 'student' ? '🎒 You’ve been invited to join a class.' : invite.mode === 'teacher' ? '🤝 You’ve been invited to join your school’s staff.' : '👪 Your child invited you to follow their progress.'} Make your account below.
           </div>
         )}
-        <Tabs
-          active={mode}
-          onChange={(m) => setMode(m as Mode)}
-          tabs={[
-            { id: 'signin', label: 'Sign in' },
-            { id: 'student', label: 'Join a class' },
-            { id: 'parent', label: 'Parent' },
-            { id: 'teacher', label: 'Teacher' },
-            { id: 'school', label: 'New school' },
-          ]}
-        />
+        <h1>{TITLES[mode]}</h1>
         {mode === 'school' && (
           <Field label="School name">
             <input required value={f.schoolName} onChange={set('schoolName')} />
@@ -79,7 +98,7 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
           </Field>
         )}
         {mode === 'teacher' && (
-          <Field label="School code" hint="Your school admin finds it under Settings and AI.">
+          <Field label="School code" hint="Your school admin finds it under Manage school, then Settings.">
             <input required value={f.teacherCode} onChange={(e) => setF({ ...f, teacherCode: e.target.value.toUpperCase() })} />
           </Field>
         )}
@@ -92,7 +111,7 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
           <input type="email" required autoComplete="email" value={f.email} onChange={set('email')} />
         </Field>
         <Field label="Password" hint={mode === 'signin' ? undefined : 'At least 8 characters.'}>
-          <input type="password" required autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} value={f.password} onChange={set('password')} />
+          <PasswordInput required minLength={mode === 'signin' ? undefined : 8} autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} value={f.password} onChange={set('password')} />
         </Field>
         {mode === 'student' && (
           <label className="check">
@@ -125,18 +144,37 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
           </div>
         )}
         {mode === 'signin' && (
-          <p className="muted small">
-            Demo (when started with --seed-demo):{' '}
-            <button type="button" className="link" onClick={() => demo('teacher@demo.teachaid')}>
-              teacher
-            </button>{' '}
-            ·{' '}
-            <button type="button" className="link" onClick={() => demo('ava@demo.teachaid')}>
-              student
-            </button>{' '}
-            ·{' '}
-            <button type="button" className="link" onClick={() => demo('parent@demo.teachaid')}>
-              parent
+          <>
+            <button type="button" className="link forgot" aria-expanded={forgot} onClick={() => setForgot(!forgot)}>
+              Forgot your password?
+            </button>
+            {forgot && <p className="muted small">Students, ask your teacher. Everyone else, ask the school office. They can give you a new one right away.</p>}
+            {sso.data?.demo && (
+              <div className="demo-in">
+                <span className="muted small">Try the demo school as a</span>
+                {DEMO.map((d) => (
+                  <button key={d.email} type="button" className="small" disabled={a.busy} onClick={() => void demo(d.email)}>
+                    {d.who}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="new-here">
+              <h2>New here?</h2>
+              {NEW_HERE.map((n) => (
+                <button key={n.mode} type="button" onClick={() => pick(n.mode)}>
+                  <strong>{n.who}</strong>
+                  <span className="muted small">{n.need}</span>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {mode !== 'signin' && (
+          <p className="auth-back">
+            Already have an account?{' '}
+            <button type="button" className="link" onClick={() => pick('signin')}>
+              Sign in
             </button>
           </p>
         )}

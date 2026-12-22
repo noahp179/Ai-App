@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { WorkPhoto } from '../../shared';
 import { api } from '../api';
-import { Err, useAction } from '../ui';
+import { Err, useAction, sure } from '../ui';
 
 const KEYS = ['²', '³', '√', 'π', '±', '×', '÷', '≤', '≥', '≠', '°', '→', '^', '(', ')'];
 
@@ -67,7 +67,7 @@ export function PhotoWork({ assignmentId, questionId, photos, editable, onChange
             <figure key={p.id} className="photo-thumb">
               <img src={p.dataUrl} alt="Photo of working" onClick={() => setOpen(p.dataUrl)} />
               {editable && (
-                <button className="link danger small" onClick={() => a.run(async () => (await api('DELETE', `/photos/${p.id}`), onChange(photos.filter((x) => x.id !== p.id))))}>
+                <button className="link danger small" onClick={() => sure('Remove this photo?', 'Remove photo', () => a.run(async () => (await api('DELETE', `/photos/${p.id}`), onChange(photos.filter((x) => x.id !== p.id)))))}>
                   Remove
                 </button>
               )}

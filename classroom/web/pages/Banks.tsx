@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Assignment, ClassSummary, Question, QuestionBank, Rubric } from '../../shared';
 import { api, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, useAction, sure } from '../ui';
 import { QuestionEditor } from './AssignmentEditor';
 
 const blank = (): Question => ({ id: Math.random().toString(36).slice(2, 8), type: 'numeric', prompt: '', answer: '', points: 1 });
@@ -103,7 +103,7 @@ function BankEditor({ id, onChange }: { id: string; onChange: () => void }) {
     setQs(bank.questions.length ? bank.questions : [blank()]);
     setMeta({ title: bank.title, subject: bank.subject });
   }, [bank]);
-  if (!banks.data) return <div className="page"><Err msg={banks.error} /></div>;
+  if (!banks.data) return <Loading page error={banks.error} />;
   if (!bank) return <div className="page"><Empty>Question bank not found.</Empty></div>;
   return (
     <div className="page">
@@ -161,11 +161,10 @@ function BankEditor({ id, onChange }: { id: string; onChange: () => void }) {
             <button
               className="link danger"
               onClick={() =>
-                confirm('Delete this bank? Tests that draw from it keep the copies students already have.') &&
-                a.run(async () => {
+                sure('Delete this bank? Tests that draw from it keep the copies students already have.', 'Delete bank', () => a.run(async () => {
                   await api('DELETE', `/question-banks/${id}`);
                   go('banks');
-                })
+                }))
               }
             >
               Delete bank

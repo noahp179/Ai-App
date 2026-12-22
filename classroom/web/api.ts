@@ -19,6 +19,8 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
     method,
     headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
+  }).catch(() => {
+    throw new ApiError(0, 'TeachAID can’t be reached. Check your internet connection, then try again.');
   });
   const data = (await res.json().catch(() => ({}))) as { error?: string };
   if (!res.ok) {
@@ -27,7 +29,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
       location.hash = '#/';
       location.reload();
     }
-    throw new ApiError(res.status, data.error ?? `Request failed (${res.status}).`);
+    throw new ApiError(res.status, data.error ?? 'Something went wrong on our side. Please try again.');
   }
   return data as T;
 }
@@ -105,6 +107,8 @@ export function fmtDate(iso: string | null | undefined): string {
   const d = new Date(iso);
   return d.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
+/** For a time at the end of a sentence: "2:52 p.m." already ends with a full stop. */
+export const noStop = (text: string): string => text.replace(/\.$/, '');
 export function ago(iso: string): string {
   const s = (Date.now() - Date.parse(iso)) / 1000;
   if (s < 60) return 'just now';

@@ -3,7 +3,7 @@ import { CommentBank, LateMark } from './TeacherTime';
 import { useEffect, useState } from 'react';
 import { AI_MODE_LABELS, thinkingKey, type Assignment, type ChatMessage, type GradeView, type WorkPhoto, type WritingView } from '../../shared';
 import { api, ago, fmtDate, go, useLoad } from '../api';
-import { Badge, Err, Md, pct, useAction } from '../ui';
+import { Badge, Err, Loading, Md, pct, useAction } from '../ui';
 import { ChatLog } from './Chat';
 import { PhotoWork } from './StudyTools';
 import { RubricGrader } from './Marks';
@@ -57,7 +57,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
     setEditing(false);
     setConfirmClear(false);
   }, [data]);
-  if (!data) return <div className="page"><Err msg={error} /></div>;
+  if (!data) return <Loading page error={error} />;
   const x = data.assignment;
   const sub = data.submission;
   const g = data.grade;
@@ -166,16 +166,16 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
                 <strong>Question {i + 1}</strong>
                 {g && !editing ? (
                   <span className="row">
-                    <input className="small-input" type="number" min={0} max={q.points} step={0.5} value={earned[q.id] ?? ''} onChange={(e) => setEarned({ ...earned, [q.id]: e.target.value })} /> / {q.points}
+                    <input className="small-input" aria-label={`Points for question ${i + 1}`} type="number" min={0} max={q.points} step={0.5} value={earned[q.id] ?? ''} onChange={(e) => setEarned({ ...earned, [q.id]: e.target.value })} /> / {q.points}
                   </span>
                 ) : (
-                  <span className="muted small">{q.points} pts</span>
+                  <span className="muted small">{q.points} {q.points === 1 ? 'point' : 'points'}</span>
                 )}
               </div>
               <Md text={q.prompt} />
               {editing ? (
                 q.type === 'mc' ? (
-                  <select value={answers[q.id] ?? ''} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })}>
+                  <select aria-label="Answer" value={answers[q.id] ?? ''} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })}>
                     <option value="">No answer</option>
                     {(q.choices ?? []).map((c) => (
                       <option key={c} value={c}>

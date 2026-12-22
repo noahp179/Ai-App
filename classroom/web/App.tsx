@@ -1,7 +1,37 @@
 import { useEffect, useState } from 'react';
+import {
+  Armchair,
+  Bell,
+  BookMarked,
+  BookOpen,
+  Building2,
+  CalendarDays,
+  ClipboardList,
+  Clock,
+  DoorOpen,
+  FileSignature,
+  GraduationCap,
+  HeartHandshake,
+  House,
+  Layers,
+  LibraryBig,
+  ListChecks,
+  Megaphone,
+  MessageCircle,
+  School,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  Target,
+  Ticket,
+  Trophy,
+  Users,
+  Vote,
+} from 'lucide-react';
 import type { ClassSummary, Me } from '../shared';
 import { api, go, greetName, setToken, getToken, useLoad, useRoute } from './api';
 import { AssignmentEditor } from './pages/AssignmentEditor';
+import { AccountPage } from './pages/Account';
 import { AuthPage } from './pages/Auth';
 import { SchoolPage } from './pages/School';
 import { StudentAssignmentPage, StudentClassPage } from './pages/Student';
@@ -11,7 +41,8 @@ import { TeacherClassPage } from './pages/Teacher';
 import { TeacherDashboard } from './pages/Dashboard';
 import { StudentProfilePage } from './pages/Profile';
 import { WorkPage } from './pages/Work';
-import { Err } from './ui';
+import { Err, SureDialog, useAction } from './ui';
+import { AppFrame, type NavGroup } from './Nav';
 import { CalendarPage } from './pages/Calendar';
 import { ProgressPage } from './pages/Learning';
 import { LibraryPage } from './pages/TeacherTools';
@@ -32,12 +63,17 @@ import { BookingsPage, EmergencyBar, SurveysPage, TimetablePage, TrainingPage } 
 import { LiveBar, QuizPage, SubPlanPage } from './pages/LiveClass';
 import { AssistantPage, PrintPage } from './pages/TeacherTime';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
-import { GettingStartedCard, HelpMenu, JoinClassPage, OnboardingLayer, onboardingChanged, TutorArenaPage, useOnboarding } from './pages/Onboarding';
+import { GettingStartedCard, JoinClassPage, OnboardingLayer, onboardingChanged, TutorArenaPage, useOnboarding } from './pages/Onboarding';
 
 export function App() {
   // A volunteer supervisor has no account: their link opens one page and nothing else.
   const confirming = location.hash.match(/^#\/confirm-hours\/([\w-]+)$/);
-  return confirming ? <ConfirmHoursPage token={confirming[1]!} /> : <SignedApp />;
+  return (
+    <>
+      {confirming ? <ConfirmHoursPage token={confirming[1]!} /> : <SignedApp />}
+      <SureDialog />
+    </>
+  );
 }
 
 function SignedApp() {
@@ -85,14 +121,8 @@ function Shell({ me }: { me: Me }) {
   const unreadMsgs = useUnreadMessages();
   const ob = useOnboarding();
   const staff = me.role !== 'student';
-  const signOut = async () => {
-    await api('POST', `/logout?token=${encodeURIComponent(getToken() ?? '')}`).catch(() => {});
-    setToken(null);
-    // No hashchange: that would make open pages reload their data without a token.
-    history.replaceState(null, '', '#/');
-    location.reload();
-  };
   const [section, id, sub, extra] = route;
+  const role = me.role === 'admin' ? 'School admin' : me.role === 'teacher' ? 'Teacher' : 'Student';
   let page;
   if (section === 'class' && id && sub === 'student' && extra && staff) page = <StudentProfilePage classId={id} studentId={extra} />;
   else if (section === 'work' && id && sub && staff) page = <WorkPage assignmentId={id} studentId={sub} />;
@@ -149,274 +179,269 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'clubs') page = id ? <ClubPage key={id} id={id} staff={staff} /> : <ClubsPage staff={staff} />;
   else if (section === 'volunteer' && !staff) page = <VolunteerPage name={me.name} />;
   else if (section === 'ai-course' && !staff) page = <AiCoursePage />;
-  else if (section === 'messages') page = <div className="page"><MessagesPage threadId={id} me={me} /></div>;
+  else if (section === 'messages') page = <MessagesPage threadId={id} me={me} />;
   else if (section === 'school' && staff) page = <SchoolPage isAdmin={me.role === 'admin'} tab={id ?? 'overview'} extra={sub} meId={me.id} />;
+  else if (section === 'account') page = <AccountPage me={me} role={role} />;
   else page = <Home me={me} classes={classes.data} reload={classes.reload} error={classes.error} />;
 
+  const at = (...names: string[]) => names.includes(section ?? '');
+  const groups: NavGroup[] = [
+    {
+      id: 'main',
+      items: [
+        { href: '#/', label: 'Home', icon: House, active: !section, tour: 'home' },
+        { href: '#/calendar', label: 'Calendar', icon: CalendarDays, active: at('calendar'), tour: 'calendar' },
+        { href: '#/messages', label: 'Messages', icon: MessageCircle, active: at('messages'), count: unreadMsgs, tour: 'messages' },
+        { href: '#/notifications', label: 'Notifications', short: 'Alerts', icon: Bell, active: at('notifications'), count: notes.data?.unread, tour: 'notifications' },
+        ...(staff ? [{ href: '#/assistant', label: 'Class assistant', icon: Sparkles, active: at('assistant') }] : []),
+      ],
+    },
+    {
+      id: 'classes',
+      label: 'Classes',
+      tour: 'classes',
+      items: (classes.data ?? []).map((k) => ({ href: `#/class/${k.id}`, label: k.name, icon: BookOpen, active: at('class') && id === k.id })),
+    },
+    ...(staff
+      ? [
+          {
+            id: 'tools',
+            label: 'Teaching tools',
+            tour: 'school-tools',
+            folded: true,
+            items: [
+              { href: '#/library', label: 'Assignment library', icon: LibraryBig, active: at('library') },
+              { href: '#/banks', label: 'Question banks', icon: Layers, active: at('banks') },
+              { href: '#/rubrics', label: 'Rubrics', icon: ListChecks, active: at('rubrics') },
+              { href: '#/timetable', label: 'My timetable', icon: Clock, active: at('timetable') },
+              { href: '#/bookings', label: 'Rooms and equipment', icon: DoorOpen, active: at('bookings') },
+              { href: '#/sub-plan', label: 'Substitute plan', icon: ClipboardList, active: at('sub-plan') },
+            ],
+          },
+          {
+            id: 'community',
+            label: 'Families and students',
+            tour: 'community',
+            folded: true,
+            items: [
+              { href: '#/announcements', label: 'Announcements', icon: Megaphone, active: at('announcements') },
+              { href: '#/forms', label: 'Forms and fees', icon: FileSignature, active: at('forms') },
+              { href: '#/interviews', label: 'Parent interviews', icon: Users, active: at('interviews') },
+              { href: '#/office-hours', label: 'Office hours', icon: Armchair, active: at('office-hours') },
+              { href: '#/events', label: 'Events', icon: Ticket, active: at('events') },
+              { href: '#/clubs', label: 'Clubs and teams', icon: Trophy, active: at('clubs') },
+            ],
+          },
+          {
+            id: 'staff',
+            label: 'For staff',
+            folded: true,
+            items: [
+              { href: '#/guides', label: 'How-to guides', icon: BookMarked, active: at('guides') },
+              { href: '#/training', label: 'Staff training', icon: GraduationCap, active: at('training') },
+              { href: '#/surveys', label: 'Surveys', icon: Vote, active: at('surveys') },
+            ],
+          },
+          {
+            id: 'school',
+            label: 'School',
+            items: [
+              { href: '#/school', label: me.role === 'admin' ? 'Manage school' : 'Settings', icon: me.role === 'admin' ? School : Settings, active: at('school'), tour: 'school' },
+              ...(me.isCounsellor ? [{ href: '#/checkins', label: 'Student check-ins', icon: HeartHandshake, active: at('checkins') }] : []),
+              ...(me.isDistrict ? [{ href: '#/district', label: 'District', icon: Building2, active: at('district') }] : []),
+            ],
+          },
+        ]
+      : [
+          {
+            id: 'learn',
+            label: 'Study',
+            tour: 'learn',
+            items: [
+              { href: '#/self-study', label: 'AI tutor', icon: Sparkles, active: at('self-study') },
+              { href: '#/adaptive', label: 'Practice questions', icon: Target, active: at('adaptive', 'review') },
+              { href: '#/study', label: 'Study hub', icon: Layers, active: at('study', 'peer-review') },
+              { href: '#/progress', label: 'My progress', icon: Trophy, active: at('progress'), tag: progress.data?.enabled ? `Lv ${progress.data.level}` : undefined, tour: 'progress' },
+            ],
+          },
+          {
+            id: 'life',
+            label: 'School life',
+            folded: true,
+            items: [
+              { href: '#/timetable', label: 'My timetable', icon: Clock, active: at('timetable') },
+              { href: '#/office-hours', label: 'Office hours', icon: Armchair, active: at('office-hours') },
+              { href: '#/clubs', label: 'Clubs and teams', icon: Users, active: at('clubs') },
+              { href: '#/volunteer', label: 'Volunteer hours', icon: HeartHandshake, active: at('volunteer') },
+              { href: '#/surveys', label: 'Surveys', icon: Vote, active: at('surveys') },
+            ],
+          },
+          {
+            id: 'ai',
+            label: 'About AI',
+            folded: true,
+            items: [
+              { href: '#/ai-policy', label: 'AI rules', icon: ShieldCheck, active: at('ai-policy') },
+              { href: '#/ai-course', label: 'Using AI well', icon: GraduationCap, active: at('ai-course') },
+            ],
+          },
+        ]),
+  ];
+  // Pages with an id start fresh for each one, so nothing from the last class or student shows on the next.
+  const pageKey = [section, section === 'messages' ? '' : id, at('work', 'class') && (section === 'work' || sub === 'student') ? `${sub}/${extra ?? ''}` : ''].join('/');
+
   return (
-    <div className="app">
+    <>
       <EmergencyBar />
-      <aside className="sidebar">
-        <a className="brand" href="#/">
-          <span className="logo">T</span> TeachAID
-        </a>
-        <div className="school">{me.schoolName}</div>
-        <nav>
-          <a href="#/" className={!section ? 'nav active' : 'nav'} data-tour="home">
-            Home
-          </a>
-          {staff && (
-            <a href="#/assistant" className={section === 'assistant' ? 'nav active' : 'nav'}>
-              Class assistant
-            </a>
-          )}
-          <a href="#/calendar" className={section === 'calendar' ? 'nav active' : 'nav'} data-tour="calendar">
-            Calendar
-          </a>
-          <a href="#/notifications" className={section === 'notifications' ? 'nav active' : 'nav'} data-tour="notifications">
-            Notifications
-            {!!notes.data?.unread && <span className="nav-count">{notes.data.unread > 99 ? '99+' : notes.data.unread}</span>}
-          </a>
-          <a href="#/messages" className={section === 'messages' ? 'nav active' : 'nav'} data-tour="messages">
-            Messages
-            {unreadMsgs > 0 && <span className="nav-count">{unreadMsgs}</span>}
-          </a>
-          <div className="nav-head" data-tour="classes">Classes</div>
-          {(classes.data ?? []).map((k) => (
-            <a key={k.id} href={`#/class/${k.id}`} className={section === 'class' && id === k.id ? 'nav active' : 'nav'}>
-              {k.name}
-            </a>
-          ))}
-          {!staff && (
-            <>
-              <div className="nav-head" data-tour="learn">Learn</div>
-              <a href="#/self-study" className={section === 'self-study' ? 'nav active' : 'nav'}>
-                Self-study tutor
-              </a>
-              <a href="#/progress" className={section === 'progress' ? 'nav active' : 'nav'} data-tour="progress">
-                My progress
-                {progress.data?.enabled && <span className="nav-level">Lv {progress.data.level}</span>}
-              </a>
-              <a href="#/adaptive" className={section === 'adaptive' ? 'nav active' : 'nav'}>
-                Adaptive practice
-              </a>
-              <a href="#/study" className={section === 'study' || section === 'peer-review' ? 'nav active' : 'nav'}>
-                Study hub
-              </a>
-              <a href="#/ai-course" className={section === 'ai-course' ? 'nav active' : 'nav'}>
-                Using AI well
-              </a>
-              <a href="#/ai-policy" className={section === 'ai-policy' ? 'nav active' : 'nav'}>
-                AI rules
-              </a>
-              <div className="nav-head">School life</div>
-              <a href="#/timetable" className={section === 'timetable' ? 'nav active' : 'nav'}>
-                My timetable
-              </a>
-              <a href="#/surveys" className={section === 'surveys' ? 'nav active' : 'nav'}>
-                Surveys
-              </a>
-              <a href="#/office-hours" className={section === 'office-hours' ? 'nav active' : 'nav'}>
-                Office hours
-              </a>
-              <a href="#/clubs" className={section === 'clubs' ? 'nav active' : 'nav'}>
-                Clubs and teams
-              </a>
-              <a href="#/volunteer" className={section === 'volunteer' ? 'nav active' : 'nav'}>
-                Volunteer hours
-              </a>
-            </>
-          )}
-          {staff && (
-            <>
-              <div className="nav-head" data-tour="community">Community</div>
-              <a href="#/announcements" className={section === 'announcements' ? 'nav active' : 'nav'}>
-                Announcements
-              </a>
-              <a href="#/interviews" className={section === 'interviews' ? 'nav active' : 'nav'}>
-                Interviews
-              </a>
-              <a href="#/office-hours" className={section === 'office-hours' ? 'nav active' : 'nav'}>
-                Office hours
-              </a>
-              <a href="#/clubs" className={section === 'clubs' ? 'nav active' : 'nav'}>
-                Clubs and teams
-              </a>
-              <a href="#/events" className={section === 'events' ? 'nav active' : 'nav'}>
-                Events
-              </a>
-              <a href="#/forms" className={section === 'forms' ? 'nav active' : 'nav'}>
-                Forms and fees
-              </a>
-              <div className="nav-head" data-tour="school-tools">School</div>
-              <a href="#/timetable" className={section === 'timetable' ? 'nav active' : 'nav'}>
-                My timetable
-              </a>
-              <a href="#/bookings" className={section === 'bookings' ? 'nav active' : 'nav'}>
-                Rooms and equipment
-              </a>
-              <a href="#/training" className={section === 'training' ? 'nav active' : 'nav'}>
-                Staff training
-              </a>
-              <a href="#/surveys" className={section === 'surveys' ? 'nav active' : 'nav'}>
-                Surveys
-              </a>
-              <a href="#/library" className={section === 'library' ? 'nav active' : 'nav'}>
-                Library
-              </a>
-              <a href="#/rubrics" className={section === 'rubrics' ? 'nav active' : 'nav'}>
-                Rubrics
-              </a>
-              <a href="#/banks" className={section === 'banks' ? 'nav active' : 'nav'}>
-                Question banks
-              </a>
-              {me.isCounsellor && (
-                <a href="#/checkins" className={section === 'checkins' ? 'nav active' : 'nav'}>
-                  Check-ins
-                </a>
-              )}
-              <a href="#/guides" className={section === 'guides' ? 'nav active' : 'nav'}>
-                Staff guides
-              </a>
-              {me.isDistrict && (
-                <a href="#/district" className={section === 'district' ? 'nav active' : 'nav'}>
-                  District
-                </a>
-              )}
-              <a href="#/school" className={section === 'school' ? 'nav active' : 'nav'} data-tour="school">
-                {me.role === 'admin' ? 'School' : 'Settings and AI'}
-              </a>
-            </>
-          )}
-        </nav>
-        <HelpMenu staff={staff} />
-        <div className="me">
-          {ob.data?.answers.emoji && <span className="me-avatar">{ob.data.answers.emoji}</span>}
-          <div>
-            <strong>{me.name}</strong>
-            <div className="muted small">{me.role === 'admin' ? 'School admin' : me.role === 'teacher' ? 'Teacher' : 'Student'}</div>
-          </div>
-          <button className="link" onClick={signOut}>
-            Sign out
-          </button>
-        </div>
-      </aside>
-      <main className="main">
-        <LiveBar staff={staff} route={route} />
+      <AppFrame
+        me={me}
+        staff={staff}
+        role={role}
+        avatar={ob.data?.answers.emoji}
+        groups={groups}
+        pageKey={pageKey}
+        bar={<LiveBar staff={staff} route={route} />}
+      >
         {page}
-      </main>
+      </AppFrame>
       <NotificationToast items={notes.data?.items} />
       <OnboardingLayer me={me} />
-    </div>
+    </>
+  );
+}
+
+function NewClass({ onMade }: { onMade: () => void }) {
+  const [name, setName] = useState('');
+  const [subject, setSubject] = useState('');
+  const a = useAction();
+  const create = () =>
+    a.run(async () => {
+      const { id } = await api<{ id: string }>('POST', '/classes', { name, subject });
+      onMade();
+      onboardingChanged();
+      go(`class/${id}`);
+    });
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (name.trim() && !a.busy) void create();
+      }}
+    >
+      <div className="row wrap">
+        <input aria-label="Class name" placeholder="Class name, e.g. Biology 10" value={name} onChange={(e) => setName(e.target.value)} />
+        <input aria-label="Subject" placeholder="Subject, e.g. Science" value={subject} onChange={(e) => setSubject(e.target.value)} />
+        <button type="submit" className="primary" disabled={!name.trim() || a.busy}>
+          Create class
+        </button>
+      </div>
+      <Err msg={a.error} />
+    </form>
+  );
+}
+
+function JoinClass({ onJoined }: { onJoined: () => void }) {
+  const [joinCode, setJoinCode] = useState('');
+  const a = useAction();
+  const join = () =>
+    a.run(async () => {
+      const { id } = await api<{ id: string }>('POST', '/classes/join', { joinCode: joinCode.trim() });
+      onJoined();
+      onboardingChanged();
+      go(`class/${id}`);
+    });
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (joinCode.trim() && !a.busy) void join();
+      }}
+    >
+      <div className="row">
+        <input aria-label="Class code" placeholder="Class code from your teacher" value={joinCode} onChange={(e) => setJoinCode(e.target.value.toUpperCase())} />
+        <button type="submit" className="primary" disabled={!joinCode.trim() || a.busy}>
+          Join
+        </button>
+      </div>
+      <Err msg={a.error} />
+    </form>
   );
 }
 
 function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] | null; reload: () => void; error: string | null }) {
   const staff = me.role !== 'student';
-  const [name, setName] = useState('');
-  const [subject, setSubject] = useState('');
-  const [joinCode, setJoinCode] = useState('');
-  const [err, setErr] = useState<string | null>(null);
-  const create = async () => {
-    setErr(null);
-    try {
-      const { id } = await api<{ id: string }>('POST', '/classes', { name, subject });
-      setName('');
-      setSubject('');
-      reload();
-      onboardingChanged();
-      go(`class/${id}`);
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  };
-  const join = async () => {
-    setErr(null);
-    try {
-      const { id } = await api<{ id: string }>('POST', '/classes/join', { joinCode });
-      reload();
-      onboardingChanged();
-      go(`class/${id}`);
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  };
-  if (staff && classes && classes.length > 0)
+  const none = !!classes && classes.length === 0;
+  const hour = new Date().getHours();
+  if (staff)
     return (
-      <>
-        <div className="page no-bottom">
-          <GettingStartedCard me={me} />
-          <AnnouncementsBar />
-          <TodayCard staff />
-        </div>
-        <TeacherDashboard me={me} />
-        <div className="page no-top">
+      <div className="page">
+        <h1>
+          Good {hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}, {greetName(me.name)}
+        </h1>
+        <p className="muted">{none ? 'Start by creating your first class.' : 'Here’s what needs you today.'}</p>
+        <Err msg={error} />
+        {none && (
           <div className="card narrow">
-            <h3>Create another class</h3>
-            <div className="row">
-              <input placeholder="Class name, e.g. Biology 10" value={name} onChange={(e) => setName(e.target.value)} />
-              <input placeholder="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
-              <button className="primary" disabled={!name.trim()} onClick={create}>
-                Create
-              </button>
-            </div>
-            <Err msg={err} />
+            <h3>Create your first class</h3>
+            <NewClass onMade={reload} />
           </div>
-        </div>
-      </>
+        )}
+        <GettingStartedCard me={me} />
+        <AnnouncementsBar />
+        {!none && (
+          <>
+            <TodayCard staff />
+            <TeacherDashboard />
+            <details className="card narrow more">
+              <summary>Create another class</summary>
+              <NewClass onMade={reload} />
+            </details>
+          </>
+        )}
+      </div>
     );
   return (
     <div className="page">
       <h1>Hi, {greetName(me.name)}</h1>
       <Err msg={error} />
-      <GettingStartedCard me={me} />
-      <AnnouncementsBar />
-      {!staff && <MyBusNote />}
-      {!staff && <TodayCard staff={false} />}
-      {!staff && <MoodCheckInCard />}
-      {!staff && (
-        <div className="home-study">
-          <TodayPlan />
-          <div>
-            <GoalsCard />
-            <ReviewsCard />
-          </div>
+      {none && (
+        <div className="card narrow">
+          <h3>Join your first class</h3>
+          <JoinClass onJoined={reload} />
         </div>
       )}
-      {!staff && <h2 className="section-title">Your classes</h2>}
-      <div className="grid cards">
-        {(classes ?? []).map((k) => (
-          <a key={k.id} className="card class-card" href={`#/class/${k.id}`}>
-            <div className="class-name">{k.name}</div>
-            <div className="muted">{k.subject || 'Class'}</div>
-            <div className="muted small">{staff ? `${k.studentCount} students · join code ${k.joinCode}` : k.teacherName}</div>
-          </a>
-        ))}
-        {classes && classes.length === 0 && <div className="card muted">{staff ? 'Create your first class below.' : 'Join a class with the code from your teacher.'}</div>}
+      <GettingStartedCard me={me} />
+      <AnnouncementsBar />
+      <MyBusNote />
+      <div className="home-study">
+        <div>
+          <TodayPlan />
+          <ReviewsCard />
+        </div>
+        <div>
+          <TodayCard staff={false} />
+          <GoalsCard />
+          <MoodCheckInCard />
+        </div>
       </div>
-      {staff ? (
-        <div className="card narrow">
-          <h3>Create a class</h3>
-          <div className="row">
-            <input placeholder="Class name, e.g. Biology 10" value={name} onChange={(e) => setName(e.target.value)} />
-            <input placeholder="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
-            <button className="primary" disabled={!name.trim()} onClick={create}>
-              Create
-            </button>
+      {!none && (
+        <>
+          <h2 className="section-title">Your classes</h2>
+          <div className="grid cards">
+            {(classes ?? []).map((k) => (
+              <a key={k.id} className="card class-card" href={`#/class/${k.id}`}>
+                <div className="class-name">{k.name}</div>
+                <div className="muted small">
+                  {[k.subject, k.teacherName].filter(Boolean).join(' · ')}
+                </div>
+              </a>
+            ))}
           </div>
-          <Err msg={err} />
-        </div>
-      ) : (
-        <div className="card narrow">
-          <h3>Join a class</h3>
-          <div className="row">
-            <input placeholder="Class code" value={joinCode} onChange={(e) => setJoinCode(e.target.value.toUpperCase())} />
-            <button className="primary" disabled={!joinCode.trim()} onClick={join}>
-              Join
-            </button>
-          </div>
-          <Err msg={err} />
-        </div>
+          <details className="card narrow more">
+            <summary>Join another class</summary>
+            <JoinClass onJoined={reload} />
+          </details>
+        </>
       )}
     </div>
   );

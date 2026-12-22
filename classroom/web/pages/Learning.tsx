@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { AssignmentInsights, ClassSkillRow, CurriculumView, ExpectationView, IntegrityView, LearningMap, ProgressView, SkillView } from '../../shared';
 import { api, fmtDate, go, useLoad } from '../api';
 import { ExitTicketButton, MisconceptionsCard } from './Tutoring';
-import { Badge, Empty, Err, Field, pct, tone, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, pct, tone, useAction } from '../ui';
 
 const level = (m: number) => (m >= 80 ? 'Strong' : m >= 60 ? 'Getting there' : 'Needs work');
 
@@ -39,7 +39,8 @@ export function LearningMapView({ map, viewer, studentId }: { map: LearningMap; 
           {skills.map((s) => (
             <div key={s.code} className="skill-row">
               <div className="skill-text">
-                <strong>{s.code}</strong> {s.description}
+                {viewer === 'teacher' && <strong>{s.code} </strong>}
+                {s.description} {viewer === 'student' && <span className="muted small">{s.code}</span>}
                 <div className="muted small">
                   {s.attempts} question{s.attempts === 1 ? '' : 's'} · last {fmtDate(s.lastAt)}
                   {s.trend >= 10 ? ` · up ${s.trend} points` : s.trend <= -10 ? ` · down ${-s.trend} points` : ''}
@@ -59,7 +60,7 @@ export function LearningMapView({ map, viewer, studentId }: { map: LearningMap; 
       ))}
       {map.untested.length > 0 && (
         <details className="untested">
-          <summary className="muted small">{map.untested.length} expectations not assessed yet</summary>
+          <summary className="muted small">{map.untested.length} {map.untested.length === 1 ? 'topic' : 'topics'} not graded yet</summary>
           <ul className="small">
             {map.untested.map((e) => (
               <li key={e.code}>
@@ -90,12 +91,12 @@ export function LearningMapView({ map, viewer, studentId }: { map: LearningMap; 
 
 export function StudentMap({ classId }: { classId: string }) {
   const { data, error } = useLoad<LearningMap>(`/classes/${classId}/my-map`);
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   return <LearningMapView map={data} viewer="student" />;
 }
 export function TeacherStudentMap({ classId, studentId }: { classId: string; studentId: string }) {
   const { data, error } = useLoad<LearningMap>(`/classes/${classId}/students/${studentId}/map`);
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   return <LearningMapView map={data} viewer="teacher" studentId={studentId} />;
 }
 
@@ -114,7 +115,7 @@ export function ClassSkillsTab({ classId }: { classId: string }) {
   const a = useAction();
   const [picked, setPicked] = useState<string[]>([]);
   const [importing, setImporting] = useState(false);
-  if (!d.data) return <Err msg={d.error} />;
+  if (!d.data) return <Loading error={d.error} />;
   const x = d.data;
   const save = (body: Record<string, unknown>) => a.run(async () => (await api('PUT', `/classes/${classId}/curriculum`, body), d.reload()));
   const toggle = (code: string) => setPicked((p) => (p.includes(code) ? p.filter((c) => c !== code) : [...p, code]));
@@ -373,7 +374,7 @@ export function SkillTags({ exps, value, onChange }: { exps: ExpectationView[]; 
 export function InsightsCard({ assignmentId, classId }: { assignmentId: string; classId: string }) {
   const { data, error } = useLoad<AssignmentInsights>(`/assignments/${assignmentId}/insights`);
   const integrity = useLoad<IntegrityView[]>(`/assignments/${assignmentId}/integrity`);
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   return (
     <section className="card insights">
       <h3>Class insights</h3>
@@ -546,7 +547,7 @@ export function ProgressPanel({ p, compact }: { p: ProgressView; compact?: boole
 
 export function ProgressPage() {
   const { data, error } = useLoad<ProgressView>('/me/progress');
-  if (!data) return <div className="page"><Err msg={error} /></div>;
+  if (!data) return <Loading page error={error} />;
   return (
     <div className="page">
       <h1>My progress</h1>

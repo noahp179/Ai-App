@@ -42,6 +42,23 @@ export function trigramSimilarity(a: string, b: string): number {
   return hit / ga.size;
 }
 
+/**
+ * Reads a number the way a person would write it: "x = 7", "$1,200", "7 cm", "50%", "3/4" and "−2" all count.
+ * Anything with a second number in it, like "3 or 4", is not a number.
+ */
+export function readNumber(given: string): number {
+  const s = given
+    .trim()
+    .replace(/[−–]/g, '-')
+    .replace(/^[a-z]\s*=\s*/i, '')
+    .replace(/^(-?)\s*\$\s*/, '$1')
+    .replace(/,(?=\d{3}(\D|$))/g, '');
+  const fraction = s.match(/^(-?\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+  if (fraction) return Number(fraction[2]) ? Number(fraction[1]) / Number(fraction[2]) : NaN;
+  const plain = s.match(/^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(?:[a-z°%µ$][^\d]*[²³]?)?\.?$/i);
+  return plain ? Number(plain[1]) : NaN;
+}
+
 export async function gradeWork(questions: Question[], answers: Record<string, string>, written: WrittenGrader): Promise<QuestionResult[]> {
   const out: QuestionResult[] = [];
   for (const q of questions) {
@@ -55,7 +72,7 @@ export async function gradeWork(questions: Question[], answers: Record<string, s
       const ok = norm(given) === norm(q.answer);
       out.push({ ...base, earned: ok ? q.points : 0, note: ok ? 'Correct.' : `Expected "${q.answer}".`, needsReview: false });
     } else if (q.type === 'numeric') {
-      const g = Number(given.replace(/,/g, ''));
+      const g = readNumber(given);
       const a = Number(q.answer);
       const ok = Number.isFinite(g) && Math.abs(g - a) <= Math.max(1e-6, Math.abs(a) * 0.001);
       out.push({ ...base, earned: ok ? q.points : 0, note: ok ? 'Correct.' : `Expected ${q.answer}.`, needsReview: false });

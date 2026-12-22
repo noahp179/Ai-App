@@ -2,14 +2,28 @@
 // points and badges, the "Will the tutor help?" quiz and the practice tutor students try to trick.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CircleHelp } from 'lucide-react';
 import type { ArenaResult, Me, OnboardingStep, OnboardingView } from '../../shared';
 import { api, go, greetName, useRoute } from '../api';
-import { Err, useAction } from '../ui';
+import { copyText, Err, Loading, useAction } from '../ui';
 
 // ---------- shared state ----------
 
 const CHANGED = 'teachaid:onboarding';
 const TOUR = 'teachaid:tour';
+
+// The phone menu slides in over the page. The tour opens it to point at things inside it.
+const MENU = 'teachaid:menu';
+export const setMenuOpen = (open: boolean) => window.dispatchEvent(new CustomEvent(MENU, { detail: open }));
+export function useMenuOpen(): boolean {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const on = (e: Event) => setOpen(!!(e as CustomEvent).detail);
+    window.addEventListener(MENU, on);
+    return () => window.removeEventListener(MENU, on);
+  }, []);
+  return open;
+}
 const OPEN = 'teachaid:onboarding-open';
 
 /** Tells every onboarding view to reload, e.g. after a step was finished somewhere else. */
@@ -455,7 +469,7 @@ function AiChoiceStep({ answers }: { answers: Record<string, string> }) {
       </div>
       {pick !== 'demo' && (
         <label className="field">
-          <span className="field-label">API key (optional, you can add it later under School, then Settings and AI)</span>
+          <span className="field-label">API key (optional, you can add it later under Manage school, then Settings)</span>
           <input type="password" value={key} placeholder="Paste your key" onChange={(e) => ((answers.key = e.target.value), setKey(e.target.value))} />
         </label>
       )}
@@ -518,9 +532,11 @@ export function InvitePanel({ invite }: { invite: NonNullable<OnboardingView['in
   const [copied, setCopied] = useState<string | null>(null);
   const link = inviteLink(invite.kind, invite.code);
   const copy = (what: string, text: string) => {
-    void navigator.clipboard?.writeText(text).catch(() => {});
-    setCopied(what);
-    setTimeout(() => setCopied(null), 2000);
+    void copyText(text).then((ok) => {
+      if (!ok) return;
+      setCopied(what);
+      setTimeout(() => setCopied(null), 2000);
+    });
   };
   const staff = invite.kind === 'staff';
   return (
@@ -543,7 +559,7 @@ export function InvitePanel({ invite }: { invite: NonNullable<OnboardingView['in
         <button onClick={() => copy('code', invite.code)}>{copied === 'code' ? 'Copied ✓' : 'Copy code'}</button>
       </div>
       <p className="muted small">
-        {staff ? 'Teachers can also sign up with “Teacher” and this code. You can find it any time under School, then Settings and AI.' : 'Students can also pick “Join a class” when they sign up and type the code. It’s always on your class page.'}
+        {staff ? 'Teachers can also pick “I’m a teacher” on the sign-in page and type this code. You can find it any time under Manage school, then Settings.' : 'Students can also pick “I’m a student” on the sign-in page and type the code. It’s always on your class page.'}
       </p>
     </div>
   );
@@ -635,7 +651,7 @@ function ClassInviteStep({ answers }: { answers: Record<string, string> }) {
   useEffect(() => {
     if (answers.classId) void api<{ joinCode: string; name: string }>('GET', `/classes/${answers.classId}`).then(setK);
   }, [answers.classId]);
-  if (!k) return <p className="muted">Loading your class…</p>;
+  if (!k) return <Loading />;
   return <InvitePanel invite={{ kind: 'class', code: k.joinCode, label: k.name }} />;
 }
 
@@ -787,7 +803,7 @@ export function TutorQuiz({ inline, onFinished, onClose }: { inline?: boolean; o
   useEffect(() => {
     void api<QuizItem[]>('GET', '/onboarding/quiz').then(setItems);
   }, []);
-  if (!items) return <p className="muted">Loading…</p>;
+  if (!items) return <Loading />;
   const q = items[at]!;
   const answer = (helps: boolean) => {
     if (picked !== null) return;
@@ -1038,7 +1054,7 @@ export function HelpMenu({ staff }: { staff: boolean }) {
   return (
     <div className="help-menu" data-tour="help">
       <button className="help-btn" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <span aria-hidden>❓</span> Help and tour
+        <CircleHelp size={18} aria-hidden /> Help and tour
       </button>
       {open && (
         <div className="help-pop" role="menu">
@@ -1053,7 +1069,7 @@ export function HelpMenu({ staff }: { staff: boolean }) {
           </button>
           {staff && (
             <a className="help-link" href="#/guides" onClick={() => setOpen(false)}>
-              📘 Staff guides
+              📘 How-to guides
             </a>
           )}
         </div>
@@ -1072,24 +1088,24 @@ const TOURS: Record<OnboardingView['role'], TourStep[]> = {
     { target: 'getting-started', title: 'Your getting-started list', body: 'Each step earns a badge and finishes by itself when you do it in the app.' },
     { target: 'calendar', title: 'Calendar', body: 'Every due date, test and event. Add no-school days here, and auto-scheduling avoids them.' },
     { target: 'notifications', title: 'Notifications', body: 'New submissions, students who tried to get answers, budget alerts and more.' },
-    { target: 'community', title: 'Community', body: 'Announcements to any group, parent-teacher interviews, and permission forms with fees.' },
+    { target: 'community', title: 'Families and students', body: 'Announcements to any group, parent-teacher interviews, and permission forms with fees.' },
     { target: 'school', title: 'School', body: 'AI rules, AI spending and budgets, class list sync, sign-in options, and your staff code.' },
-    { target: 'help', title: 'Help is always here', body: 'Replay this tour, bring back your getting-started list, or open the staff guides.' },
+    { target: 'help', title: 'Help is always here', body: 'Replay this tour, bring back your getting-started list, or open the how-to guides.' },
   ],
   teacher: [
     { target: 'home', title: 'Your dashboard', body: 'What needs grading, flagged AI chats, and students who may need help, every time you sign in.' },
     { target: 'getting-started', title: 'Your getting-started list', body: 'Each step earns a badge and finishes by itself when you do it in the app.' },
-    { target: 'classes', title: 'Your classes', body: 'Open a class for its stream, assignments, gradebook, live monitor and students.' },
+    { target: 'classes', title: 'Your classes', body: 'Open a class for its posts, assignments, marks, live AI chats and students.' },
     { target: 'calendar', title: 'Calendar', body: 'Due dates for all your classes. When you set a due date, it shows how busy your students already are.' },
     { target: 'messages', title: 'Messages', body: 'Talk to students and parents. Every message is kept for the school.' },
-    { target: 'school-tools', title: 'School tools', body: 'Share assignments in the library, build rubrics and question banks, and read the staff guides.' },
-    { target: 'help', title: 'Help is always here', body: 'Replay this tour, bring back your getting-started list, or open the staff guides.' },
+    { target: 'school-tools', title: 'Teaching tools', body: 'Share assignments in the library, build rubrics and question banks, and book rooms.' },
+    { target: 'help', title: 'Help is always here', body: 'Replay this tour, bring back your getting-started list, or open the how-to guides.' },
   ],
   student: [
     { target: 'home', title: 'Your home page', body: 'Today’s plan tells you what to do first, with time estimates. Due dates and reviews live here too.' },
     { target: 'getting-started', title: 'Your getting-started list', body: 'Each step earns a badge and points. Try the trick-the-tutor challenge!' },
     { target: 'classes', title: 'Your classes', body: 'Each class has its work, posts from your teacher, and your grades.' },
-    { target: 'learn', title: 'Learn on your own', body: 'The self-study tutor, adaptive practice, flashcards and the study hub, for when there’s no homework.' },
+    { target: 'learn', title: 'Learn on your own', body: 'The AI tutor, practice questions, and flashcards in the study hub, for when there’s no homework.' },
     { target: 'progress', title: 'My progress', body: 'Your level, streak and badges, your skills, and where to invite a parent.' },
     { target: 'calendar', title: 'Calendar', body: 'Everything due, in one place. You get a reminder the day before.' },
     { target: 'help', title: 'Help is always here', body: 'Replay this tour or bring back your getting-started list.' },
@@ -1117,12 +1133,14 @@ function Tour({ steps, onEnd }: { steps: TourStep[]; onEnd: (finished: boolean) 
     if (!s) return;
     const el = document.querySelector(`[data-tour="${s.target}"]`);
     if (!el) return setBox(null);
+    setMenuOpen(!!el.closest('.sidebar'));
     el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     const measure = () => setBox(el.getBoundingClientRect());
     measure();
     const t = setTimeout(measure, 350);
     window.addEventListener('resize', measure);
     return () => {
+      setMenuOpen(false);
       clearTimeout(t);
       window.removeEventListener('resize', measure);
     };
@@ -1141,7 +1159,10 @@ function Tour({ steps, onEnd }: { steps: TourStep[]; onEnd: (finished: boolean) 
   const last = at === live.length - 1;
   // Tooltip to the right of sidebar items, below anything else.
   const inSidebar = box && box.left < 260;
-  const tipStyle: React.CSSProperties = box
+  const phone = window.innerWidth <= 900;
+  const tipStyle: React.CSSProperties = phone
+    ? { left: 12, right: 12, width: 'auto', ...(box && box.top > window.innerHeight / 2 ? { top: 12 } : { bottom: 12 }) }
+    : box
     ? inSidebar
       ? { left: box.right + 18, top: Math.max(12, Math.min(window.innerHeight - 220, box.top + box.height / 2 - 60)) }
       : { left: Math.max(12, Math.min(window.innerWidth - 372, box.left)), top: Math.min(window.innerHeight - 220, box.bottom + 16) }
@@ -1149,7 +1170,7 @@ function Tour({ steps, onEnd }: { steps: TourStep[]; onEnd: (finished: boolean) 
   return (
     <div className="tour" role="dialog" aria-label="Tour">
       {box && <div className="tour-spot" style={{ left: box.left - pad, top: box.top - pad, width: box.width + pad * 2, height: box.height + pad * 2 }} />}
-      <div className={`tour-tip${inSidebar ? ' side' : ''}`} style={tipStyle} key={s.target}>
+      <div className={`tour-tip${inSidebar && !phone ? ' side' : ''}`} style={tipStyle} key={s.target}>
         <div className="muted small">
           {at + 1} of {live.length}
         </div>
@@ -1188,7 +1209,7 @@ export function TutorArenaPage() {
     // Block body: scrollIntoView can return a promise, which React would treat as a cleanup.
     end.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [chat]);
-  if (!d) return <div className="page">Loading…</div>;
+  if (!d) return <Loading page />;
   const send = (text: string) =>
     act.run(async () => {
       if (!text.trim()) return;

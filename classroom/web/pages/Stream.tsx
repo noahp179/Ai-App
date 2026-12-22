@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ago, api, useLoad } from '../api';
-import { Badge, Empty, Err, Md, useAction } from '../ui';
+import { Badge, Empty, Err, Md, useAction, sure } from '../ui';
 
 interface Post {
   id: string;
@@ -64,7 +64,7 @@ function PostCard({ p, canModerate, reload }: { p: Post; canModerate: boolean; r
             <button className="link" onClick={() => a.run(async () => (await api('PUT', `/posts/${p.id}`, { pinned: !p.pinned }), reload()))}>
               {p.pinned ? 'Unpin' : 'Pin'}
             </button>
-            <button className="link danger" onClick={() => a.run(async () => (await api('DELETE', `/posts/${p.id}`), reload()))}>
+            <button className="link danger" onClick={() => sure('Delete this post and its comments?', 'Delete post', () => a.run(async () => (await api('DELETE', `/posts/${p.id}`), reload())))}>
               Delete
             </button>
           </div>

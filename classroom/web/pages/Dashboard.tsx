@@ -1,6 +1,5 @@
-import type { Me } from '../../shared';
 import { ago, fmtDate, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, pct, tone } from '../ui';
+import { Badge, Loading, pct, tone } from '../ui';
 
 interface Dash {
   classes: { id: string; name: string; subject: string; joinCode: string; studentCount: number; average: number | null; aiAverage: number | null; missing: number; toReview: number; late: number }[];
@@ -23,14 +22,12 @@ const KIND: Record<string, string> = {
   safety: 'safety concern',
 };
 
-export function TeacherDashboard({ me }: { me: Me }) {
+export function TeacherDashboard() {
   const { data, error, reload } = useLoad<Dash>('/dashboard');
   useEvents((ev) => (ev === 'submitted' || ev === 'ai.message' || ev === 'safety') && reload());
-  if (!data) return <div className="page"><Err msg={error} /></div>;
+  if (!data) return <Loading error={error} />;
   return (
-    <div className="page">
-      <h1>Good {new Date().getHours() < 12 ? 'morning' : 'afternoon'}, {me.name}</h1>
-      <p className="muted">Here is what needs you today across your classes.</p>
+    <>
       <div className="grid cards">
         {data.classes.map((k) => (
           <a key={k.id} className="card class-card" href={`#/class/${k.id}/grades`}>
@@ -57,7 +54,6 @@ export function TeacherDashboard({ me }: { me: Me }) {
           </a>
         ))}
       </div>
-      {data.classes.length === 0 && <Empty>Create your first class below.</Empty>}
 
       <div className="dash-grid">
         <section className="card">
@@ -96,7 +92,7 @@ export function TeacherDashboard({ me }: { me: Me }) {
               {data.flagged.slice(0, 8).map((f) => (
                 <li key={f.sessionId}>
                   <a href={`#/class/${f.classId}/live/${f.sessionId}`}>
-                    <strong>{f.studentName}</strong> · {f.assignmentTitle ?? 'Self-study'}
+                    <strong>{f.studentName}</strong> · {f.assignmentTitle ?? 'AI tutor, outside assignments'}
                   </a>
                   <div className="muted small">
                     {f.className} · {f.kinds.map((k) => KIND[k] ?? k).join(', ')} · {ago(f.lastAt)}
@@ -152,6 +148,6 @@ export function TeacherDashboard({ me }: { me: Me }) {
           )}
         </section>
       </div>
-    </div>
+    </>
   );
 }
