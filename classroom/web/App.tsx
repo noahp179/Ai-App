@@ -28,6 +28,7 @@ import { PartnerPage, SourcePage } from './pages/AiLearning';
 import { AiCoursePage, ConfirmHoursPage, VolunteerPage } from './pages/StudentTools';
 import { ClubPage, ClubsPage, OfficeHoursPage, ProjectPage } from './pages/Together';
 import { MyBusNote, StaffEventsPage } from './pages/Family';
+import { BookingsPage, EmergencyBar, SurveysPage, TimetablePage, TrainingPage } from './pages/SchoolLife';
 import { LiveBar, QuizPage, SubPlanPage } from './pages/LiveClass';
 import { AssistantPage, PrintPage } from './pages/TeacherTime';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
@@ -140,6 +141,10 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'notifications') page = <NotificationsPage student={!staff} />;
   else if (section === 'project' && id) page = <ProjectPage key={id} groupId={id} meId={me.id} staff={staff} />;
   else if (section === 'events' && staff) page = <StaffEventsPage isAdmin={me.role === 'admin'} />;
+  else if (section === 'timetable') page = <TimetablePage staff={staff} />;
+  else if (section === 'surveys') page = <SurveysPage />;
+  else if (section === 'training' && staff) page = <TrainingPage id={id} />;
+  else if (section === 'bookings' && staff) page = <BookingsPage isAdmin={me.role === 'admin'} />;
   else if (section === 'office-hours') page = <OfficeHoursPage staff={staff} />;
   else if (section === 'clubs') page = id ? <ClubPage key={id} id={id} staff={staff} /> : <ClubsPage staff={staff} />;
   else if (section === 'volunteer' && !staff) page = <VolunteerPage name={me.name} />;
@@ -150,6 +155,7 @@ function Shell({ me }: { me: Me }) {
 
   return (
     <div className="app">
+      <EmergencyBar />
       <aside className="sidebar">
         <a className="brand" href="#/">
           <span className="logo">T</span> TeachAID
@@ -204,6 +210,12 @@ function Shell({ me }: { me: Me }) {
                 AI rules
               </a>
               <div className="nav-head">School life</div>
+              <a href="#/timetable" className={section === 'timetable' ? 'nav active' : 'nav'}>
+                My timetable
+              </a>
+              <a href="#/surveys" className={section === 'surveys' ? 'nav active' : 'nav'}>
+                Surveys
+              </a>
               <a href="#/office-hours" className={section === 'office-hours' ? 'nav active' : 'nav'}>
                 Office hours
               </a>
@@ -237,6 +249,18 @@ function Shell({ me }: { me: Me }) {
                 Forms and fees
               </a>
               <div className="nav-head" data-tour="school-tools">School</div>
+              <a href="#/timetable" className={section === 'timetable' ? 'nav active' : 'nav'}>
+                My timetable
+              </a>
+              <a href="#/bookings" className={section === 'bookings' ? 'nav active' : 'nav'}>
+                Rooms and equipment
+              </a>
+              <a href="#/training" className={section === 'training' ? 'nav active' : 'nav'}>
+                Staff training
+              </a>
+              <a href="#/surveys" className={section === 'surveys' ? 'nav active' : 'nav'}>
+                Surveys
+              </a>
               <a href="#/library" className={section === 'library' ? 'nav active' : 'nav'}>
                 Library
               </a>

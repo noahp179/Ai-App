@@ -64,6 +64,7 @@ import { registerLiveClass } from './liveClass';
 import { cleanResubmit, parseResubmit, registerRevise, reviseUntil } from './revise';
 import { registerSources } from './sources';
 import { leadFor, LEADS, registerStudentTools } from './studentTools';
+import { registerSchoolLife } from './schoolLife';
 import { registerTogether } from './together';
 import { REASONS, registerFamilies } from './families';
 import { demoPartner, inCharacter, registerTutorModes, scenarioPrompt } from './tutorModes';
@@ -122,7 +123,7 @@ const reqCtx = new AsyncLocalStorage<{ userId: string | null }>();
 /** Uploads of whole files. Everything else is small. */
 const FILE_ROUTES = /^\/api\/(classes\/[^/]+\/sources|lessons\/[^/]+\/files|project-groups\/[^/]+\/files|school\/library-files)$/;
 const PARENT_OK =
-  /^\/api\/(me|me\/timezone|me\/reminders|logout|notifications(\/.*)?|parent\/.*|report-cards\/[^/]+\/[^/]+|messages(\/.*)?|students\/[^/]+\/portfolio|interviews\/slots\/[^/]+\/(book|cancel)|forms\/[^/]+\/(respond|pay)|payments\/[^/]+(\/demo-confirm)?|announcements(\/[^/]+\/read)?|calendar(\/feed)?|school\/ai-policy|onboarding(\/(welcome|mark|visit|dismiss|restart|quiz))?)$/;
+  /^\/api\/(me|me\/timezone|me\/reminders|logout|notifications(\/.*)?|parent\/.*|report-cards\/[^/]+\/[^/]+|messages(\/.*)?|students\/[^/]+\/portfolio|interviews\/slots\/[^/]+\/(book|cancel)|forms\/[^/]+\/(respond|pay)|payments\/[^/]+(\/demo-confirm)?|announcements(\/[^/]+\/read)?|calendar(\/feed)?|emergency|surveys(\/[^/]+\/answer)?|school\/ai-policy|onboarding(\/(welcome|mark|visit|dismiss|restart|quiz))?)$/;
 
 /** Kinds where the same words twice in a day means it was sent twice. */
 const SAME_ONCE = new Set(['announcement', 'form', 'bus', 'event', 'invite']);
@@ -6833,6 +6834,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
   const studentTools = registerStudentTools(ctx);
   registerTogether(ctx);
   const families = registerFamilies(ctx);
+  registerSchoolLife(ctx);
   const tickModules = () => {
     teacherTime.tick();
     revise.tick();

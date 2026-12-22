@@ -9,6 +9,7 @@ import { ReportCardLinks, ReportCardPage } from './Marks';
 import { MessagesPage, useUnreadMessages } from './Messages';
 import { AbsencesPage, AlertsPage, LunchBusPage, NewsPage, ParentEventsPage } from './Family';
 import { CalendarPage } from './Calendar';
+import { EmergencyBar, SurveysPage } from './SchoolLife';
 import { NotificationToast, NotificationsPage, useNotifications } from './Notifications';
 
 const fmtDay = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
@@ -31,6 +32,7 @@ export function ParentShell({ me }: { me: Me }) {
   if (section === 'notifications') page = <NotificationsPage parent />;
   else if (section === 'news') page = <NewsPage />;
   else if (section === 'calendar') page = <CalendarPage me={me} />;
+  else if (section === 'surveys') page = <SurveysPage />;
   else if (section === 'absences') page = <AbsencesPage />;
   else if (section === 'alerts') page = <AlertsPage />;
   else if (section === 'events') page = <ParentEventsPage />;
@@ -46,6 +48,7 @@ export function ParentShell({ me }: { me: Me }) {
   else page = <ParentHome me={me} kids={kids.data} error={kids.error} reload={kids.reload} />;
   return (
     <div className="app">
+      <EmergencyBar />
       <aside className="sidebar">
         <a className="brand" href="#/">
           <span className="logo">T</span> TeachAID
@@ -80,6 +83,9 @@ export function ParentShell({ me }: { me: Me }) {
           </a>
           <a href="#/alerts" className={section === 'alerts' ? 'nav active' : 'nav'}>
             Alerts
+          </a>
+          <a href="#/surveys" className={section === 'surveys' ? 'nav active' : 'nav'}>
+            Surveys
           </a>
           <a href="#/interviews" className={section === 'interviews' ? 'nav active' : 'nav'}>
             Interviews

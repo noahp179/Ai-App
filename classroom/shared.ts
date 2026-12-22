@@ -1032,3 +1032,90 @@ export interface NewsItem {
   /** Whose it is about. Empty when it is for the whole school. */
   children: { id: string; name: string }[];
 }
+
+// ---------- Round 18: schools ----------
+export interface EmergencyNow {
+  id: string;
+  kind: string;
+  title: string;
+  drill: boolean;
+  text: string;
+  startedAt: string;
+  updates: { text: string; at: string }[];
+  /** Staff only. */
+  mine: { status: 'safe' | 'help'; note: string } | null;
+  staff: boolean;
+}
+export interface EmergencyBoard {
+  id: string;
+  title: string;
+  drill: boolean;
+  inside: string;
+  families: string;
+  startedAt: string;
+  endedAt: string | null;
+  updates: { inside: string; families: string; at: string }[];
+  staff: { id: string; name: string; status: 'safe' | 'help' | null; note: string; at: string | null }[];
+}
+export type SurveyGroup = 'students' | 'parents' | 'staff';
+export interface SurveyQuestion {
+  id: string;
+  type: 'scale' | 'choice' | 'text';
+  prompt: string;
+  choices?: string[];
+}
+export interface SurveyView {
+  id: string;
+  title: string;
+  intro: string;
+  audience: SurveyGroup[];
+  questions: SurveyQuestion[];
+  closesOn: string;
+  open: boolean;
+  shared: boolean;
+  answered: boolean;
+}
+export interface SurveyResults extends SurveyView {
+  groups: {
+    group: SurveyGroup;
+    asked: number;
+    answered: number;
+    /** Null until enough people in the group answered to keep them anonymous. */
+    questions: { id: string; counts: number[]; texts: string[] }[] | null;
+  }[];
+}
+export interface TrainingLesson {
+  id: string;
+  title: string;
+  minutes: number;
+  body: string;
+  checks: { q: string; choices: string[] }[];
+  own: boolean;
+  required: boolean;
+  dueOn: string | null;
+  doneAt: string | null;
+}
+export interface TimetableSlot {
+  classId: string;
+  className: string;
+  teacherId: string;
+  teacherName: string;
+  weekday: number;
+  starts: string;
+  ends: string;
+  room: string;
+}
+export interface BellPeriod {
+  name: string;
+  starts: string;
+  ends: string;
+}
+export interface Bookable {
+  id: string;
+  kind: 'room' | 'equipment';
+  name: string;
+  details: string;
+  quantity: number;
+  /** One entry per bell period on the chosen day. */
+  slots: { free: number; why: string; mine: { id: string; quantity: number } | null }[];
+}

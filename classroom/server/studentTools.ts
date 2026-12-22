@@ -19,7 +19,7 @@ const GROUPS: ReminderGroup[] = ['work', 'marks', 'class', 'messages', 'study', 
 const GROUP_OF: Record<string, ReminderGroup> = {
   assigned: 'work', due_soon: 'work', late: 'work', extended: 'work', excused: 'work', practice: 'work', step: 'work', project: 'work',
   graded: 'marks', report: 'marks', badge: 'marks',
-  post: 'class', note: 'class', event: 'class', class: 'class', announcement: 'class', office: 'class', feedback: 'class', form: 'class', interview: 'class',
+  post: 'class', note: 'class', event: 'class', class: 'class', announcement: 'class', survey: 'class', office: 'class', feedback: 'class', form: 'class', interview: 'class',
   message: 'messages', digest: 'marks', alert: 'work', lunch: 'class', invite: 'class',
   study: 'study', flashcards: 'study', reminder: 'study', challenge: 'study', group: 'study', peer: 'study', review: 'study', test_prep: 'study',
   club: 'clubs',

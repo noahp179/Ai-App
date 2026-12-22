@@ -421,6 +421,115 @@ const STEPS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    // Round 18: schools.
+    version: 23,
+    sql: `
+      CREATE TABLE emergencies (
+        id TEXT PRIMARY KEY,
+        school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        drill INTEGER NOT NULL DEFAULT 0,
+        inside TEXT NOT NULL,
+        -- What families read. Empty means they haven't been told.
+        families TEXT NOT NULL DEFAULT '',
+        started_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        all_clear TEXT NOT NULL DEFAULT ''
+      );
+      CREATE UNIQUE INDEX one_emergency ON emergencies(school_id) WHERE ended_at IS NULL;
+      CREATE TABLE emergency_updates (
+        id TEXT PRIMARY KEY,
+        emergency_id TEXT NOT NULL REFERENCES emergencies(id) ON DELETE CASCADE,
+        inside TEXT NOT NULL,
+        families TEXT NOT NULL,
+        at TEXT NOT NULL
+      );
+      CREATE TABLE emergency_checkins (
+        emergency_id TEXT NOT NULL REFERENCES emergencies(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        status TEXT NOT NULL CHECK (status IN ('safe', 'help')),
+        note TEXT NOT NULL DEFAULT '',
+        at TEXT NOT NULL,
+        PRIMARY KEY (emergency_id, user_id)
+      );
+      CREATE TABLE surveys (
+        id TEXT PRIMARY KEY,
+        school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+        author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        intro TEXT NOT NULL DEFAULT '',
+        audience TEXT NOT NULL,
+        questions TEXT NOT NULL,
+        closes_on TEXT NOT NULL,
+        shared INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      -- Who answered is kept apart from what they said.
+      CREATE TABLE survey_done (
+        survey_id TEXT NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (survey_id, user_id)
+      );
+      CREATE TABLE survey_answers (
+        id TEXT PRIMARY KEY,
+        survey_id TEXT NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
+        grp TEXT NOT NULL,
+        answers TEXT NOT NULL
+      );
+      -- The school's own training, next to the lessons that come with TeachAID.
+      CREATE TABLE training_lessons (
+        id TEXT PRIMARY KEY,
+        school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        minutes INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE training_required (
+        school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+        lesson_id TEXT NOT NULL,
+        due_on TEXT,
+        PRIMARY KEY (school_id, lesson_id)
+      );
+      CREATE TABLE training_done (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        lesson_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        minutes INTEGER NOT NULL,
+        done_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, lesson_id)
+      );
+      CREATE TABLE bell_periods (
+        school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+        ord INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        starts TEXT NOT NULL,
+        ends TEXT NOT NULL,
+        PRIMARY KEY (school_id, ord)
+      );
+      CREATE TABLE bookables (
+        id TEXT PRIMARY KEY,
+        school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('room', 'equipment')),
+        name TEXT NOT NULL,
+        details TEXT NOT NULL DEFAULT '',
+        quantity INTEGER NOT NULL DEFAULT 1
+      );
+      CREATE TABLE bookings (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL REFERENCES bookables(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        day TEXT NOT NULL,
+        starts TEXT NOT NULL,
+        ends TEXT NOT NULL,
+        quantity INTEGER NOT NULL DEFAULT 1,
+        why TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX bookings_day ON bookings(item_id, day);
+    `,
+  },
 ];
 
 export function migrateRound3(db: Db): void {
