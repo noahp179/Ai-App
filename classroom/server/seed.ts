@@ -1544,7 +1544,8 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   );
 
   // ---------- round 16: students ----------
-  const day = (n: number) => iso(NOW + n * D).slice(0, 10);
+  const zonedDay = (t: number) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/Toronto' });
+  const day = (n: number) => zonedDay(NOW + n * D);
   const atHour = (n: number, h: number, min = 0) => {
     // The next weekday n days out, at a Toronto afternoon hour.
     const d = new Date(NOW + n * D);
@@ -1600,6 +1601,42 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   hours(avaId, 'Riverdale Library', 'Read with younger kids on Saturdays', 20, 12.5, 'Joan Pires', 'confirmed');
   others.slice(0, 9).forEach((s, i) => hours(s.id, 'Riverdale Library', 'Shelved books and helped at the front desk', 30, 8 + i * 5, 'Joan Pires', i % 4 === 3 ? 'waiting' : 'confirmed'));
   for (const l of LITERACY.slice(0, 3)) db.run('INSERT INTO literacy_progress (user_id, lesson, passed_at) VALUES (?, ?, ?)', [avaId, l.id, iso(NOW - 6 * D)]);
+
+  // ---------- round 17: parents ----------
+  // A second child for Dana, in grade 11, and a second household for Ava.
+  const mateo = db.get<{ id: string }>("SELECT u.id FROM users u JOIN enrollments e ON e.student_id = u.id WHERE e.class_id = ? AND u.id NOT IN (SELECT student_id FROM parent_links) ORDER BY u.name LIMIT 1", [chem])!.id;
+  db.run("UPDATE users SET name = 'Theo Chen' WHERE id = ?", [mateo]);
+  db.run('INSERT INTO parent_links (parent_id, student_id, created_at) VALUES (?, ?, ?)', [parent, mateo, iso(NOW - 20 * D)]);
+  const second = randomUUID();
+  db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at, timezone) VALUES (?, ?, 'parent2@demo.teachaid', 'Alex Chen', 'parent', ?, ?, 'America/Toronto')", [second, school, hash, t0]);
+  db.run("INSERT INTO parent_links (parent_id, student_id, created_at, access, note) VALUES (?, ?, ?, 'view', 'Custody agreement on file, reviewed in September')", [second, avaId, iso(NOW - 18 * D)]);
+  for (const [kind, value] of [['average', 70], ['late', 2]] as const) db.run('INSERT INTO parent_alerts (id, parent_id, student_id, kind, value, created_at) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), parent, avaId, kind, value, iso(NOW - 10 * D)]);
+  ann(okafor, 'Moles unit test moved to Thursday', 'The Chemistry 11 test is now Thursday, after one more review class.', 'all', [], [chem], false, 6 * H, null);
+  db.run("INSERT INTO absence_reports (id, school_id, student_id, parent_id, from_on, back_on, reason, note, created_at) VALUES (?, ?, ?, ?, ?, ?, 'appointment', 'Orthodontist at 10', ?)", [randomUUID(), school, famParents[2]!.st.id, famParents[2]!.pid, zonedDay(NOW), day(1), iso(NOW - 3 * H)]);
+  db.run("UPDATE attendance SET status = 'excused' WHERE student_id = ? AND date = ? AND status = 'absent'", [famParents[2]!.st.id, zonedDay(NOW)]);
+  const schoolEvent = (title: string, body: string, at: string, place: string, grades: number[], cap: number | null, jobs: [string, number, number][], coming: number) => {
+    const id = randomUUID();
+    db.run('INSERT INTO school_events (id, school_id, author_id, title, body, starts_at, place, grades, capacity, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [id, school, teacher, title, body, at, place, JSON.stringify(grades), cap, iso(NOW - 3 * D)]);
+    famParents.slice(0, coming).forEach((f, i) => db.run('INSERT INTO event_replies (event_id, parent_id, people) VALUES (?, ?, ?)', [id, f.pid, 1 + (i % 3)]));
+    jobs.forEach(([t, needed, filled], i) => {
+      const job = randomUUID();
+      db.run('INSERT INTO event_jobs (id, event_id, ord, title, needed) VALUES (?, ?, ?, ?, ?)', [job, id, i, t, needed]);
+      famParents.slice(i * 3, i * 3 + filled).forEach((f) => db.run('INSERT INTO event_helpers (job_id, parent_id) VALUES (?, ?)', [job, f.pid]));
+    });
+  };
+  schoolEvent('Winter concert', 'The band, choir and drama club perform. Doors open at 6:30.', atHour(20, 19), 'Auditorium', [], 250, [['Set up chairs, 5 to 6 PM', 4, 2], ['Bake sale table', 3, 3], ['Tidy up after', 4, 1]], 9);
+  schoolEvent('Grade 10 course night', 'How to choose grade 11 courses, with time for questions.', atHour(28, 18), 'Library', [10], null, [], 5);
+  const lunch = (sid: string, cents: number, what: string, daysAgo: number) => db.run('INSERT INTO lunch_entries (id, student_id, cents, what, at) VALUES (?, ?, ?, ?, ?)', [randomUUID(), sid, cents, what, iso(NOW - daysAgo * D)]);
+  for (const s of [...bioStudents, { id: mateo }]) lunch(s.id, 4000, 'Top-up', 12);
+  for (const [sid, spent] of [[avaId, [650, 725, 550, 700, 625, 475]], [mateo, [550, 600]]] as [string, number[]][]) spent.forEach((c, i) => lunch(sid, -c, 'Lunch', 10 - i * 1.5));
+  const buses = ['Bus 14, Keele North', 'Bus 22, Lakeshore', 'Bus 31, Eglinton West'].map((name) => {
+    const id = randomUUID();
+    db.run('INSERT INTO buses (id, school_id, name) VALUES (?, ?, ?)', [id, school, name]);
+    return id;
+  });
+  const STOPS = ['Keele and Lawrence', 'Weston and Church', 'Jane and Wilson'];
+  bioStudents.forEach((s, i) => i % 4 !== 3 && s.id !== avaId && db.run('INSERT INTO bus_riders (student_id, bus_id, stop) VALUES (?, ?, ?)', [s.id, buses[i % 3]!, STOPS[i % 3]!]));
+  db.run('INSERT INTO bus_riders (student_id, bus_id, stop) VALUES (?, ?, ?)', [avaId, buses[0]!, STOPS[0]!]);
 
   // Demo accounts have used the app for a term already, so they skip onboarding.
   db.run('UPDATE users SET onboarding = ?', [JSON.stringify({ welcomed: true, dismissed: true })]);

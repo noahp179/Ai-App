@@ -15,12 +15,12 @@ const isTime = (s: unknown): s is string => typeof s === 'string' && /^([01]\d|2
 // ---------- reminders ----------
 export const LEADS = [72, 48, 24, 12, 3, 1];
 const GROUPS: ReminderGroup[] = ['work', 'marks', 'class', 'messages', 'study', 'clubs'];
-/** Which switch a notification belongs to. Anything not listed (safety, emergencies, absences) can't be turned off. */
+/** Which switch a notification belongs to. Anything not listed (safety, emergencies, absences, buses) can't be turned off. */
 const GROUP_OF: Record<string, ReminderGroup> = {
   assigned: 'work', due_soon: 'work', late: 'work', extended: 'work', excused: 'work', practice: 'work', step: 'work', project: 'work',
   graded: 'marks', report: 'marks', badge: 'marks',
   post: 'class', note: 'class', event: 'class', class: 'class', announcement: 'class', office: 'class', feedback: 'class', form: 'class', interview: 'class',
-  message: 'messages',
+  message: 'messages', digest: 'marks', alert: 'work', lunch: 'class', invite: 'class',
   study: 'study', flashcards: 'study', reminder: 'study', challenge: 'study', group: 'study', peer: 'study', review: 'study', test_prep: 'study',
   club: 'clubs',
 };

@@ -1,3 +1,4 @@
+import { ReportedAbsences } from './Family';
 import { useEffect, useState } from 'react';
 import type { CurriculumView, TodayPeriod } from '../../shared';
 import { api, go, useLoad } from '../api';
@@ -132,14 +133,14 @@ const LABEL: Record<Status, string> = { present: 'Present', absent: 'Absent', la
 /** Attendance in two taps: everyone starts present; tap a name to mark them away, then save. */
 export function AttendanceTab({ classId }: { classId: string }) {
   const [date, setDate] = useState<string | null>(null);
-  const { data, error, reload } = useLoad<{ date: string; period: { starts: string; ends: string; room: string } | null; taken: boolean; students: { id: string; name: string; status: Status | null; note: string }[] }>(
+  const { data, error, reload } = useLoad<{ date: string; period: { starts: string; ends: string; room: string } | null; taken: boolean; students: { id: string; name: string; status: Status | null; note: string; reported: string | null }[] }>(
     `/classes/${classId}/attendance${date ? `?date=${date}` : ''}`,
   );
   const [marks, setMarks] = useState<Record<string, Status>>({});
   const [saved, setSaved] = useState('');
   const a = useAction();
   useEffect(() => {
-    if (data) setMarks(Object.fromEntries(data.students.map((s) => [s.id, s.status ?? 'present'])));
+    if (data) setMarks(Object.fromEntries(data.students.map((s) => [s.id, s.status ?? (s.reported ? 'excused' : 'present')])));
   }, [data]);
   useEffect(() => setSaved(''), [date]);
   if (!data) return <Err msg={error} />;
@@ -163,7 +164,7 @@ export function AttendanceTab({ classId }: { classId: string }) {
           </span>
         </div>
       </div>
-      <p className="muted small">Everyone starts as present. Tap a student to change them: absent, late, excused, then back to present. Parents of absent students are told when you save, and so is the office.</p>
+      <p className="muted small">Everyone starts as present. Tap a student to change them: absent, late, excused, then back to present. Students whose family reported an absence start as excused. Parents of other absent students are told when you save, and so is the office.</p>
       <div className="attendance-grid">
         {data.students.map((s) => {
           const st = marks[s.id] ?? 'present';
@@ -171,6 +172,7 @@ export function AttendanceTab({ classId }: { classId: string }) {
             <button key={s.id} className={`att ${st}`} onClick={() => (setMarks({ ...marks, [s.id]: NEXT[st] }), setSaved(''))}>
               <span className="att-name">{s.name}</span>
               <span className="att-status">{LABEL[st]}</span>
+              {s.reported && <span className="att-reported">Family says: {s.reported.toLowerCase()}</span>}
             </button>
           );
         })}
@@ -455,6 +457,7 @@ export function SchoolAttendanceTab() {
           {fmtLong(data.date)} · {absent} absences · {data.classes.filter((k) => !k.taken).length} classes not taken yet
         </span>
       </div>
+      <ReportedAbsences date={data.date} />
       <table className="compact">
         <thead>
           <tr>

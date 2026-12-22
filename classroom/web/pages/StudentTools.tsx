@@ -23,7 +23,14 @@ const GROUPS: { id: ReminderGroup; label: string; hint: string }[] = [
 ];
 const leadText = (h: number) => (h >= 24 ? `${h / 24} day${h === 24 ? '' : 's'} before` : `${h} hour${h === 1 ? '' : 's'} before`);
 
-export function RemindersCard() {
+const PARENT_GROUPS: typeof GROUPS = [
+  { id: 'messages', label: 'Messages', hint: 'From teachers and the office' },
+  { id: 'class', label: 'School news', hint: 'Announcements, forms, events, lunch balance' },
+  { id: 'marks', label: 'Report cards and weekly summary', hint: 'When one is ready' },
+  { id: 'work', label: 'Alerts I set', hint: 'The ones on your Alerts page' },
+];
+
+export function RemindersCard({ parent }: { parent?: boolean }) {
   const { data, error, reload } = useLoad<{ prefs: ReminderPrefs; leads: number[] }>('/me/reminders');
   const a = useAction();
   if (!data) return <Err msg={error} />;
@@ -36,17 +43,19 @@ export function RemindersCard() {
   return (
     <section className="card reminders">
       <h3>Choose your reminders</h3>
-      <div className="field-label">Remind me about due dates</div>
-      <div className="pill-row">
-        {data.leads.map((l) => (
-          <label key={l} className={p.leads.includes(l) ? 'pill on' : 'pill'}>
-            <input type="checkbox" checked={p.leads.includes(l)} onChange={() => save({ leads: p.leads.includes(l) ? p.leads.filter((x) => x !== l) : [...p.leads, l] })} />
-            {leadText(l)}
-          </label>
-        ))}
-      </div>
+      {!parent && <div className="field-label">Remind me about due dates</div>}
+      {!parent && (
+        <div className="pill-row">
+          {data.leads.map((l) => (
+            <label key={l} className={p.leads.includes(l) ? 'pill on' : 'pill'}>
+              <input type="checkbox" checked={p.leads.includes(l)} onChange={() => save({ leads: p.leads.includes(l) ? p.leads.filter((x) => x !== l) : [...p.leads, l] })} />
+              {leadText(l)}
+            </label>
+          ))}
+        </div>
+      )}
       <div className="reminder-rows">
-        {GROUPS.map((g) => (
+        {(parent ? PARENT_GROUPS : GROUPS).map((g) => (
           <label key={g.id}>
             <span>
               <strong>{g.label}</strong>
@@ -72,7 +81,7 @@ export function RemindersCard() {
           </label>
         </div>
       )}
-      <p className="muted small">Safety messages always come through.</p>
+      <p className="muted small">{parent ? 'Each message comes once, and reading it anywhere marks it read everywhere. Absences, bus changes and emergencies always come through.' : 'Safety messages always come through.'}</p>
       <Err msg={a.error} />
     </section>
   );

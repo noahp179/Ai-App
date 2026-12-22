@@ -27,6 +27,12 @@ const ICON: Record<string, string> = {
   club: '🎭',
   volunteer: '🤝',
   feedback: '💡',
+  alert: '🔔',
+  absence: '🏠',
+  invite: '🎟️',
+  lunch: '🥪',
+  bus: '🚌',
+  announcement: '📣',
 };
 
 /** Unread count and the latest notification, kept live. Used by the sidebar and the toast. */
@@ -75,7 +81,7 @@ export function NotificationToast({ items }: { items: NotificationItem[] | undef
   );
 }
 
-export function NotificationsPage({ student }: { student?: boolean }) {
+export function NotificationsPage({ student, parent }: { student?: boolean; parent?: boolean }) {
   const { data, error, reload } = useNotifications();
   const [choosing, setChoosing] = useState(false);
   const readAll = async () => {
@@ -95,7 +101,7 @@ export function NotificationsPage({ student }: { student?: boolean }) {
           <p className="muted">{data ? (data.unread ? `${data.unread} unread` : 'You are all caught up.') : ''}</p>
         </div>
         <div className="row tight">
-          {student && (
+          {(student || parent) && (
             <button aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>
               Choose my reminders
             </button>
@@ -105,7 +111,7 @@ export function NotificationsPage({ student }: { student?: boolean }) {
           </button>
         </div>
       </div>
-      {choosing && <RemindersCard />}
+      {choosing && <RemindersCard parent={parent} />}
       <Err msg={error} />
       {data && data.items.length === 0 && <Empty>No notifications yet. New work, due dates and grades will show up here.</Empty>}
       {groups.map(

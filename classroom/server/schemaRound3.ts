@@ -315,6 +315,112 @@ const STEPS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    // Round 17: parents.
+    version: 22,
+    sql: `
+      -- What the school lets each guardian do: everything, look but not sign or report, or nothing.
+      ALTER TABLE parent_links ADD COLUMN access TEXT NOT NULL DEFAULT 'full' CHECK (access IN ('full', 'view', 'none'));
+      ALTER TABLE parent_links ADD COLUMN note TEXT NOT NULL DEFAULT '';
+      -- Everything a guardian can see goes through this view, so a blocked link shows nothing anywhere.
+      CREATE VIEW open_links AS SELECT * FROM parent_links WHERE access != 'none';
+      -- When set, a new guardian can't see anything until the office allows it.
+      ALTER TABLE users ADD COLUMN guardian_lock INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE users ADD COLUMN own_news_only INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE parent_alerts (
+        id TEXT PRIMARY KEY,
+        parent_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('average', 'mark', 'late')),
+        value INTEGER NOT NULL,
+        -- What already set it off, so each thing is told once until it recovers.
+        fired TEXT NOT NULL DEFAULT '[]',
+        checked_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE absence_reports (
+        id TEXT PRIMARY KEY,
+        school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        parent_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        from_on TEXT NOT NULL,
+        back_on TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        cancelled_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX absence_reports_day ON absence_reports(school_id, from_on, back_on);
+      CREATE TABLE school_events (
+        id TEXT PRIMARY KEY,
+        school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+        author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL DEFAULT '',
+        starts_at TEXT NOT NULL,
+        place TEXT NOT NULL DEFAULT '',
+        class_ids TEXT NOT NULL DEFAULT '[]',
+        grades TEXT NOT NULL DEFAULT '[]',
+        capacity INTEGER,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE event_replies (
+        event_id TEXT NOT NULL REFERENCES school_events(id) ON DELETE CASCADE,
+        parent_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        people INTEGER NOT NULL,
+        PRIMARY KEY (event_id, parent_id)
+      );
+      CREATE TABLE event_jobs (
+        id TEXT PRIMARY KEY,
+        event_id TEXT NOT NULL REFERENCES school_events(id) ON DELETE CASCADE,
+        ord INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        needed INTEGER NOT NULL
+      );
+      CREATE TABLE event_helpers (
+        job_id TEXT NOT NULL REFERENCES event_jobs(id) ON DELETE CASCADE,
+        parent_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (job_id, parent_id)
+      );
+      CREATE TABLE lunch_entries (
+        id TEXT PRIMARY KEY,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        cents INTEGER NOT NULL,
+        what TEXT NOT NULL,
+        at TEXT NOT NULL
+      );
+      CREATE INDEX lunch_student ON lunch_entries(student_id, at);
+      CREATE TABLE lunch_topups (
+        id TEXT PRIMARY KEY,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        parent_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        cents INTEGER NOT NULL,
+        provider TEXT NOT NULL,
+        ref TEXT NOT NULL DEFAULT '',
+        paid_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE buses (
+        id TEXT PRIMARY KEY,
+        school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+        name TEXT NOT NULL
+      );
+      CREATE TABLE bus_riders (
+        student_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        bus_id TEXT NOT NULL REFERENCES buses(id) ON DELETE CASCADE,
+        stop TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE bus_notices (
+        id TEXT PRIMARY KEY,
+        bus_id TEXT NOT NULL REFERENCES buses(id) ON DELETE CASCADE,
+        day TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('ontime', 'late', 'cancelled')),
+        minutes INTEGER NOT NULL DEFAULT 0,
+        note TEXT NOT NULL DEFAULT '',
+        at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export function migrateRound3(db: Db): void {

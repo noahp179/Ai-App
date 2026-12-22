@@ -71,6 +71,19 @@ export interface AppCtx {
   /** Adds things to everyone's calendar page and phone calendar link. */
   addCalendar: (items: (u: UserRow, from: string, to: string) => CalendarItem[]) => void;
 
+  /** Everything on one person's calendar. */
+  calendarOf: (u: UserRow, from: string, to: string) => CalendarItem[];
+
+  /** Announcements this person can see that haven't expired. */
+  announcementsFor: (u: UserRow) => { id: string; title: string; body: string; author_id: string; class_ids: string; grades: string; pinned: number; created_at: string }[];
+  /** Whether a student is in these classes or grades. Naming none means everyone. */
+  inTarget: (studentId: string, classIds: string[], grades: number[]) => boolean;
+  /** Throws when a teacher targets a class that isn't theirs. */
+  checkTargets: (u: UserRow, classIds: string[]) => void;
+  /** Opens a payment with the school's provider. Demo schools confirm inside the app and get no url. */
+  startPayment: (schoolId: string, p: { id: string; cents: number; name: string; back: string; cancel: string; origin: string }) => Promise<{ provider: 'demo' | 'stripe'; url: string; ref: string }>;
+  paymentDone: (schoolId: string, ref: string) => Promise<boolean>;
+
   parentsOf: (studentId: string) => string[];
   childrenOf: (parentId: string) => { id: string; name: string }[];
   childOf: (parentId: string, studentId: string) => { id: string; name: string };

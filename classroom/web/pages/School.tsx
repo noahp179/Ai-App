@@ -7,6 +7,7 @@ import { Badge, Empty, Err, Field, Tabs, pct, tone, useAction } from '../ui';
 import { MarksSettings } from './Marks';
 import { SchoolAttendanceTab } from './Daily';
 import { SchoolLibraryTab } from './AiLearning';
+import { SchoolFamiliesTab, SchoolLunchBusTab } from './Family';
 import { SchoolVolunteerTab } from './StudentTools';
 import { SchoolPassesTab } from './LiveClass';
 import { QualityTab } from './Tutoring';
@@ -23,7 +24,7 @@ interface School {
 
 export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; tab: string; extra?: string; meId: string }) {
   if (!isAdmin) return <SettingsPage />;
-  const t = ['overview', 'attendance', 'passes', 'volunteer', 'messages', 'ai-usage', 'ai-policy', 'ai-library', 'quality', 'sync', 'sign-in', 'settings'].includes(tab) ? tab : 'overview';
+  const t = ['overview', 'attendance', 'families', 'lunch-bus', 'passes', 'volunteer', 'messages', 'ai-usage', 'ai-policy', 'ai-library', 'quality', 'sync', 'sign-in', 'settings'].includes(tab) ? tab : 'overview';
   return (
     <div className="page">
       <h1>School</h1>
@@ -33,6 +34,8 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
         tabs={[
           { id: 'overview', label: 'Overview' },
           { id: 'attendance', label: 'Attendance' },
+          { id: 'families', label: 'Families' },
+          { id: 'lunch-bus', label: 'Cafeteria and buses' },
           { id: 'passes', label: 'Hall passes' },
           { id: 'volunteer', label: 'Volunteer hours' },
           { id: 'messages', label: 'Message log' },
@@ -47,6 +50,8 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
       />
       {t === 'overview' && <OverviewTab />}
       {t === 'attendance' && <SchoolAttendanceTab />}
+      {t === 'families' && <SchoolFamiliesTab />}
+      {t === 'lunch-bus' && <SchoolLunchBusTab />}
       {t === 'passes' && <SchoolPassesTab />}
       {t === 'volunteer' && <SchoolVolunteerTab isAdmin={isAdmin} />}
       {t === 'messages' && <MessagesPage threadId={extra} me={{ id: meId }} admin />}

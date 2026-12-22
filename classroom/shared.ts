@@ -963,3 +963,72 @@ export interface ClubDetail extends ClubView {
   posts: { id: string; author: string; body: string; at: string }[];
   roster: { id: string; name: string; status: 'in' | 'asked' }[];
 }
+
+// ---------- Round 17: parents ----------
+export type GuardianAccess = 'full' | 'view' | 'none';
+export interface ParentAlert {
+  id: string;
+  studentId: string;
+  studentName: string;
+  kind: 'average' | 'mark' | 'late';
+  value: number;
+}
+export interface AbsenceReport {
+  id: string;
+  studentId: string;
+  studentName: string;
+  fromOn: string;
+  /** The day they are back. */
+  backOn: string;
+  reason: string;
+  /** Only the office and the parent who wrote it. */
+  note: string;
+  mine: boolean;
+  createdAt: string;
+}
+export interface SchoolEvent {
+  id: string;
+  title: string;
+  body: string;
+  startsAt: string;
+  place: string;
+  author: string;
+  capacity: number | null;
+  coming: number;
+  /** Parents: how many people you said are coming, or null when you haven't answered. */
+  people: number | null;
+  jobs: { id: string; title: string; needed: number; filled: number; mine: boolean; names: string[] }[];
+  /** Staff only. */
+  replies: { name: string; people: number }[];
+  canEdit: boolean;
+}
+export interface BusStatus {
+  status: 'ontime' | 'late' | 'cancelled';
+  minutes: number;
+  note: string;
+  at: string | null;
+}
+export interface LunchBus {
+  studentId: string;
+  studentName: string;
+  balance: number;
+  entries: { what: string; cents: number; at: string }[];
+  bus: ({ name: string; stop: string } & BusStatus) | null;
+}
+export interface FamilyLink {
+  studentId: string;
+  studentName: string;
+  lock: boolean;
+  guardians: { id: string; name: string; email: string; access: GuardianAccess; note: string }[];
+}
+export interface NewsItem {
+  id: string;
+  title: string;
+  body: string;
+  author: string;
+  createdAt: string;
+  pinned: boolean;
+  read: boolean;
+  /** Whose it is about. Empty when it is for the whole school. */
+  children: { id: string; name: string }[];
+}

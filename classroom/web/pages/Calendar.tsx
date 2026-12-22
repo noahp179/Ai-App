@@ -20,8 +20,10 @@ function label(it: CalendarItem): string {
 }
 
 export function CalendarPage({ me }: { me: Me }) {
-  const staff = me.role !== 'student';
-  const classes = useLoad<ClassSummary[]>('/classes');
+  const parent = me.role === 'parent';
+  const staff = me.role !== 'student' && !parent;
+  // A parent's calendar is coloured and filtered by child, everyone else's by class.
+  const classes = useLoad<ClassSummary[]>(parent ? '/parent/kids' : '/classes');
   const [view, setView] = useState<'month' | 'agenda'>('month');
   const [cursor, setCursor] = useState(() => {
     const d = new Date();
@@ -63,12 +65,12 @@ export function CalendarPage({ me }: { me: Me }) {
     <div className="page wide-page">
       <div className="page-head">
         <div>
-          <h1>Calendar</h1>
-          <p className="muted">{staff ? 'Due dates, scheduled posts and class events across your classes.' : 'Everything due across your classes, plus tests and events.'}</p>
+          <h1>{parent ? 'Family calendar' : 'Calendar'}</h1>
+          <p className="muted">{parent ? 'Every child’s due dates, tests, events and interviews in one place.' : staff ? 'Due dates, scheduled posts and class events across your classes.' : 'Everything due across your classes, plus tests and events.'}</p>
         </div>
         <div className="row tight">
           <select className="auto" value={only} onChange={(e) => setOnly(e.target.value)}>
-            <option value="">All classes</option>
+            <option value="">{parent ? 'Everyone' : 'All classes'}</option>
             {(classes.data ?? []).map((k) => (
               <option key={k.id} value={k.id}>
                 {k.name}
