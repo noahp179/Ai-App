@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { NotificationItem } from '../../shared';
 import { ago, api, go, useEvents, useLoad } from '../api';
 import { Empty, Err } from '../ui';
+import { RemindersCard } from './StudentTools';
 
 type Notes = { items: NotificationItem[]; unread: number };
 
@@ -20,6 +21,12 @@ const ICON: Record<string, string> = {
   safety: '🚨',
   past_due: '⚠️',
   scheduled: '🗓️',
+  step: '🪜',
+  project: '🧩',
+  office: '🕒',
+  club: '🎭',
+  volunteer: '🤝',
+  feedback: '💡',
 };
 
 /** Unread count and the latest notification, kept live. Used by the sidebar and the toast. */
@@ -44,7 +51,7 @@ export function NotificationToast({ items }: { items: NotificationItem[] | undef
       seen.current = new Set(items.map((n) => `${n.id}:${n.createdAt}`));
       return;
     }
-    const fresh = items.find((n) => !n.read && !seen.current!.has(`${n.id}:${n.createdAt}`));
+    const fresh = items.find((n) => !n.read && !n.silent && !seen.current!.has(`${n.id}:${n.createdAt}`));
     for (const n of items) seen.current.add(`${n.id}:${n.createdAt}`);
     if (fresh) setToast(fresh);
   }, [items]);
@@ -68,8 +75,9 @@ export function NotificationToast({ items }: { items: NotificationItem[] | undef
   );
 }
 
-export function NotificationsPage() {
+export function NotificationsPage({ student }: { student?: boolean }) {
   const { data, error, reload } = useNotifications();
+  const [choosing, setChoosing] = useState(false);
   const readAll = async () => {
     await api('POST', '/notifications/read', {});
     reload();
@@ -86,10 +94,18 @@ export function NotificationsPage() {
           <h1>Notifications</h1>
           <p className="muted">{data ? (data.unread ? `${data.unread} unread` : 'You are all caught up.') : ''}</p>
         </div>
-        <button disabled={!data?.unread} onClick={readAll}>
-          Mark all as read
-        </button>
+        <div className="row tight">
+          {student && (
+            <button aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>
+              Choose my reminders
+            </button>
+          )}
+          <button disabled={!data?.unread} onClick={readAll}>
+            Mark all as read
+          </button>
+        </div>
       </div>
+      {choosing && <RemindersCard />}
       <Err msg={error} />
       {data && data.items.length === 0 && <Empty>No notifications yet. New work, due dates and grades will show up here.</Empty>}
       {groups.map(

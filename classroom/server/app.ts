@@ -63,6 +63,8 @@ import type { AppCtx, Cell } from './context';
 import { registerLiveClass } from './liveClass';
 import { cleanResubmit, parseResubmit, registerRevise, reviseUntil } from './revise';
 import { registerSources } from './sources';
+import { leadFor, LEADS, registerStudentTools } from './studentTools';
+import { registerTogether } from './together';
 import { demoPartner, inCharacter, registerTutorModes, scenarioPrompt } from './tutorModes';
 import { registerTeacherTime } from './teacherTime';
 import { draw, fewerChoices, instantiate, seeded } from '../variants';
@@ -117,7 +119,7 @@ type RosterRowOut = { line: number; name: string; email: string; group: string; 
 const reqCtx = new AsyncLocalStorage<{ userId: string | null }>();
 /** The only API paths a parent account can use. */
 /** Uploads of whole files. Everything else is small. */
-const FILE_ROUTES = /^\/api\/(classes\/[^/]+\/sources|lessons\/[^/]+\/files|school\/library-files)$/;
+const FILE_ROUTES = /^\/api\/(classes\/[^/]+\/sources|lessons\/[^/]+\/files|project-groups\/[^/]+\/files|school\/library-files)$/;
 const PARENT_OK =
   /^\/api\/(me|me\/timezone|logout|notifications(\/.*)?|parent\/.*|report-cards\/[^/]+\/[^/]+|messages(\/.*)?|students\/[^/]+\/portfolio|interviews\/slots\/[^/]+\/(book|cancel)|forms\/[^/]+\/(respond|pay)|payments\/[^/]+(\/demo-confirm)?|announcements|school\/ai-policy|onboarding(\/(welcome|mark|visit|dismiss|restart|quiz))?)$/;
 
@@ -141,17 +143,20 @@ export function createClassroomServer(opts: ClassroomOptions) {
    * key is updated in place (a digest such as "3 students turned in X") instead of adding another.
    */
   const notify = (userId: string, n: { kind: string; title: string; body?: string; link?: string; key?: string }) => {
+    const how = studentTools.delivery(userId, n.kind);
+    if (how === 'off') return;
+    const silent = how === 'list' ? 1 : 0;
     const t = now(opts);
     if (n.key) {
       const ex = db.get<{ id: string; read_at: string | null }>('SELECT id, read_at FROM notifications WHERE user_id = ? AND dedupe_key = ?', [userId, n.key]);
       if (ex) {
-        db.run('UPDATE notifications SET title = ?, body = ?, link = ?, created_at = ?, read_at = NULL WHERE id = ?', [n.title, n.body ?? '', n.link ?? '', t, ex.id]);
+        db.run('UPDATE notifications SET title = ?, body = ?, link = ?, created_at = ?, read_at = NULL, silent = ? WHERE id = ?', [n.title, n.body ?? '', n.link ?? '', t, silent, ex.id]);
         publish(userId, 'notification', { id: ex.id });
         return;
       }
     }
     const id = randomUUID();
-    db.run('INSERT INTO notifications (id, user_id, kind, title, body, link, dedupe_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [id, userId, n.kind, n.title, n.body ?? '', n.link ?? '', n.key ?? null, t]);
+    db.run('INSERT INTO notifications (id, user_id, kind, title, body, link, dedupe_key, created_at, silent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [id, userId, n.kind, n.title, n.body ?? '', n.link ?? '', n.key ?? null, t, silent]);
     publish(userId, 'notification', { id });
   };
   /** Like notify, but only once per key ever (reminders that must not repeat after being read). */
@@ -1905,11 +1910,11 @@ export function createClassroomServer(opts: ClassroomOptions) {
   route('GET', '/notifications', (c) => {
     const u = requireUser(c);
     const items = db
-      .all<{ id: string; kind: string; title: string; body: string; link: string; created_at: string; read_at: string | null }>(
+      .all<{ id: string; kind: string; title: string; body: string; link: string; created_at: string; read_at: string | null; silent: number }>(
         'SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 60',
         [u.id],
       )
-      .map((n): NotificationItem => ({ id: n.id, kind: n.kind, title: n.title, body: n.body, link: n.link, createdAt: n.created_at, read: !!n.read_at }));
+      .map((n): NotificationItem => ({ id: n.id, kind: n.kind, title: n.title, body: n.body, link: n.link, createdAt: n.created_at, read: !!n.read_at, silent: !!n.silent }));
     const unread = Number(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL', [u.id])?.n ?? 0);
     return { items, unread };
   });
@@ -1930,7 +1935,9 @@ export function createClassroomServer(opts: ClassroomOptions) {
     return new Date(v).toISOString();
   };
   /** Everything on a user's calendar between two ISO times: due dates, scheduled posts (teachers) and class events. */
-  const calendarItems = (u: UserRow, from: string, to: string): CalendarItem[] => {
+  const calendarExtras: ((u: UserRow, from: string, to: string) => CalendarItem[])[] = [];
+  const calendarItems = (u: UserRow, from: string, to: string): CalendarItem[] => [...classCalendar(u, from, to), ...calendarExtras.flatMap((f) => f(u, from, to))].sort((a, b) => a.at.localeCompare(b.at));
+  const classCalendar = (u: UserRow, from: string, to: string): CalendarItem[] => {
     const out: CalendarItem[] = [];
     const classIds =
       u.role === 'student'
@@ -1988,7 +1995,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       [...classIds, from, to],
     ))
       out.push({ id: `event:${e.id}`, type: 'event', title: e.title as string, classId: e.class_id as string, className: e.class_name as string, at: e.starts_at as string, allDay: !!e.all_day, kind: e.kind as string, link: `class/${e.class_id}`, status: (e.notes as string) ?? '' });
-    return out.sort((a, b) => a.at.localeCompare(b.at));
+    return out;
   };
   route('GET', '/calendar', (c) => {
     const u = requireUser(c);
@@ -2158,7 +2165,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const items = calendarItems(u, new Date(t - 60 * 864e5).toISOString(), new Date(t + 365 * 864e5).toISOString());
     const feed: FeedItem[] = items.map((it) => ({
       uid: `${it.id.replace(':', '-')}-${u.id}`,
-      title: it.type === 'due' ? `Due: ${it.title} (${it.className})` : it.type === 'post' ? `Posts: ${it.title} (${it.className})` : `${it.title} (${it.className})`,
+      title: it.type === 'due' ? `Due: ${it.title} (${it.className})` : it.type === 'post' ? `Posts: ${it.title} (${it.className})` : it.className ? `${it.title} (${it.className})` : it.title,
       description: [it.status, `${origin}/#/${it.link}`].filter(Boolean).join('\n'),
       at: it.at,
       allDay: it.allDay,
@@ -2178,7 +2185,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       notify(k.teacher_id, { kind: 'scheduled', title: `Posted on schedule: ${a.title}`, body: `${k.name}. ${dueText(a.due_at, k.teacher_id)}`, link: `assignment/${a.id}` });
       log(`scheduled post ${a.id}`);
     }
-    const soon = new Date(t + 24 * 3600_000).toISOString();
+    const soon = new Date(t + Math.max(...LEADS) * 3600_000).toISOString();
     for (const r of db.all<Row>(
       `SELECT t.student_id, a.id, a.title, k.name AS class_name, COALESCE(t.due_override, a.due_at) AS due
        FROM assignment_targets t JOIN assignments a ON a.id = t.assignment_id JOIN classes k ON k.id = a.class_id
@@ -2186,8 +2193,11 @@ export function createClassroomServer(opts: ClassroomOptions) {
        WHERE a.status = 'published' AND t.excused = 0 AND s.submitted_at IS NULL AND COALESCE(s.revising, 0) = 0 AND COALESCE(t.due_override, a.due_at) > ? AND COALESCE(t.due_override, a.due_at) <= ?`,
       [nowIso, soon],
     )) {
-      const hours = Math.max(1, Math.round((Date.parse(r.due as string) - t) / 3600_000));
-      notifyOnce(r.student_id as string, { kind: 'due_soon', title: `Due in ${hours} hour${hours === 1 ? '' : 's'}: ${r.title}`, body: `${r.class_name}. ${dueText(r.due as string, r.student_id as string)}`, link: `assignment/${r.id}`, key: `due_soon:${r.id}:${(r.due as string).slice(0, 16)}` });
+      const left = (Date.parse(r.due as string) - t) / 3600_000;
+      const lead = leadFor(studentTools.leadsOf(r.student_id as string), left);
+      if (!lead) continue;
+      const hours = Math.max(1, Math.round(left));
+      notifyOnce(r.student_id as string, { kind: 'due_soon', title: `Due in ${hours > 36 ? `${Math.round(hours / 24)} days` : `${hours} hour${hours === 1 ? '' : 's'}`}: ${r.title}`, body: `${r.class_name}. ${dueText(r.due as string, r.student_id as string)}`, link: `assignment/${r.id}`, key: `due_soon:${r.id}:${(r.due as string).slice(0, 16)}${lead === 24 ? '' : `:${lead}`}` });
     }
     const since = new Date(t - 3 * 864e5).toISOString();
     for (const a of db.all<AssignmentRow>("SELECT * FROM assignments WHERE status = 'published' AND due_at IS NOT NULL AND due_at <= ? AND due_at > ?", [nowIso, since])) {
@@ -6764,6 +6774,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     misconceptionsFor,
     openQuestionsFor,
     classNotes,
+    addCalendar: (f) => calendarExtras.push(f),
     parentsOf,
     childrenOf,
     childOf,
@@ -6777,9 +6788,12 @@ export function createClassroomServer(opts: ClassroomOptions) {
   const sources = registerSources(ctx);
   const tutorModes = registerTutorModes(ctx);
   const revise = registerRevise(ctx);
+  const studentTools = registerStudentTools(ctx);
+  registerTogether(ctx);
   const tickModules = () => {
     teacherTime.tick();
     revise.tick();
+    studentTools.tick();
   };
 
   const server = http.createServer(async (req, res) => {

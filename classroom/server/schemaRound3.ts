@@ -156,6 +156,165 @@ const STEPS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    // Round 16: students.
+    version: 21,
+    sql: `
+      -- Reminder choices: {"leads", "how", "quiet"}. A silent notification is listed but never pops up.
+      ALTER TABLE users ADD COLUMN reminders TEXT NOT NULL DEFAULT '';
+      ALTER TABLE notifications ADD COLUMN silent INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE work_steps (
+        id TEXT PRIMARY KEY,
+        assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        ord INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        due_on TEXT NOT NULL,
+        done_at TEXT
+      );
+      CREATE INDEX work_steps_student ON work_steps(student_id, due_on);
+      -- Who answered is kept apart from what was said, so answers can't be traced.
+      CREATE TABLE feedback_requests (
+        id TEXT PRIMARY KEY,
+        class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        closed INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE feedback_done (
+        request_id TEXT NOT NULL REFERENCES feedback_requests(id) ON DELETE CASCADE,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (request_id, student_id)
+      );
+      CREATE TABLE feedback_answers (
+        id TEXT PRIMARY KEY,
+        request_id TEXT NOT NULL REFERENCES feedback_requests(id) ON DELETE CASCADE,
+        rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 4),
+        helped TEXT NOT NULL DEFAULT '',
+        unclear TEXT NOT NULL DEFAULT ''
+      );
+      ALTER TABLE schools ADD COLUMN volunteer_goal INTEGER NOT NULL DEFAULT 40;
+      CREATE TABLE volunteer_hours (
+        id TEXT PRIMARY KEY,
+        school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        place TEXT NOT NULL,
+        activity TEXT NOT NULL,
+        done_on TEXT NOT NULL,
+        hours REAL NOT NULL,
+        supervisor TEXT NOT NULL,
+        email TEXT NOT NULL,
+        token TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'confirmed', 'declined')),
+        answered_by TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        answered_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX volunteer_student ON volunteer_hours(student_id);
+      CREATE TABLE literacy_progress (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        lesson TEXT NOT NULL,
+        passed_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, lesson)
+      );
+      CREATE TABLE projects (
+        id TEXT PRIMARY KEY,
+        class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        brief TEXT NOT NULL DEFAULT '',
+        due_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE project_groups (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name TEXT NOT NULL
+      );
+      CREATE TABLE project_members (
+        group_id TEXT NOT NULL REFERENCES project_groups(id) ON DELETE CASCADE,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (group_id, student_id)
+      );
+      CREATE TABLE project_tasks (
+        id TEXT PRIMARY KEY,
+        group_id TEXT NOT NULL REFERENCES project_groups(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        owner_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'doing', 'done')),
+        due_on TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE project_files (
+        id TEXT PRIMARY KEY,
+        group_id TEXT NOT NULL REFERENCES project_groups(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        url TEXT NOT NULL,
+        added_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE project_messages (
+        id TEXT PRIMARY KEY,
+        group_id TEXT NOT NULL REFERENCES project_groups(id) ON DELETE CASCADE,
+        author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      -- The record of who did what. Nothing in the app edits or removes a line.
+      CREATE TABLE project_log (
+        id TEXT PRIMARY KEY,
+        group_id TEXT NOT NULL REFERENCES project_groups(id) ON DELETE CASCADE,
+        user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        kind TEXT NOT NULL,
+        text TEXT NOT NULL,
+        at TEXT NOT NULL
+      );
+      CREATE INDEX project_log_group ON project_log(group_id, at);
+      CREATE TABLE office_slots (
+        id TEXT PRIMARY KEY,
+        teacher_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        starts_at TEXT NOT NULL,
+        minutes INTEGER NOT NULL,
+        place TEXT NOT NULL DEFAULT '',
+        student_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        topic TEXT NOT NULL DEFAULT '',
+        UNIQUE (teacher_id, starts_at)
+      );
+      CREATE INDEX office_slots_student ON office_slots(student_id);
+      CREATE TABLE clubs (
+        id TEXT PRIMARY KEY,
+        school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('club', 'team')),
+        name TEXT NOT NULL,
+        about TEXT NOT NULL DEFAULT '',
+        lead_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        ask_first INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE club_members (
+        club_id TEXT NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        status TEXT NOT NULL CHECK (status IN ('in', 'asked')),
+        joined_at TEXT NOT NULL,
+        PRIMARY KEY (club_id, student_id)
+      );
+      CREATE TABLE club_events (
+        id TEXT PRIMARY KEY,
+        club_id TEXT NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        starts_at TEXT NOT NULL,
+        place TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX club_events_when ON club_events(club_id, starts_at);
+      CREATE TABLE club_posts (
+        id TEXT PRIMARY KEY,
+        club_id TEXT NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+        author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export function migrateRound3(db: Db): void {

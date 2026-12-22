@@ -13,6 +13,7 @@ import { ORAL_DONE, ORAL_INTRO, planOral, rateOral, scoreExplanation } from './t
 import { SAMPLE_COURSES, seededRandom } from './learning';
 import { cardsFromNotes, pairReviewers } from './growth';
 import { zonedToUtc } from './study';
+import { LITERACY } from '../literacy';
 import { thinkingKey } from '../shared';
 
 const zonedToUtcSeed = (local: string) => zonedToUtc(local, 'America/Toronto');
@@ -1541,6 +1542,64 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   SCENARIO_STARTERS.slice(0, 3).forEach((s, i) =>
     db.run('INSERT INTO scenarios (id, class_id, kind, title, character, brief, points, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [randomUUID(), bio, s.kind, s.title, s.character, s.brief, JSON.stringify(s.points), teacher, iso(NOW - 5 * D + i)]),
   );
+
+  // ---------- round 16: students ----------
+  const day = (n: number) => iso(NOW + n * D).slice(0, 10);
+  const atHour = (n: number, h: number, min = 0) => {
+    // The next weekday n days out, at a Toronto afternoon hour.
+    const d = new Date(NOW + n * D);
+    while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() + 1);
+    return zonedToUtc(`${d.toISOString().slice(0, 10)}T${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`, 'America/Toronto');
+  };
+  const avaId = bioStudents.find((s) => s.name === 'Ava Chen')!.id;
+  const club = (kind: 'club' | 'team', name: string, about: string, ask: boolean, members: number, meeting: string, place: string, hour: number, first: number, news: string) => {
+    const id = randomUUID();
+    db.run('INSERT INTO clubs (id, school_id, kind, name, about, lead_id, ask_first, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [id, school, kind, name, about, teacher, ask ? 1 : 0, iso(NOW - 60 * D)]);
+    bioStudents.filter((s) => s.id !== avaId).slice(0, members).forEach((s, i) => db.run('INSERT INTO club_members (club_id, student_id, status, joined_at) VALUES (?, ?, ?, ?)', [id, s.id, ask && i === 0 ? 'asked' : 'in', iso(NOW - 40 * D)]));
+    for (let w = 0; w < 6; w++) db.run('INSERT INTO club_events (id, club_id, title, starts_at, place) VALUES (?, ?, ?, ?, ?)', [randomUUID(), id, meeting, atHour(first + w * 7, hour, 30), place]);
+    db.run('INSERT INTO club_posts (id, club_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)', [randomUUID(), id, teacher, news, iso(NOW - 2 * D)]);
+  };
+  club('club', 'Robotics club', 'Build and program robots for the spring competition. No experience needed.', false, 9, 'Build night', 'Room 118', 15, 2, 'The new motors are here. Bring your laptop on build night.');
+  club('team', 'Cross-country team', 'Training twice a week, three meets each season.', true, 7, 'Practice', 'Front doors', 15, 1, 'Meet at the front doors. We run rain or shine.');
+  club('club', 'Environment club', 'School garden, waste audits and the Earth Week fair.', false, 5, 'Lunch meeting', 'Room 204', 12, 3, 'Seed order goes in on Friday. Tell me what you want to grow.');
+  for (let i = 0; i < 6; i++) db.run('INSERT INTO office_slots (id, teacher_id, starts_at, minutes, place) VALUES (?, ?, ?, 10, ?)', [randomUUID(), teacher, atHour(2, 15, i * 10), 'Room 204']);
+  db.run("UPDATE office_slots SET student_id = ?, topic = 'My lab graph' WHERE teacher_id = ? AND starts_at = ?", [bioStudents[4]!.id, teacher, atHour(2, 15, 10)]);
+  const project = randomUUID();
+  db.run('INSERT INTO projects (id, class_id, title, brief, due_at, created_at) VALUES (?, ?, ?, ?, ?, ?)', [project, bio, 'Local ecosystem field guide', 'Pick one place near the school. Make a guide to five living things there and how they depend on each other.', iso(NOW + 12 * D), iso(NOW - 4 * D)]);
+  const others = bioStudents.filter((s) => s.id !== avaId);
+  [[bioStudents.find((s) => s.id === avaId)!, ...others.slice(0, 3)], others.slice(3, 7), others.slice(7, 11), others.slice(11, 15)].filter((g) => g.length).forEach((g, gi) => {
+    const gid = randomUUID();
+    db.run('INSERT INTO project_groups (id, project_id, name) VALUES (?, ?, ?)', [gid, project, `Group ${gi + 1}`]);
+    for (const s of g) db.run('INSERT INTO project_members (group_id, student_id) VALUES (?, ?)', [gid, s.id]);
+    const logLine = (who: string, kind: string, text: string, ago: number) => db.run('INSERT INTO project_log (id, group_id, user_id, kind, text, at) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), gid, who, kind, text, iso(NOW - ago * D)]);
+    ([['Choose the place', 'done', 0], ['Take photos of five living things', gi % 2 ? 'todo' : 'done', 1], ['Draw the food web', 'doing', 0], ['Write the introduction', 'todo', 2]] as [string, string, number][]).forEach(([title, status, o], i) => {
+      const who = g[o % g.length]!.id;
+      db.run('INSERT INTO project_tasks (id, group_id, title, owner_id, status, due_on, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [randomUUID(), gid, title, who, status, day(3 + i * 2), iso(NOW - 4 * D + i)]);
+      logLine(g[0]!.id, 'task', `added “${title}”`, 4);
+      if (status === 'done') logLine(who, 'done', `finished “${title}”`, 2 - i * 0.5);
+      if (status === 'doing') logLine(who, 'move', `started “${title}”`, 1);
+    });
+    ([[1, 'I got a great photo of the red-tailed hawk.'], [0, 'Nice! Can you put it in the shared files?']] as [number, string][]).forEach(([o, body], i) => db.run('INSERT INTO project_messages (id, group_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)', [randomUUID(), gid, g[o % g.length]!.id, body, iso(NOW - D + i * 60_000)]));
+    db.run('INSERT INTO project_files (id, group_id, name, url, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), gid, 'Field notes', 'https://docs.google.com/document/d/example', g[0]!.id, iso(NOW - 2 * D)]);
+    logLine(g[0]!.id, 'file', 'added the file “Field notes”', 2);
+  });
+  const fb = (title: string, daysAgo: number, answers: [number, string, string][]) => {
+    const id = randomUUID();
+    db.run('INSERT INTO feedback_requests (id, class_id, title, created_at) VALUES (?, ?, ?, ?)', [id, bio, title, iso(NOW - daysAgo * D)]);
+    answers.forEach(([r, h, u], i) => {
+      db.run('INSERT INTO feedback_done (request_id, student_id) VALUES (?, ?)', [id, others[i]!.id]);
+      db.run('INSERT INTO feedback_answers (id, request_id, rating, helped, unclear) VALUES (?, ?, ?, ?, ?)', [randomUUID(), id, r, h, u]);
+    });
+  };
+  fb('Leaf disk lab', 1, [[4, 'Doing it ourselves', ''], [3, 'The video before the lab', 'Why the disks sink at first'], [3, '', ''], [2, 'Working in pairs', 'How to draw the graph'], [4, 'Counting out loud together', ''], [3, '', 'What the control was for'], [1, '', 'I missed the first part and felt lost'], [3, 'The worked example', '']]);
+  const hours = (sid: string, place: string, activity: string, ago: number, h: number, boss: string, status: string) =>
+    db.run('INSERT INTO volunteer_hours (id, school_id, student_id, place, activity, done_on, hours, supervisor, email, token, status, answered_by, answered_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+      randomUUID(), school, sid, place, activity, day(-ago), h, boss, `${boss.split(' ')[0]!.toLowerCase()}@example.org`, randomUUID().replace(/-/g, ''), status, status === 'waiting' ? '' : boss, status === 'waiting' ? null : iso(NOW - (ago - 1) * D), iso(NOW - ago * D),
+    ]);
+  hours(avaId, 'Eastside Food Bank', 'Sorted donations and packed hampers', 40, 6, 'Marcus Bell', 'confirmed');
+  hours(avaId, 'Riverdale Library', 'Read with younger kids on Saturdays', 20, 12.5, 'Joan Pires', 'confirmed');
+  others.slice(0, 9).forEach((s, i) => hours(s.id, 'Riverdale Library', 'Shelved books and helped at the front desk', 30, 8 + i * 5, 'Joan Pires', i % 4 === 3 ? 'waiting' : 'confirmed'));
+  for (const l of LITERACY.slice(0, 3)) db.run('INSERT INTO literacy_progress (user_id, lesson, passed_at) VALUES (?, ?, ?)', [avaId, l.id, iso(NOW - 6 * D)]);
 
   // Demo accounts have used the app for a term already, so they skip onboarding.
   db.run('UPDATE users SET onboarding = ?', [JSON.stringify({ welcomed: true, dismissed: true })]);

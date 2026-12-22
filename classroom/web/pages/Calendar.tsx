@@ -13,6 +13,7 @@ const STATUS_TONE: Record<string, 'good' | 'warn' | 'bad' | 'info' | 'plain'> = 
 const STATUS_LABEL: Record<string, string> = { graded: 'Graded', submitted: 'Turned in', missing: 'Missing', started: 'In progress', assigned: 'To do', excused: 'Excused', scheduled: 'Scheduled' };
 
 function label(it: CalendarItem): string {
+  if (it.type === 'step') return `Step: ${it.title}`;
   if (it.type === 'post') return `Posts: ${it.title}`;
   if (it.type === 'event') return it.kind === 'test' ? `Test: ${it.title}` : it.kind === 'no_school' ? `No school: ${it.title}` : it.title;
   return it.title;
@@ -39,7 +40,7 @@ export function CalendarPage({ me }: { me: Me }) {
   const [from, to] = view === 'month' ? [gridStart, gridEnd] : [agendaFrom, agendaTo];
   const cal = useLoad<CalendarItem[]>(`/calendar?from=${from.toISOString()}&to=${to.toISOString()}`);
   useEvents((ev) => (ev === 'assigned' || ev === 'graded' || ev === 'notification') && cal.reload());
-  const color = (classId: string) => COLORS[Math.max(0, (classes.data ?? []).findIndex((k) => k.id === classId)) % COLORS.length];
+  const color = (classId: string) => !classId ? '#5f6b85' : COLORS[Math.max(0, (classes.data ?? []).findIndex((k) => k.id === classId)) % COLORS.length];
   // A school-wide no-school day is entered once per class: show it once.
   const seen = new Set<string>();
   const items = (cal.data ?? []).filter((it) => {
@@ -127,9 +128,9 @@ export function CalendarPage({ me }: { me: Me }) {
                     <a
                       key={it.id}
                       href={`#/${it.link}`}
-                      className={`chip ${it.type}${it.kind === 'no_school' ? ' no-school' : ''}${it.status === 'missing' ? ' missing' : ''}${it.status === 'graded' || it.status === 'submitted' ? ' done' : ''}`}
+                      className={`chip ${it.type}${it.kind === 'no_school' ? ' no-school' : ''}${it.status === 'missing' ? ' missing' : ''}${it.status === 'graded' || it.status === 'submitted' || it.status === 'done' ? ' done' : ''}`}
                       style={{ ['--c' as string]: color(it.classId) }}
-                      title={`${it.className} · ${label(it)}${it.allDay ? '' : ` · ${time(it.at)}`}${it.status ? ` · ${STATUS_LABEL[it.status] ?? it.status}` : ''}`}
+                      title={`${it.className ? `${it.className} · ` : ''}${label(it)}${it.allDay ? '' : ` · ${time(it.at)}`}${it.status ? ` · ${STATUS_LABEL[it.status] ?? it.status}` : ''}`}
                     >
                       {label(it)}
                     </a>
@@ -159,7 +160,7 @@ export function CalendarPage({ me }: { me: Me }) {
                         <strong>{label(it)}</strong>
                         <span className="muted small">
                           {it.className}
-                          {it.allDay ? '' : ` · ${it.type === 'due' ? 'due ' : ''}${time(it.at)}`}
+                          {it.allDay ? '' : `${it.className ? ' · ' : ''}${it.type === 'due' ? 'due ' : ''}${time(it.at)}`}
                         </span>
                       </span>
                       {it.type === 'due' && it.status && <Badge tone={STATUS_TONE[it.status] ?? 'plain'}>{STATUS_LABEL[it.status] ?? it.status}</Badge>}

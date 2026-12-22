@@ -394,11 +394,13 @@ export interface NotificationItem {
   link: string;
   createdAt: string;
   read: boolean;
+  /** Listed, but never pops up: the reader chose that, or it came in their quiet hours. */
+  silent: boolean;
 }
 
 export interface CalendarItem {
   id: string;
-  type: 'due' | 'post' | 'event';
+  type: 'due' | 'post' | 'event' | 'step' | 'meeting';
   title: string;
   classId: string;
   className: string;
@@ -871,4 +873,93 @@ export interface WorkVersion {
   answers: Record<string, string>;
   earned: Record<string, number>;
   comment: string;
+}
+
+// ---------- Round 16: students ----------
+export type ReminderGroup = 'work' | 'marks' | 'class' | 'messages' | 'study' | 'clubs';
+export type ReminderHow = 'popup' | 'list' | 'off';
+export interface ReminderPrefs {
+  /** Hours before a due date to remind, such as [24, 3]. */
+  leads: number[];
+  how: Record<ReminderGroup, ReminderHow>;
+  quiet: QuietHours;
+}
+export interface WorkStep {
+  id: string;
+  title: string;
+  dueOn: string;
+  done: boolean;
+}
+export interface FeedbackRequest {
+  id: string;
+  title: string;
+  closed: boolean;
+  createdAt: string;
+  answered: number;
+  /** Staff only, and only once enough students answered to keep it anonymous. */
+  results: { counts: number[]; helped: string[]; unclear: string[] } | null;
+  mine: boolean;
+}
+export interface VolunteerEntry {
+  id: string;
+  place: string;
+  activity: string;
+  doneOn: string;
+  hours: number;
+  supervisor: string;
+  email: string;
+  status: 'waiting' | 'confirmed' | 'declined';
+  answeredBy: string;
+  note: string;
+  /** The link for the supervisor. Only the student sees it, and only while waiting. */
+  token: string | null;
+}
+export interface ProjectSummary {
+  id: string;
+  title: string;
+  brief: string;
+  dueAt: string | null;
+  groups: { id: string; name: string; members: { id: string; name: string }[]; done: number; total: number }[];
+}
+export interface ProjectGroupView {
+  id: string;
+  name: string;
+  classId: string;
+  project: { id: string; title: string; brief: string; dueAt: string | null };
+  tasks: { id: string; title: string; ownerId: string | null; ownerName: string; status: 'todo' | 'doing' | 'done'; dueOn: string | null }[];
+  files: { id: string; name: string; url: string; addedBy: string; at: string }[];
+  messages: { id: string; authorId: string; author: string; body: string; at: string }[];
+  log: { who: string; text: string; at: string }[];
+  members: { id: string; name: string; done: number; files: number; messages: number; lastAt: string | null }[];
+}
+export interface OfficeSlot {
+  id: string;
+  teacherId: string;
+  teacherName: string;
+  startsAt: string;
+  minutes: number;
+  place: string;
+  topic: string;
+  /** Staff see who booked. Students see only whether it is theirs. */
+  studentName: string;
+  mine: boolean;
+  open: boolean;
+}
+export interface ClubView {
+  id: string;
+  kind: 'club' | 'team';
+  name: string;
+  about: string;
+  leadId: string;
+  leadName: string;
+  askFirst: boolean;
+  members: number;
+  mine: 'in' | 'asked' | null;
+  canEdit: boolean;
+  next: { title: string; startsAt: string; place: string } | null;
+}
+export interface ClubDetail extends ClubView {
+  events: { id: string; title: string; startsAt: string; place: string }[];
+  posts: { id: string; author: string; body: string; at: string }[];
+  roster: { id: string; name: string; status: 'in' | 'asked' }[];
 }

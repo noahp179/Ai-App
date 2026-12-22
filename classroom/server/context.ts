@@ -1,7 +1,7 @@
 // What the feature modules (teacherTime.ts and friends) share with the main API: the database, the router and
 // the helpers that enforce who can see what. app.ts builds one of these and hands it to each module.
 import type { Db } from '../../src/core/db/database';
-import type { Flag, GradeView, Question } from '../shared';
+import type { CalendarItem, Flag, GradeView, Question } from '../shared';
 import type { SchoolAi } from './ai';
 import type { Misconception } from './coach';
 import type { AssignmentRow, ClassRow, Ctx, Handler, Row, UserRow } from './core';
@@ -67,6 +67,9 @@ export interface AppCtx {
   /** Questions on work this student could still hand in. Nothing may show their answers. */
   openQuestionsFor: (studentId: string, classId?: string | null) => Question[];
   classNotes: (classId: string) => { text: string; titles: string[] };
+
+  /** Adds things to everyone's calendar page and phone calendar link. */
+  addCalendar: (items: (u: UserRow, from: string, to: string) => CalendarItem[]) => void;
 
   parentsOf: (studentId: string) => string[];
   childrenOf: (parentId: string) => { id: string; name: string }[];

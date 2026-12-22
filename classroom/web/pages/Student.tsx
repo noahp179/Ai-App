@@ -13,6 +13,8 @@ import { insertAt, MathKeys, PhotoWork } from './StudyTools';
 import { EssayCoach } from './Tutoring';
 import { MathPreview, OralCheckCard, StudentToolsCard } from './Tools';
 import { GroupsTab } from './Study';
+import { FeedbackAsk, StepsCard } from './StudentTools';
+import { ProjectsTab } from './Together';
 
 interface WorkItem {
   id: string;
@@ -46,6 +48,7 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
           { id: 'work', label: 'My work' },
           { id: 'learn', label: 'Learn' },
           { id: 'skills', label: 'My skills' },
+          { id: 'projects', label: 'Group projects' },
           { id: 'groups', label: 'Study groups' },
           { id: 'stream', label: 'Stream' },
         ]}
@@ -56,10 +59,13 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
         <LearnTab key={classId} classId={classId} />
       ) : tab === 'skills' ? (
         <StudentMap classId={classId} />
+      ) : tab === 'projects' ? (
+        <ProjectsTab classId={classId} staff={false} />
       ) : tab === 'groups' ? (
         <GroupsTab classId={classId} staff={false} />
       ) : (
         <div>
+          <FeedbackAsk classId={classId} />
           <ChallengesCard classId={classId} staff={false} />
           <Err msg={work.error} />
           {work.data && work.data.length === 0 && <Empty>No work assigned yet.</Empty>}
@@ -256,6 +262,7 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
           </p>
         )}
         {data.materials && <ReadingNotes assignmentId={assignmentId} text={data.materials} level={data.readingLevel} />}
+        {!submitted && !locked && <StepsCard assignmentId={assignmentId} dueAt={data.dueAt} />}
         {!started ? (
           <div className="card">
             <p>{data.timeLimitMin ? `The ${data.timeLimitMin} minute timer starts when you click Start.` : 'Your answers save automatically as you work.'}</p>

@@ -1,4 +1,5 @@
 // Round 14, live classroom: quiz game, focus mode, seating plans and groups, substitute plan and hall passes.
+import { FeedbackCard } from './StudentTools';
 import { useEffect, useRef, useState } from 'react';
 import type { FocusRoster, FocusSession, HallPass, LiveNow, QuestionBank, QuizView, SeatingPlan, SubPlanClass } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
@@ -586,6 +587,7 @@ export function RoomTab({ classId }: { classId: string }) {
     <div className="stack">
       <QuizStartCard classId={classId} />
       <FocusModeCard classId={classId} />
+      <FeedbackCard classId={classId} />
       <div className="room-grid">
         <NamePicker students={data.students} />
         <GroupMaker classId={classId} students={data.students} />

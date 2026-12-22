@@ -1,3 +1,4 @@
+import { ProjectsTab } from './Together';
 import { FlashcardsTeacherTab } from './Growth';
 import { ClassTutorTab } from './AiLearning';
 import { RoomTab } from './LiveClass';
@@ -92,6 +93,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
           { id: 'students', label: 'Students' },
           { id: 'tutor', label: 'AI tutor' },
           { id: 'live', label: 'Live monitor' },
+          { id: 'projects', label: 'Group projects' },
           { id: 'groups', label: 'Study groups' },
           { id: 'flashcards', label: 'Flashcards and challenges' },
           { id: 'auto', label: 'Auto-assign' },
@@ -102,6 +104,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
       {tab === 'assignments' && <AssignmentsTab classId={classId} />}
       {tab === 'auto' && <RulesTab classId={classId} />}
       {tab === 'tutor' && <ClassTutorTab key={classId} classId={classId} />}
+      {tab === 'projects' && <ProjectsTab classId={classId} staff />}
       {tab === 'room' && <RoomTab key={classId} classId={classId} />}
       {tab === 'settings' && <ClassSettingsTab key={classId} classId={classId} name={k.data.name} />}
       {tab === 'live' && (

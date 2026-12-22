@@ -25,12 +25,20 @@ import { AdaptiveListPage, AdaptivePage } from './pages/Tutoring';
 import { AiPolicyPage, AnnouncementsBar, AnnouncementsPage, DistrictPage, FormsPage, GuidesPage, InterviewsTeacherPage } from './pages/Community';
 import { CheckinsPage, GoalsCard, MoodCheckInCard, StudyHubPage } from './pages/Growth';
 import { PartnerPage, SourcePage } from './pages/AiLearning';
+import { AiCoursePage, ConfirmHoursPage, VolunteerPage } from './pages/StudentTools';
+import { ClubPage, ClubsPage, OfficeHoursPage, ProjectPage } from './pages/Together';
 import { LiveBar, QuizPage, SubPlanPage } from './pages/LiveClass';
 import { AssistantPage, PrintPage } from './pages/TeacherTime';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
 import { GettingStartedCard, HelpMenu, JoinClassPage, OnboardingLayer, onboardingChanged, TutorArenaPage, useOnboarding } from './pages/Onboarding';
 
 export function App() {
+  // A volunteer supervisor has no account: their link opens one page and nothing else.
+  const confirming = location.hash.match(/^#\/confirm-hours\/([\w-]+)$/);
+  return confirming ? <ConfirmHoursPage token={confirming[1]!} /> : <SignedApp />;
+}
+
+function SignedApp() {
   const [me, setMe] = useState<Me | null>(null);
   const [checked, setChecked] = useState(false);
   const [ssoError] = useState(() => {
@@ -128,7 +136,12 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'calendar') page = <CalendarPage me={me} />;
   else if (section === 'tutor-arena' && !staff) page = <TutorArenaPage />;
   else if (section === 'join' && id && !staff) page = <JoinClassPage code={id.toUpperCase()} onJoined={classes.reload} />;
-  else if (section === 'notifications') page = <NotificationsPage />;
+  else if (section === 'notifications') page = <NotificationsPage student={!staff} />;
+  else if (section === 'project' && id) page = <ProjectPage key={id} groupId={id} meId={me.id} staff={staff} />;
+  else if (section === 'office-hours') page = <OfficeHoursPage staff={staff} />;
+  else if (section === 'clubs') page = id ? <ClubPage key={id} id={id} staff={staff} /> : <ClubsPage staff={staff} />;
+  else if (section === 'volunteer' && !staff) page = <VolunteerPage name={me.name} />;
+  else if (section === 'ai-course' && !staff) page = <AiCoursePage />;
   else if (section === 'messages') page = <div className="page"><MessagesPage threadId={id} me={me} /></div>;
   else if (section === 'school' && staff) page = <SchoolPage isAdmin={me.role === 'admin'} tab={id ?? 'overview'} extra={sub} meId={me.id} />;
   else page = <Home me={me} classes={classes.data} reload={classes.reload} error={classes.error} />;
@@ -182,8 +195,21 @@ function Shell({ me }: { me: Me }) {
               <a href="#/study" className={section === 'study' || section === 'peer-review' ? 'nav active' : 'nav'}>
                 Study hub
               </a>
+              <a href="#/ai-course" className={section === 'ai-course' ? 'nav active' : 'nav'}>
+                Using AI well
+              </a>
               <a href="#/ai-policy" className={section === 'ai-policy' ? 'nav active' : 'nav'}>
                 AI rules
+              </a>
+              <div className="nav-head">School life</div>
+              <a href="#/office-hours" className={section === 'office-hours' ? 'nav active' : 'nav'}>
+                Office hours
+              </a>
+              <a href="#/clubs" className={section === 'clubs' ? 'nav active' : 'nav'}>
+                Clubs and teams
+              </a>
+              <a href="#/volunteer" className={section === 'volunteer' ? 'nav active' : 'nav'}>
+                Volunteer hours
               </a>
             </>
           )}
@@ -195,6 +221,12 @@ function Shell({ me }: { me: Me }) {
               </a>
               <a href="#/interviews" className={section === 'interviews' ? 'nav active' : 'nav'}>
                 Interviews
+              </a>
+              <a href="#/office-hours" className={section === 'office-hours' ? 'nav active' : 'nav'}>
+                Office hours
+              </a>
+              <a href="#/clubs" className={section === 'clubs' ? 'nav active' : 'nav'}>
+                Clubs and teams
               </a>
               <a href="#/forms" className={section === 'forms' ? 'nav active' : 'nav'}>
                 Forms and fees
