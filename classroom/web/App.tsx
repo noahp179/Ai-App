@@ -24,10 +24,23 @@ import { MessagesPage, useUnreadMessages } from './pages/Messages';
 import { AdaptiveListPage, AdaptivePage } from './pages/Tutoring';
 import { AiPolicyPage, AnnouncementsBar, AnnouncementsPage, DistrictPage, FormsPage, GuidesPage, InterviewsTeacherPage } from './pages/Community';
 import { CheckinsPage, GoalsCard, MoodCheckInCard, StudyHubPage } from './pages/Growth';
+import { PartnerPage, SourcePage } from './pages/AiLearning';
+import { AiCoursePage, ConfirmHoursPage, VolunteerPage } from './pages/StudentTools';
+import { ClubPage, ClubsPage, OfficeHoursPage, ProjectPage } from './pages/Together';
+import { MyBusNote, StaffEventsPage } from './pages/Family';
+import { BookingsPage, EmergencyBar, SurveysPage, TimetablePage, TrainingPage } from './pages/SchoolLife';
+import { LiveBar, QuizPage, SubPlanPage } from './pages/LiveClass';
+import { AssistantPage, PrintPage } from './pages/TeacherTime';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
 import { GettingStartedCard, HelpMenu, JoinClassPage, OnboardingLayer, onboardingChanged, TutorArenaPage, useOnboarding } from './pages/Onboarding';
 
 export function App() {
+  // A volunteer supervisor has no account: their link opens one page and nothing else.
+  const confirming = location.hash.match(/^#\/confirm-hours\/([\w-]+)$/);
+  return confirming ? <ConfirmHoursPage token={confirming[1]!} /> : <SignedApp />;
+}
+
+function SignedApp() {
   const [me, setMe] = useState<Me | null>(null);
   const [checked, setChecked] = useState(false);
   const [ssoError] = useState(() => {
@@ -85,6 +98,12 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'work' && id && sub && staff) page = <WorkPage assignmentId={id} studentId={sub} />;
   else if (section === 'class' && id) page = staff ? <TeacherClassPage classId={id} tab={sub ?? 'stream'} extra={extra} /> : <StudentClassPage classId={id} tab={sub ?? 'work'} />;
   else if (section === 'assignment' && id && sub === 'edit') page = <AssignmentEditor assignmentId={id} />;
+  else if (section === 'assignment' && id && sub === 'print') page = <PrintPage assignmentId={id} staff={staff} />;
+  else if (section === 'source' && id) page = <SourcePage key={id} id={id} page={Number(route[2]) || 1} />;
+  else if (section === 'partner' && id && route[2]) page = <PartnerPage key={route[2]} classId={id} scenarioId={route[2]} />;
+  else if (section === 'quiz' && id) page = <QuizPage key={id} quizId={id} />;
+  else if (section === 'sub-plan' && staff) page = <SubPlanPage />;
+  else if (section === 'assistant' && staff) page = <AssistantPage />;
   else if (section === 'new-assignment' && id) page = <AssignmentEditor classId={id} initialCodes={sub ? sub.split(',') : undefined} />;
   else if (section === 'assignment' && id) page = staff ? <AssignmentResultsPage assignmentId={id} /> : <StudentAssignmentPage assignmentId={id} />;
   else if (section === 'submission' && id) page = <SubmissionPage submissionId={id} />;
@@ -119,13 +138,24 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'calendar') page = <CalendarPage me={me} />;
   else if (section === 'tutor-arena' && !staff) page = <TutorArenaPage />;
   else if (section === 'join' && id && !staff) page = <JoinClassPage code={id.toUpperCase()} onJoined={classes.reload} />;
-  else if (section === 'notifications') page = <NotificationsPage />;
+  else if (section === 'notifications') page = <NotificationsPage student={!staff} />;
+  else if (section === 'project' && id) page = <ProjectPage key={id} groupId={id} meId={me.id} staff={staff} />;
+  else if (section === 'events' && staff) page = <StaffEventsPage isAdmin={me.role === 'admin'} />;
+  else if (section === 'timetable') page = <TimetablePage staff={staff} />;
+  else if (section === 'surveys') page = <SurveysPage />;
+  else if (section === 'training' && staff) page = <TrainingPage id={id} />;
+  else if (section === 'bookings' && staff) page = <BookingsPage isAdmin={me.role === 'admin'} />;
+  else if (section === 'office-hours') page = <OfficeHoursPage staff={staff} />;
+  else if (section === 'clubs') page = id ? <ClubPage key={id} id={id} staff={staff} /> : <ClubsPage staff={staff} />;
+  else if (section === 'volunteer' && !staff) page = <VolunteerPage name={me.name} />;
+  else if (section === 'ai-course' && !staff) page = <AiCoursePage />;
   else if (section === 'messages') page = <div className="page"><MessagesPage threadId={id} me={me} /></div>;
   else if (section === 'school' && staff) page = <SchoolPage isAdmin={me.role === 'admin'} tab={id ?? 'overview'} extra={sub} meId={me.id} />;
   else page = <Home me={me} classes={classes.data} reload={classes.reload} error={classes.error} />;
 
   return (
     <div className="app">
+      <EmergencyBar />
       <aside className="sidebar">
         <a className="brand" href="#/">
           <span className="logo">T</span> TeachAID
@@ -135,6 +165,11 @@ function Shell({ me }: { me: Me }) {
           <a href="#/" className={!section ? 'nav active' : 'nav'} data-tour="home">
             Home
           </a>
+          {staff && (
+            <a href="#/assistant" className={section === 'assistant' ? 'nav active' : 'nav'}>
+              Class assistant
+            </a>
+          )}
           <a href="#/calendar" className={section === 'calendar' ? 'nav active' : 'nav'} data-tour="calendar">
             Calendar
           </a>
@@ -168,8 +203,27 @@ function Shell({ me }: { me: Me }) {
               <a href="#/study" className={section === 'study' || section === 'peer-review' ? 'nav active' : 'nav'}>
                 Study hub
               </a>
+              <a href="#/ai-course" className={section === 'ai-course' ? 'nav active' : 'nav'}>
+                Using AI well
+              </a>
               <a href="#/ai-policy" className={section === 'ai-policy' ? 'nav active' : 'nav'}>
                 AI rules
+              </a>
+              <div className="nav-head">School life</div>
+              <a href="#/timetable" className={section === 'timetable' ? 'nav active' : 'nav'}>
+                My timetable
+              </a>
+              <a href="#/surveys" className={section === 'surveys' ? 'nav active' : 'nav'}>
+                Surveys
+              </a>
+              <a href="#/office-hours" className={section === 'office-hours' ? 'nav active' : 'nav'}>
+                Office hours
+              </a>
+              <a href="#/clubs" className={section === 'clubs' ? 'nav active' : 'nav'}>
+                Clubs and teams
+              </a>
+              <a href="#/volunteer" className={section === 'volunteer' ? 'nav active' : 'nav'}>
+                Volunteer hours
               </a>
             </>
           )}
@@ -182,10 +236,31 @@ function Shell({ me }: { me: Me }) {
               <a href="#/interviews" className={section === 'interviews' ? 'nav active' : 'nav'}>
                 Interviews
               </a>
+              <a href="#/office-hours" className={section === 'office-hours' ? 'nav active' : 'nav'}>
+                Office hours
+              </a>
+              <a href="#/clubs" className={section === 'clubs' ? 'nav active' : 'nav'}>
+                Clubs and teams
+              </a>
+              <a href="#/events" className={section === 'events' ? 'nav active' : 'nav'}>
+                Events
+              </a>
               <a href="#/forms" className={section === 'forms' ? 'nav active' : 'nav'}>
                 Forms and fees
               </a>
               <div className="nav-head" data-tour="school-tools">School</div>
+              <a href="#/timetable" className={section === 'timetable' ? 'nav active' : 'nav'}>
+                My timetable
+              </a>
+              <a href="#/bookings" className={section === 'bookings' ? 'nav active' : 'nav'}>
+                Rooms and equipment
+              </a>
+              <a href="#/training" className={section === 'training' ? 'nav active' : 'nav'}>
+                Staff training
+              </a>
+              <a href="#/surveys" className={section === 'surveys' ? 'nav active' : 'nav'}>
+                Surveys
+              </a>
               <a href="#/library" className={section === 'library' ? 'nav active' : 'nav'}>
                 Library
               </a>
@@ -226,7 +301,10 @@ function Shell({ me }: { me: Me }) {
           </button>
         </div>
       </aside>
-      <main className="main">{page}</main>
+      <main className="main">
+        <LiveBar staff={staff} route={route} />
+        {page}
+      </main>
       <NotificationToast items={notes.data?.items} />
       <OnboardingLayer me={me} />
     </div>
@@ -293,6 +371,7 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
       <Err msg={error} />
       <GettingStartedCard me={me} />
       <AnnouncementsBar />
+      {!staff && <MyBusNote />}
       {!staff && <TodayCard staff={false} />}
       {!staff && <MoodCheckInCard />}
       {!staff && (

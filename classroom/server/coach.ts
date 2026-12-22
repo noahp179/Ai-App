@@ -65,7 +65,7 @@ export function styled(style: TutorStyle | undefined, reply: string, nudge: stri
     const q = out.match(/[^.!?]*\?$/)?.[0]?.trim();
     out = `Let's work it out together. ${out.replace(/[^.!?]*\?$/, '').trim()} ${q ?? 'What would you try first?'}`.replace(/\s+/g, ' ').trim();
   }
-  if (style === 'encouraging' && !/^(Good|Great|Nice|I'm)/.test(out)) out = `You're on the right track asking. ${out}`;
+  if (style === 'encouraging' && !/^(Good|Great|Nice|I'm)/.test(out)) out = `Good thing to ask. ${out}`;
   return nudge ? `${out} ${nudge}` : out;
 }
 

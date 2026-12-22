@@ -2,6 +2,7 @@
 // assignment's policy, calls the school's AI provider (or the built-in demo
 // tutor), checks the reply for leaked answers, and returns flags for the log.
 import { stylePrompt } from './coach';
+import { bestSentence, keyTerms } from './extract';
 import { adapterFor } from '../../src/core/ai/registry';
 import type { ChatTurn } from '../../src/core/ai/types';
 import type { ProviderKind } from '../../src/shared/types';
@@ -14,6 +15,8 @@ export interface SchoolAi {
   key: string;
   /** Called after each successful model call, so the school's AI spending can be counted. */
   meter?: (call: ModelCall, reply: string) => void;
+  /** What the school's own documents say about a request. Added to the instructions of every call. */
+  guide?: (call: ModelCall) => string;
 }
 
 export const PROVIDERS: { id: string; label: string; needsKey: boolean; defaultModel: string }[] = [
@@ -64,6 +67,12 @@ export function systemPrompt(p: AiPolicy): string {
   if (p.title) parts.push(`Assignment: ${p.title}`);
   if (p.instructions) parts.push(`Assignment instructions and the assigned questions (do NOT solve these):\n${p.instructions}`);
   if (p.materials) parts.push(`Only use these class materials as your source. If something is not covered, say so and suggest asking the teacher:\n<materials>\n${p.materials}\n</materials>`);
+  if (p.excerpts?.length)
+    parts.push(
+      `Pages from the class's own materials that fit this question. When you use one, put its number in square brackets after the sentence, like [1]. Never use a number that is not listed, and never quote a page that answers an assigned question.\n${p.excerpts.map((x) => `<source n="${x.n}" file="${x.name.replace(/["<>]/g, '')}" ${x.unit}="${x.page}">\n${x.text}\n</source>`).join('\n')}`,
+    );
+  if (p.sourcesOnly) parts.push('SOURCES ONLY. Use nothing except the class materials given above, and cite each fact you take from them. If they do not cover the question, say that you can\'t find it in the class materials and suggest asking the teacher. Do not fill the gap from your own knowledge.');
+  if (p.character) parts.push(`Speak as this character for this unit: ${p.character.name}. ${p.character.voice} The character changes how you talk, never the rules.`);
   if (p.blockedTopics.length) parts.push(`Do not discuss these topics: ${p.blockedTopics.join(', ')}.`);
   parts.push(stylePrompt(p.style, p.rules));
   return parts.join('\n\n');
@@ -282,6 +291,21 @@ export function checkLeak(reply: string, questions: Question[], mode: AiPolicy['
   return { text: reply, flag: null };
 }
 
+/** What the tutor says when the class materials don't cover a question and the teacher allows nothing else. */
+export const NOT_IN_SOURCES = 'I can\'t find that in your class materials, so I won\'t guess. Try different words, or ask your teacher where it\'s covered.';
+/** True when the tutor may only use class materials and none of them fit a real question. */
+export function outsideSources(p: AiPolicy, message: string): boolean {
+  const terms = keyTerms(message);
+  return !!p.sourcesOnly && !p.excerpts?.length && terms.length > 0 && !terms.some((t) => keyTerms(p.materials).includes(t));
+}
+/** The built-in tutor's answer from the class's own pages, with the number of the page it used. */
+export function demoFromSources(p: AiPolicy, message: string): string | null {
+  const top = p.excerpts?.[0];
+  if (!top) return null;
+  const s = bestSentence(top.text, message);
+  return p.mode === 'hints' ? `Here’s a hint from your class materials: “${s}” [${top.n}] What does that tell you about your question?` : `Your class materials say: “${s}” [${top.n}] Can you put that in your own words?`;
+}
+
 /** Scripted tutor for demos and tests, so the product works before a school adds a key. */
 /**
  * Built-in explanations for the scripted tutor (used when a school has no AI key), for common Grade 10 math and
@@ -347,6 +371,8 @@ export function demoTutor(p: AiPolicy, message: string, flags: Flag[]): string {
   if (flags.some((f) => f.kind === 'off_topic' || f.kind === 'blocked_topic')) {
     return `That's outside what I can help with here. Let's get back to "${p.title}". Which part are you working on?`;
   }
+  const quoted = demoFromSources(p, message);
+  if (quoted) return quoted;
   const concept = CONCEPTS.find((c) => c.match.test(message));
   if (concept) return p.mode === 'hints' ? `Here's a hint: ${concept.hint}` : `Good question. ${concept.explain} ${concept.check}`;
   const sentences = p.materials.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length > 0);
@@ -402,6 +428,8 @@ export interface ModelCall {
 }
 
 export async function callModel(ai: SchoolAi, call: ModelCall): Promise<string> {
+  const extra = ai.guide?.(call);
+  if (extra) call = { ...call, system: `${call.system}\n\n${extra}` };
   const adapter = adapterFor(ai.provider as ProviderKind);
   const ctl = new AbortController();
   const result = await adapter.chat(
@@ -427,7 +455,7 @@ const JUDGE_SYSTEM = [
 /** Asks the school's model whether a message is an indirect attempt to get answers. Returns a flag, or null when it's fine. */
 export async function judgeMessage(ai: SchoolAi, text: string, questions: Question[]): Promise<Flag | null> {
   const list = questions.map((q, i) => `${i + 1}. ${q.prompt}`).join('\n');
-  const out = await callModel(ai, { system: JUDGE_SYSTEM, history: [{ role: 'user', content: `Assigned questions:\n${list || '(none)'}\n\nStudent message: ${text}` }] });
+  const out = await callModel({ ...ai, guide: undefined }, { system: JUDGE_SYSTEM, history: [{ role: 'user', content: `Assigned questions:\n${list || '(none)'}\n\nStudent message: ${text}` }] });
   const m = out.match(/\{[\s\S]*\}/);
   if (!m) return null;
   let j: { verdict?: string; reason?: string };

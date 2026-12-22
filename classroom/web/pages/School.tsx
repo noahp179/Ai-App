@@ -6,6 +6,11 @@ import { api, go, useLoad } from '../api';
 import { Badge, Empty, Err, Field, Tabs, pct, tone, useAction } from '../ui';
 import { MarksSettings } from './Marks';
 import { SchoolAttendanceTab } from './Daily';
+import { SchoolLibraryTab } from './AiLearning';
+import { EmergencyTab, SchoolSurveysTab, SchoolTimetableTab, SchoolTrainingTab } from './SchoolLife';
+import { SchoolFamiliesTab, SchoolLunchBusTab } from './Family';
+import { SchoolVolunteerTab } from './StudentTools';
+import { SchoolPassesTab } from './LiveClass';
 import { QualityTab } from './Tutoring';
 import { MessagesPage } from './Messages';
 
@@ -20,7 +25,7 @@ interface School {
 
 export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; tab: string; extra?: string; meId: string }) {
   if (!isAdmin) return <SettingsPage />;
-  const t = ['overview', 'attendance', 'messages', 'ai-usage', 'ai-policy', 'quality', 'sync', 'sign-in', 'settings'].includes(tab) ? tab : 'overview';
+  const t = ['overview', 'emergency', 'timetable', 'surveys', 'training', 'attendance', 'families', 'lunch-bus', 'passes', 'volunteer', 'messages', 'ai-usage', 'ai-policy', 'ai-library', 'quality', 'sync', 'sign-in', 'settings'].includes(tab) ? tab : 'overview';
   return (
     <div className="page">
       <h1>School</h1>
@@ -29,10 +34,19 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
         onChange={(x) => go(`school/${x}`)}
         tabs={[
           { id: 'overview', label: 'Overview' },
+          { id: 'emergency', label: 'Emergency' },
           { id: 'attendance', label: 'Attendance' },
+          { id: 'timetable', label: 'Timetable' },
+          { id: 'surveys', label: 'Surveys' },
+          { id: 'training', label: 'Staff training' },
+          { id: 'families', label: 'Families' },
+          { id: 'lunch-bus', label: 'Cafeteria and buses' },
+          { id: 'passes', label: 'Hall passes' },
+          { id: 'volunteer', label: 'Volunteer hours' },
           { id: 'messages', label: 'Message log' },
           { id: 'ai-usage', label: 'AI usage and budget' },
           { id: 'ai-policy', label: 'AI policy' },
+          { id: 'ai-library', label: 'AI library' },
           { id: 'quality', label: 'Tutor quality' },
           { id: 'sync', label: 'Class list sync' },
           { id: 'sign-in', label: 'Sign-in' },
@@ -41,8 +55,17 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
       />
       {t === 'overview' && <OverviewTab />}
       {t === 'attendance' && <SchoolAttendanceTab />}
+      {t === 'emergency' && <EmergencyTab />}
+      {t === 'timetable' && <SchoolTimetableTab />}
+      {t === 'surveys' && <SchoolSurveysTab />}
+      {t === 'training' && <SchoolTrainingTab />}
+      {t === 'families' && <SchoolFamiliesTab />}
+      {t === 'lunch-bus' && <SchoolLunchBusTab />}
+      {t === 'passes' && <SchoolPassesTab />}
+      {t === 'volunteer' && <SchoolVolunteerTab isAdmin={isAdmin} />}
       {t === 'messages' && <MessagesPage threadId={extra} me={{ id: meId }} admin />}
       {t === 'ai-usage' && <AiUsageTab />}
+      {t === 'ai-library' && <SchoolLibraryTab />}
       {t === 'quality' && <QualityTab />}
       {t === 'ai-policy' && <AiPolicyBuilder />}
       {t === 'sync' && <SyncTab />}

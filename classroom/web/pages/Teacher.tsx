@@ -1,4 +1,8 @@
+import { ProjectsTab } from './Together';
 import { FlashcardsTeacherTab } from './Growth';
+import { ClassTutorTab } from './AiLearning';
+import { RoomTab } from './LiveClass';
+import { ClassSettingsTab, ExportMenu } from './TeacherTime';
 import { RosterImport } from './Roster';
 import { MarksTab } from './Marks';
 import { GroupsTab } from './Study';
@@ -11,7 +15,6 @@ import { Stream } from './Stream';
 import { ClassSkillsTab } from './Learning';
 import { UnitPlannerTab } from './TeacherTools';
 import { AttendanceTab, LessonsTab, SubTodayTab, TeachersCard } from './Daily';
-import { TutorStyleCard } from './Tutoring';
 import { AccommodationList, describeAcc, useClassAccommodations } from './Supports';
 
 interface ClassDetail {
@@ -59,9 +62,12 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
             {k.data.subject} · {k.data.students.length} students · class code <code className="code">{k.data.joinCode}</code>
           </div>
         </div>
-        <button className="primary" onClick={() => go(`new-assignment/${classId}`)}>
-          New assignment
-        </button>
+        <div className="row">
+          <ExportMenu classId={classId} />
+          <button className="primary" onClick={() => go(`new-assignment/${classId}`)}>
+            New assignment
+          </button>
+        </div>
       </div>
       {safety && (
         <div className="alert bad" role="alert">
@@ -83,21 +89,26 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
           { id: 'planner', label: 'Unit planner' },
           { id: 'attendance', label: 'Attendance' },
           { id: 'lessons', label: 'Lessons' },
+          { id: 'room', label: 'In class' },
           { id: 'students', label: 'Students' },
+          { id: 'tutor', label: 'AI tutor' },
           { id: 'live', label: 'Live monitor' },
+          { id: 'projects', label: 'Group projects' },
           { id: 'groups', label: 'Study groups' },
           { id: 'flashcards', label: 'Flashcards and challenges' },
           { id: 'auto', label: 'Auto-assign' },
+          { id: 'settings', label: 'Settings' },
         ]}
       />
       {tab === 'stream' && <Stream classId={classId} canPost />}
       {tab === 'assignments' && <AssignmentsTab classId={classId} />}
       {tab === 'auto' && <RulesTab classId={classId} />}
+      {tab === 'tutor' && <ClassTutorTab key={classId} classId={classId} />}
+      {tab === 'projects' && <ProjectsTab classId={classId} staff />}
+      {tab === 'room' && <RoomTab key={classId} classId={classId} />}
+      {tab === 'settings' && <ClassSettingsTab key={classId} classId={classId} name={k.data.name} />}
       {tab === 'live' && (
-        <>
-          <TutorStyleCard classId={classId} />
-          <LiveTab classId={classId} initial={extra ?? null} />
-        </>
+        <LiveTab classId={classId} initial={extra ?? null} />
       )}
       {tab === 'grades' && <Gradebook classId={classId} />}
       {tab === 'marks' && <MarksTab classId={classId} />}

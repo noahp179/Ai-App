@@ -7,6 +7,9 @@ import { api, getToken, greetName, setToken, useLoad, useRoute } from '../api';
 import { Badge, Empty, Err, Field, pct, tone, useAction } from '../ui';
 import { ReportCardLinks, ReportCardPage } from './Marks';
 import { MessagesPage, useUnreadMessages } from './Messages';
+import { AbsencesPage, AlertsPage, LunchBusPage, NewsPage, ParentEventsPage } from './Family';
+import { CalendarPage } from './Calendar';
+import { EmergencyBar, SurveysPage } from './SchoolLife';
 import { NotificationToast, NotificationsPage, useNotifications } from './Notifications';
 
 const fmtDay = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
@@ -26,7 +29,14 @@ export function ParentShell({ me }: { me: Me }) {
     location.reload();
   };
   let page;
-  if (section === 'notifications') page = <NotificationsPage />;
+  if (section === 'notifications') page = <NotificationsPage parent />;
+  else if (section === 'news') page = <NewsPage />;
+  else if (section === 'calendar') page = <CalendarPage me={me} />;
+  else if (section === 'surveys') page = <SurveysPage />;
+  else if (section === 'absences') page = <AbsencesPage />;
+  else if (section === 'alerts') page = <AlertsPage />;
+  else if (section === 'events') page = <ParentEventsPage />;
+  else if (section === 'lunch-bus') page = <LunchBusPage key={id ?? ''} topupId={id} />;
   else if (section === 'messages') page = <div className="page"><MessagesPage threadId={id} me={me} /></div>;
   else if (section === 'interviews') page = <InterviewsParentPage />;
   else if (section === 'forms') page = <ParentFormsPage />;
@@ -38,6 +48,7 @@ export function ParentShell({ me }: { me: Me }) {
   else page = <ParentHome me={me} kids={kids.data} error={kids.error} reload={kids.reload} />;
   return (
     <div className="app">
+      <EmergencyBar />
       <aside className="sidebar">
         <a className="brand" href="#/">
           <span className="logo">T</span> TeachAID
@@ -47,6 +58,12 @@ export function ParentShell({ me }: { me: Me }) {
           <a href="#/" className={!section ? 'nav active' : 'nav'} data-tour="home">
             Home
           </a>
+          <a href="#/news" className={section === 'news' ? 'nav active' : 'nav'}>
+            News
+          </a>
+          <a href="#/calendar" className={section === 'calendar' ? 'nav active' : 'nav'}>
+            Family calendar
+          </a>
           <a href="#/notifications" className={section === 'notifications' ? 'nav active' : 'nav'}>
             Notifications
             {!!notes.data?.unread && <span className="nav-count">{notes.data.unread > 99 ? '99+' : notes.data.unread}</span>}
@@ -54,6 +71,21 @@ export function ParentShell({ me }: { me: Me }) {
           <a href="#/messages" className={section === 'messages' ? 'nav active' : 'nav'} data-tour="messages">
             Messages
             {unreadMsgs > 0 && <span className="nav-count">{unreadMsgs}</span>}
+          </a>
+          <a href="#/absences" className={section === 'absences' ? 'nav active' : 'nav'}>
+            Report an absence
+          </a>
+          <a href="#/events" className={section === 'events' ? 'nav active' : 'nav'}>
+            Events
+          </a>
+          <a href="#/lunch-bus" className={section === 'lunch-bus' ? 'nav active' : 'nav'}>
+            Lunch and bus
+          </a>
+          <a href="#/alerts" className={section === 'alerts' ? 'nav active' : 'nav'}>
+            Alerts
+          </a>
+          <a href="#/surveys" className={section === 'surveys' ? 'nav active' : 'nav'}>
+            Surveys
           </a>
           <a href="#/interviews" className={section === 'interviews' ? 'nav active' : 'nav'}>
             Interviews

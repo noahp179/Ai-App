@@ -75,6 +75,17 @@ Computed from the chat log and the student's work, out of 100, and shown to the 
 
 Each assignment sets how much the AI-use score counts toward the final grade (20% by default). If a student used no AI, only the work counts.
 
+## Round 3 ideas
+
+Each group lives in its own server module (`classroom/server/*.ts`, wired up through `context.ts`) and its own web page.
+
+- **Teacher time** (`teacherTime.ts`): class assistant, comment bank, quiet hours, copying a course, spreadsheet exports, late work rules, printing. The assistant answers common questions from the database without AI; anything else goes to the school's AI with student names replaced by numbers.
+- **Live classroom** (`liveClass.ts`): live quiz game, focus mode, seating plans, name picker, group maker, substitute plan, hall passes. The quiz never sends the right answer until a question closes, and it refuses a bank that feeds a test that is still open. Focus mode shows who left the page; it can't block other apps.
+- **AI and learning** (`sources.ts`, `tutorModes.ts`, `revise.ts`): class materials the tutor quotes with a link to the page (PDF, Word, PowerPoint, text), a school AI library whose documents are added to every AI call, Google Drive and OneDrive share links, worked examples that hide one more step each round, debates and role-plays, a tutor character per unit, three reading levels, and revise and resubmit. Drive and OneDrive files are read through their share link, so they must be shared with anyone who has the link; a sign-in picker needs an app registered with Google and Microsoft. Answer review stays closed until the time to revise is over. Without an AI key, reading levels only shorten sentences and swap hard words, and worked examples cover nine built-in skills.
+- **Student life** (`studentTools.ts`, `together.ts`, `literacy.ts`): reminder choices and student quiet hours, big work split into steps on the calendar, group project spaces with a record nobody can edit, office hours, anonymous lesson feedback, volunteer hours, clubs and teams, and a five-lesson course on using AI well. Feedback answers are stored without a name and show only after three. Volunteer supervisors confirm through a link the student sends from their own mail app, because TeachAID sends no email; anyone with the link could answer it, so the office sees each supervisor's email and can check.
+- **Families** (`families.ts`): news tagged by child with whole-school notes optional, one copy of each note (reading it anywhere reads it everywhere), alerts parents set themselves, absence reports that start the attendance sheet as excused, a family calendar with a phone link, event replies and helper jobs, lunch balances and bus changes, and what each guardian may see or sign. All parent reads go through the `open_links` view, so "No access" hides everything at once. The office can require its OK for new guardians. Lunch amounts are pasted from the till's report and bus changes are typed by the office, because there is no live link to either system.
+- **School life** (`schoolLife.ts`, `training.ts`): emergency alerts pinned over every page with a staff check-in, separate words for families, and drills; anonymous surveys whose results show after five answers per group; staff training with required lessons, a printable record and the school's own lessons; bell times, a school timetable that finds clashes, and booking rooms and equipment around it. Emergency alerts appear only inside TeachAID. There are no texts, calls or push messages, so they don't replace 911, the PA system or the board's call-out system.
+
 ## Not done yet
 
 - Security hardening was deferred on purpose for the MVP: there is no rate limiting, password reset, email verification or SSO; school AI keys are stored unencrypted in the database. Fix these before real student data goes in.
@@ -90,6 +101,6 @@ Each assignment sets how much the AI-use score counts toward the final grade (20
 - `classroom/server/` — API (`app.ts`), AI gateway (`ai.ts`), grading (`grading.ts`), schema, demo seed. Reuses the provider adapters in `src/core/ai/`.
 - `classroom/web/` — React web app.
 - `classroom/shared.ts` — types shared by both.
-- Tests: `tests/integration/classroom.test.ts`.
+- Tests: `tests/integration/classroom*.test.ts`.
 
 - The auto-scheduler does not know public holidays: add them as no-school days. Notifications are in-app only for now; email and phone push are not built yet.

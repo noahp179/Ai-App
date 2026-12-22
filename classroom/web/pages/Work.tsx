@@ -1,3 +1,5 @@
+import { VersionsCard } from './AiLearning';
+import { CommentBank, LateMark } from './TeacherTime';
 import { useEffect, useState } from 'react';
 import { AI_MODE_LABELS, thinkingKey, type Assignment, type ChatMessage, type GradeView, type WorkPhoto, type WritingView } from '../../shared';
 import { api, ago, fmtDate, go, useLoad } from '../api';
@@ -137,9 +139,11 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
               </div>
               <div>{g.status === 'reviewed' ? <Badge tone="info">Reviewed</Badge> : g.needsReview ? <Badge tone="warn">Needs grading</Badge> : <Badge>Auto-graded</Badge>}</div>
             </div>
+            <LateMark grade={g} onWaive={(waived) => a.run(async () => (await api('PUT', `/submissions/${sub!.id}/late`, { waived }), done(waived ? 'Late penalty waived.' : 'Late penalty applied.')))} />
           </div>
         )}
 
+        {sub && <VersionsCard path={`/assignments/${assignmentId}/students/${studentId}/versions`} questions={data.assignment.questions} answers={sub.answers} />}
         <div className="row between">
           <h3 className="no-margin">Answers</h3>
           {!editing ? (
@@ -248,8 +252,11 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
               </label>
               <label className="span2">
                 Comment for the student
-                <textarea rows={2} value={comment} onChange={(e) => setComment(e.target.value)} />
+                <textarea rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
               </label>
+              <div className="span2">
+                <CommentBank value={comment} onChange={setComment} />
+              </div>
             </div>
             <div className="row wrap">
               <button className="primary" disabled={a.busy} onClick={saveGrade}>

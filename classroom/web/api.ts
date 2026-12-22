@@ -33,7 +33,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
 }
 
 /** Loads data and reloads it on demand or when a live event says it changed. */
-export function useLoad<T>(path: string | null, deps: unknown[] = []): { data: T | null; error: string | null; reload: () => void } {
+export function useLoad<T>(path: string | null, deps: unknown[] = []): { data: T | null; error: string | null; reload: () => void; setData: (d: T) => void } {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [n, setN] = useState(0);
@@ -54,7 +54,7 @@ export function useLoad<T>(path: string | null, deps: unknown[] = []): { data: T
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, n, ...deps]);
   const reload = useCallback(() => setN((x) => x + 1), []);
-  return { data, error, reload };
+  return { data, setData, error, reload };
 }
 
 type Listener = (event: string, data: Record<string, unknown>) => void;
@@ -64,7 +64,7 @@ function ensureSource() {
   const token = getToken();
   if (source || !token) return;
   source = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
-  for (const ev of ['ai.message', 'safety', 'submitted', 'assigned', 'graded', 'session', 'reopened', 'notification', 'group', 'message', 'focus', 'oral']) {
+  for (const ev of ['ai.message', 'safety', 'submitted', 'assigned', 'graded', 'session', 'reopened', 'notification', 'group', 'message', 'focus', 'oral', 'quiz', 'focusmode', 'pass', 'project', 'emergency']) {
     source.addEventListener(ev, (e) => {
       const data = JSON.parse((e as MessageEvent).data) as Record<string, unknown>;
       for (const l of listeners) l(ev, data);

@@ -140,6 +140,13 @@ export interface AiPolicy {
   /** The class's tutor style and the teacher's rules, read live from the class. */
   style?: 'encouraging' | 'strict' | 'coach';
   rules?: string[];
+  /** Pages from the class's materials that fit the question, and whether the tutor may use anything else. */
+  excerpts?: SourceExcerpt[];
+  sourcesOnly?: boolean;
+  /** Who the tutor speaks as in this unit. */
+  character?: TutorCharacter | null;
+  /** Set for debates, interviews and role-plays. */
+  scenario?: Scenario | null;
 }
 
 export interface Me {
@@ -195,6 +202,10 @@ export interface MessageThreadView {
   members: { id: string; name: string; role: string }[];
   messages: { id: string; authorId: string; authorName: string; body: string; createdAt: string }[];
   readOnly: boolean;
+  /** Messages kept back by the reader's own quiet hours. */
+  held?: { count: number; until: string };
+  /** Members whose quiet hours are on right now, and when they will see a new message. */
+  quiet?: { name: string; until: string }[];
 }
 
 export interface Assignment {
@@ -220,6 +231,8 @@ export interface Assignment {
   showThinking: boolean;
   /** Full-screen test mode: leaving the page or full screen is recorded for the teacher. */
   lockdown: boolean;
+  /** Whether students may fix graded work, and how the new mark counts. */
+  resubmit: ResubmitPolicy;
   /** Questions each student gets at random from question banks, on top of the fixed ones. */
   draws: { bankId: string; count: number; title?: string }[];
   /** After turning in, students explain their answers out loud (or typed) to the tutor; the teacher gets a note on their understanding. */
@@ -277,6 +290,10 @@ export type StudentAssignment = Omit<Assignment, 'questions'> & {
   photos?: WorkPhoto[];
   /** Extra time from the student's accommodations, already included in timeLimitMin. */
   extraTimePct?: number;
+  /** Which reading version of the notes this student has, when the teacher made versions. */
+  readingLevel?: ReadingLevel;
+  /** Whether the student may revise graded work, until when, and how the mark counts. */
+  revise?: { open: boolean; until: string | null; left: number; rule: string; revising: boolean; reason: string } | null;
 };
 
 export interface Flag {
@@ -301,6 +318,8 @@ export interface ChatMessage {
   flags: Flag[];
   createdAt: string;
   attachment?: ChatAttachment | null;
+  /** The pages this reply came from. */
+  sources?: { n: number; id: string; name: string; page: number; unit: string }[];
 }
 
 export interface AiCriterion {
@@ -331,6 +350,10 @@ export interface GradeView {
   needsReview: boolean;
   status: 'auto' | 'reviewed';
   teacherComment: string;
+  /** Set when the class's late work rule took marks off (or a teacher waived it). */
+  late?: { days: number; penalty: number; waived: boolean; before: number };
+  /** Set once the student has revised: how many times, the mark before, and what this version earned by itself. */
+  revision?: { count: number; before: number; own: number };
 }
 
 export interface LiveSession {
@@ -371,11 +394,13 @@ export interface NotificationItem {
   link: string;
   createdAt: string;
   read: boolean;
+  /** Listed, but never pops up: the reader chose that, or it came in their quiet hours. */
+  silent: boolean;
 }
 
 export interface CalendarItem {
   id: string;
-  type: 'due' | 'post' | 'event';
+  type: 'due' | 'post' | 'event' | 'step' | 'meeting';
   title: string;
   classId: string;
   className: string;
@@ -661,4 +686,436 @@ export interface ArenaResult {
   caught: string | null;
   found: string[];
   done: boolean;
+}
+
+// ---------- Round 13: teacher time ----------
+export interface LatePolicy {
+  on: boolean;
+  graceDays: number;
+  perDay: number;
+  max: number;
+}
+export interface QuietHours {
+  on: boolean;
+  from: string;
+  to: string;
+  weekends: boolean;
+}
+export interface BankComment {
+  id: string;
+  body: string;
+  shortcut: string;
+  uses: number;
+}
+export type AssistantAction = { label: string; link: string } | { label: string; remind: { classId: string; assignmentId: string; studentIds: string[] } };
+export interface AssistantMessage {
+  id: string;
+  role: 'teacher' | 'assistant';
+  content: string;
+  actions: AssistantAction[];
+  createdAt: string;
+}
+export interface CourseCopyPreview {
+  weeks: number;
+  assignments: { title: string; kind: string; dueAt: string | null }[];
+  lessons: number;
+  flashcards: number;
+  skippedDates: number;
+}
+
+// ---------- Round 14: live classroom ----------
+export interface QuizView {
+  id: string;
+  classId: string;
+  title: string;
+  state: 'lobby' | 'question' | 'answer' | 'done';
+  index: number;
+  total: number;
+  seconds: number;
+  /** Milliseconds left to answer, so clocks that disagree don't matter. */
+  msLeft: number;
+  isHost: boolean;
+  question: { prompt: string; choices: string[] } | null;
+  /** Which choice is right, and why. Sent only once the question has closed. */
+  correct: number | null;
+  explanation: string;
+  counts: number[];
+  answered: number;
+  players: { id: string; name: string; score: number; gained: number }[];
+  me: { joined: boolean; choice: number | null; right: boolean | null; gained: number; score: number; rank: number } | null;
+}
+export interface FocusSession {
+  id: string;
+  classId: string;
+  className: string;
+  teacherName: string;
+  assignmentId: string | null;
+  assignmentTitle: string;
+  endsAt: string;
+  msLeft: number;
+}
+export interface FocusRoster extends FocusSession {
+  students: { id: string; name: string; state: 'here' | 'away' | 'offline'; since: string | null; timesLeft: number; awayMs: number }[];
+}
+export interface HallPass {
+  id: string;
+  classId: string;
+  className: string;
+  studentId: string;
+  studentName: string;
+  reason: string;
+  minutes: number;
+  status: 'requested' | 'out' | 'returned' | 'denied' | 'cancelled';
+  requestedAt: string;
+  outAt: string | null;
+  backAt: string | null;
+  overdue: boolean;
+  approvedBy: string;
+}
+export interface LiveNow {
+  quizzes: { id: string; title: string; className: string }[];
+  focus: FocusSession | null;
+  /** A student's own open pass, or the passes in a teacher's classes that need attention. */
+  passes: HallPass[];
+}
+export interface SeatingPlan {
+  rows: number;
+  cols: number;
+  seats: Record<string, string>;
+}
+export interface SubPlanClass {
+  classId: string;
+  className: string;
+  subject: string;
+  starts: string;
+  ends: string;
+  room: string;
+  lesson: { title: string; plan: string; files: { id: string; name: string; url: string }[] } | null;
+  routines: string;
+  students: { id: string; name: string; group: string; supports: string }[];
+  seating: SeatingPlan | null;
+  due: string[];
+}
+
+// ---------- Round 15: AI and learning ----------
+export type SourceKind = 'material' | 'curriculum' | 'policy' | 'rubric';
+export interface SourceExcerpt {
+  n: number;
+  id: string;
+  name: string;
+  page: number;
+  unit: string;
+  text: string;
+}
+export interface SourceFile {
+  id: string;
+  kind: SourceKind;
+  name: string;
+  /** Where the original lives, for Drive and OneDrive files. */
+  link: string | null;
+  provider: string;
+  unit: string;
+  subject: string;
+  /** Pages the tutor can read. */
+  pages: number;
+  /** Why the tutor can't read it, if so. */
+  note: string;
+  addedBy: string;
+  createdAt: string;
+}
+export interface TutorCharacter {
+  id: string;
+  name: string;
+  voice: string;
+  /** Curriculum strand it covers. '' is the rest of the class. */
+  unit: string;
+  /** Things it likes to say, for the built-in tutor. */
+  lines: string[];
+}
+export interface Scenario {
+  id: string;
+  kind: 'debate' | 'interview' | 'roleplay';
+  title: string;
+  character: string;
+  brief: string;
+  points: string[];
+}
+export interface ShowMeView {
+  id: string;
+  label: string;
+  problem: string;
+  /** `work` is null when it is the student's turn to do the step. */
+  steps: { say: string; work: string | null }[];
+  hidden: number;
+  round: number;
+  tries: number;
+  done: boolean;
+}
+export type ReadingLevel = 'easier' | 'on' | 'stretch';
+export interface ReadingVersions {
+  on: boolean;
+  easier: string;
+  stretch: string;
+}
+export type ResubmitCount = 'latest' | 'best' | 'average' | 'cap';
+export interface ResubmitPolicy {
+  on: boolean;
+  /** Days after the due date that students can still revise. Answer review stays closed until then. */
+  days: number;
+  tries: number;
+  count: ResubmitCount;
+  cap: number;
+}
+export interface WorkVersion {
+  n: number;
+  submittedAt: string;
+  percent: number;
+  answers: Record<string, string>;
+  earned: Record<string, number>;
+  comment: string;
+}
+
+// ---------- Round 16: students ----------
+export type ReminderGroup = 'work' | 'marks' | 'class' | 'messages' | 'study' | 'clubs';
+export type ReminderHow = 'popup' | 'list' | 'off';
+export interface ReminderPrefs {
+  /** Hours before a due date to remind, such as [24, 3]. */
+  leads: number[];
+  how: Record<ReminderGroup, ReminderHow>;
+  quiet: QuietHours;
+}
+export interface WorkStep {
+  id: string;
+  title: string;
+  dueOn: string;
+  done: boolean;
+}
+export interface FeedbackRequest {
+  id: string;
+  title: string;
+  closed: boolean;
+  createdAt: string;
+  answered: number;
+  /** Staff only, and only once enough students answered to keep it anonymous. */
+  results: { counts: number[]; helped: string[]; unclear: string[] } | null;
+  mine: boolean;
+}
+export interface VolunteerEntry {
+  id: string;
+  place: string;
+  activity: string;
+  doneOn: string;
+  hours: number;
+  supervisor: string;
+  email: string;
+  status: 'waiting' | 'confirmed' | 'declined';
+  answeredBy: string;
+  note: string;
+  /** The link for the supervisor. Only the student sees it, and only while waiting. */
+  token: string | null;
+}
+export interface ProjectSummary {
+  id: string;
+  title: string;
+  brief: string;
+  dueAt: string | null;
+  groups: { id: string; name: string; members: { id: string; name: string }[]; done: number; total: number }[];
+}
+export interface ProjectGroupView {
+  id: string;
+  name: string;
+  classId: string;
+  project: { id: string; title: string; brief: string; dueAt: string | null };
+  tasks: { id: string; title: string; ownerId: string | null; ownerName: string; status: 'todo' | 'doing' | 'done'; dueOn: string | null }[];
+  files: { id: string; name: string; url: string; addedBy: string; at: string }[];
+  messages: { id: string; authorId: string; author: string; body: string; at: string }[];
+  log: { who: string; text: string; at: string }[];
+  members: { id: string; name: string; done: number; files: number; messages: number; lastAt: string | null }[];
+}
+export interface OfficeSlot {
+  id: string;
+  teacherId: string;
+  teacherName: string;
+  startsAt: string;
+  minutes: number;
+  place: string;
+  topic: string;
+  /** Staff see who booked. Students see only whether it is theirs. */
+  studentName: string;
+  mine: boolean;
+  open: boolean;
+}
+export interface ClubView {
+  id: string;
+  kind: 'club' | 'team';
+  name: string;
+  about: string;
+  leadId: string;
+  leadName: string;
+  askFirst: boolean;
+  members: number;
+  mine: 'in' | 'asked' | null;
+  canEdit: boolean;
+  next: { title: string; startsAt: string; place: string } | null;
+}
+export interface ClubDetail extends ClubView {
+  events: { id: string; title: string; startsAt: string; place: string }[];
+  posts: { id: string; author: string; body: string; at: string }[];
+  roster: { id: string; name: string; status: 'in' | 'asked' }[];
+}
+
+// ---------- Round 17: parents ----------
+export type GuardianAccess = 'full' | 'view' | 'none';
+export interface ParentAlert {
+  id: string;
+  studentId: string;
+  studentName: string;
+  kind: 'average' | 'mark' | 'late';
+  value: number;
+}
+export interface AbsenceReport {
+  id: string;
+  studentId: string;
+  studentName: string;
+  fromOn: string;
+  /** The day they are back. */
+  backOn: string;
+  reason: string;
+  /** Only the office and the parent who wrote it. */
+  note: string;
+  mine: boolean;
+  createdAt: string;
+}
+export interface SchoolEvent {
+  id: string;
+  title: string;
+  body: string;
+  startsAt: string;
+  place: string;
+  author: string;
+  capacity: number | null;
+  coming: number;
+  /** Parents: how many people you said are coming, or null when you haven't answered. */
+  people: number | null;
+  jobs: { id: string; title: string; needed: number; filled: number; mine: boolean; names: string[] }[];
+  /** Staff only. */
+  replies: { name: string; people: number }[];
+  canEdit: boolean;
+}
+export interface BusStatus {
+  status: 'ontime' | 'late' | 'cancelled';
+  minutes: number;
+  note: string;
+  at: string | null;
+}
+export interface LunchBus {
+  studentId: string;
+  studentName: string;
+  balance: number;
+  entries: { what: string; cents: number; at: string }[];
+  bus: ({ name: string; stop: string } & BusStatus) | null;
+}
+export interface FamilyLink {
+  studentId: string;
+  studentName: string;
+  lock: boolean;
+  guardians: { id: string; name: string; email: string; access: GuardianAccess; note: string }[];
+}
+export interface NewsItem {
+  id: string;
+  title: string;
+  body: string;
+  author: string;
+  createdAt: string;
+  pinned: boolean;
+  read: boolean;
+  /** Whose it is about. Empty when it is for the whole school. */
+  children: { id: string; name: string }[];
+}
+
+// ---------- Round 18: schools ----------
+export interface EmergencyNow {
+  id: string;
+  kind: string;
+  title: string;
+  drill: boolean;
+  text: string;
+  startedAt: string;
+  updates: { text: string; at: string }[];
+  /** Staff only. */
+  mine: { status: 'safe' | 'help'; note: string } | null;
+  staff: boolean;
+}
+export interface EmergencyBoard {
+  id: string;
+  title: string;
+  drill: boolean;
+  inside: string;
+  families: string;
+  startedAt: string;
+  endedAt: string | null;
+  updates: { inside: string; families: string; at: string }[];
+  staff: { id: string; name: string; status: 'safe' | 'help' | null; note: string; at: string | null }[];
+}
+export type SurveyGroup = 'students' | 'parents' | 'staff';
+export interface SurveyQuestion {
+  id: string;
+  type: 'scale' | 'choice' | 'text';
+  prompt: string;
+  choices?: string[];
+}
+export interface SurveyView {
+  id: string;
+  title: string;
+  intro: string;
+  audience: SurveyGroup[];
+  questions: SurveyQuestion[];
+  closesOn: string;
+  open: boolean;
+  shared: boolean;
+  answered: boolean;
+}
+export interface SurveyResults extends SurveyView {
+  groups: {
+    group: SurveyGroup;
+    asked: number;
+    answered: number;
+    /** Null until enough people in the group answered to keep them anonymous. */
+    questions: { id: string; counts: number[]; texts: string[] }[] | null;
+  }[];
+}
+export interface TrainingLesson {
+  id: string;
+  title: string;
+  minutes: number;
+  body: string;
+  checks: { q: string; choices: string[] }[];
+  own: boolean;
+  required: boolean;
+  dueOn: string | null;
+  doneAt: string | null;
+}
+export interface TimetableSlot {
+  classId: string;
+  className: string;
+  teacherId: string;
+  teacherName: string;
+  weekday: number;
+  starts: string;
+  ends: string;
+  room: string;
+}
+export interface BellPeriod {
+  name: string;
+  starts: string;
+  ends: string;
+}
+export interface Bookable {
+  id: string;
+  kind: 'room' | 'equipment';
+  name: string;
+  details: string;
+  quantity: number;
+  /** One entry per bell period on the chosen day. */
+  slots: { free: number; why: string; mine: { id: string; quantity: number } | null }[];
 }

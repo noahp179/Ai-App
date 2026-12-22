@@ -1,4 +1,5 @@
 import type { Db } from '../../src/core/db/database';
+import { migrateRound3 } from './schemaRound3';
 
 /** Classroom schema. One SQLite file per deployment; a deployment can hold several schools. */
 export function migrateClassroom(db: Db): void {
@@ -708,6 +709,49 @@ export function migrateClassroom(db: Db): void {
       db.userVersion = 17;
     });
   }
+  if (db.userVersion < 18) {
+    db.tx(() => {
+      db.exec(`
+        -- Late work rules, one set per class: {"on", "graceDays", "perDay", "max"}. Percent points off the final mark.
+        ALTER TABLE classes ADD COLUMN late_policy TEXT NOT NULL DEFAULT '';
+        ALTER TABLE classes ADD COLUMN copied_from TEXT;
+        -- raw_percent is the mark before the late penalty, so a teacher can waive it.
+        ALTER TABLE grades ADD COLUMN raw_percent REAL;
+        ALTER TABLE grades ADD COLUMN late_penalty REAL NOT NULL DEFAULT 0;
+        ALTER TABLE grades ADD COLUMN late_days INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE grades ADD COLUMN late_waived INTEGER NOT NULL DEFAULT 0;
+        -- Staff quiet hours: {"on", "from", "to", "weekends"}, in the teacher's own time zone.
+        ALTER TABLE users ADD COLUMN quiet_hours TEXT NOT NULL DEFAULT '';
+        CREATE TABLE message_holds (
+          message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          until TEXT NOT NULL,
+          PRIMARY KEY (message_id, user_id)
+        );
+        CREATE INDEX message_holds_until ON message_holds(until);
+        CREATE TABLE comment_bank (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          body TEXT NOT NULL,
+          shortcut TEXT NOT NULL DEFAULT '',
+          uses INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX comment_bank_user ON comment_bank(user_id);
+        CREATE TABLE assistant_messages (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          role TEXT NOT NULL CHECK (role IN ('teacher', 'assistant')),
+          content TEXT NOT NULL,
+          actions TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX assistant_messages_user ON assistant_messages(user_id, created_at);
+      `);
+      db.userVersion = 18;
+    });
+  }
+  migrateRound3(db);
 }
 
 function migrateV1(db: Db): void {

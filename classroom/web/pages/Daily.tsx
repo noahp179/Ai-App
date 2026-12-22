@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { ReportedAbsences } from './Family';
+import { useEffect, useState } from 'react';
 import type { CurriculumView, TodayPeriod } from '../../shared';
 import { api, go, useLoad } from '../api';
 import { Badge, Empty, Err, Field, Md, useAction } from '../ui';
+import { AddFile } from './AiLearning';
 import { SkillTags } from './Learning';
 
 const DAY = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -131,14 +133,14 @@ const LABEL: Record<Status, string> = { present: 'Present', absent: 'Absent', la
 /** Attendance in two taps: everyone starts present; tap a name to mark them away, then save. */
 export function AttendanceTab({ classId }: { classId: string }) {
   const [date, setDate] = useState<string | null>(null);
-  const { data, error, reload } = useLoad<{ date: string; period: { starts: string; ends: string; room: string } | null; taken: boolean; students: { id: string; name: string; status: Status | null; note: string }[] }>(
+  const { data, error, reload } = useLoad<{ date: string; period: { starts: string; ends: string; room: string } | null; taken: boolean; students: { id: string; name: string; status: Status | null; note: string; reported: string | null }[] }>(
     `/classes/${classId}/attendance${date ? `?date=${date}` : ''}`,
   );
   const [marks, setMarks] = useState<Record<string, Status>>({});
   const [saved, setSaved] = useState('');
   const a = useAction();
   useEffect(() => {
-    if (data) setMarks(Object.fromEntries(data.students.map((s) => [s.id, s.status ?? 'present'])));
+    if (data) setMarks(Object.fromEntries(data.students.map((s) => [s.id, s.status ?? (s.reported ? 'excused' : 'present')])));
   }, [data]);
   useEffect(() => setSaved(''), [date]);
   if (!data) return <Err msg={error} />;
@@ -162,7 +164,7 @@ export function AttendanceTab({ classId }: { classId: string }) {
           </span>
         </div>
       </div>
-      <p className="muted small">Everyone starts as present. Tap a student to change them: absent, late, excused, then back to present. Parents of absent students are told when you save, and so is the office.</p>
+      <p className="muted small">Everyone starts as present. Tap a student to change them: absent, late, excused, then back to present. Students whose family reported an absence start as excused. Parents of other absent students are told when you save, and so is the office.</p>
       <div className="attendance-grid">
         {data.students.map((s) => {
           const st = marks[s.id] ?? 'present';
@@ -170,6 +172,7 @@ export function AttendanceTab({ classId }: { classId: string }) {
             <button key={s.id} className={`att ${st}`} onClick={() => (setMarks({ ...marks, [s.id]: NEXT[st] }), setSaved(''))}>
               <span className="att-name">{s.name}</span>
               <span className="att-status">{LABEL[st]}</span>
+              {s.reported && <span className="att-reported">Family says: {s.reported.toLowerCase()}</span>}
             </button>
           );
         })}
@@ -206,7 +209,6 @@ export function LessonsTab({ classId }: { classId: string }) {
   const cur = useLoad<{ curriculum: CurriculumView | null }>(`/classes/${classId}/curriculum`);
   const [edit, setEdit] = useState<(Omit<Lesson, 'id' | 'files'> & { id?: string; files: Lesson['files'] }) | null>(null);
   const [showTimes, setShowTimes] = useState(false);
-  const file = useRef<HTMLInputElement>(null);
   const a = useAction();
   if (!data) return <Err msg={error} />;
   const classDays = data.days.length ? [...new Set(data.days)] : [1, 2, 3, 4, 5];
@@ -218,6 +220,12 @@ export function LessonsTab({ classId }: { classId: string }) {
     a.run(async () => {
       const l = await api<Lesson>('PUT', `/classes/${classId}/lessons/${edit!.date}`, { title: edit!.title, plan: edit!.plan, codes: edit!.codes });
       setEdit({ ...edit!, id: l.id, files: l.files });
+      reload();
+    });
+  const attach = (name: string, url: string) =>
+    void a.run(async () => {
+      const { id } = await api<{ id: string }>('POST', `/lessons/${edit!.id}/files`, { name, url });
+      setEdit({ ...edit!, files: [...edit!.files, { id, name, url }] });
       reload();
     });
   return (
@@ -295,43 +303,14 @@ export function LessonsTab({ classId }: { classId: string }) {
                       })
                     }
                   />
-                  <div className="row">
-                    <button onClick={() => file.current?.click()}>Attach a file</button>
-                    <button
-                      onClick={() => {
-                        const url = prompt('Link to a page, video or document');
-                        if (url)
-                          void a.run(async () => {
-                            const { id } = await api<{ id: string }>('POST', `/lessons/${edit.id}/files`, { name: url.replace(/^https?:\/\//, '').slice(0, 60), url });
-                            setEdit({ ...edit, files: [...edit.files, { id, name: url.replace(/^https?:\/\//, '').slice(0, 60), url }] });
-                            reload();
-                          });
-                      }}
-                    >
-                      Add a link
-                    </button>
-                    <input
-                      ref={file}
-                      type="file"
-                      hidden
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        e.target.value = '';
-                        if (!f) return;
-                        if (f.size > 2_000_000) return a.setError('Files can be up to 2 MB here. Add a link for bigger files.');
-                        const url = await new Promise<string>((res) => {
-                          const r = new FileReader();
-                          r.onload = () => res(String(r.result));
-                          r.readAsDataURL(f);
-                        });
-                        void a.run(async () => {
-                          const { id } = await api<{ id: string }>('POST', `/lessons/${edit.id}/files`, { name: f.name, url });
-                          setEdit({ ...edit, files: [...edit.files, { id, name: f.name, url }] });
-                          reload();
-                        });
-                      }}
-                    />
-                  </div>
+                  <AddFile
+                    maxMb={10}
+                    anyLink
+                    busy={a.busy}
+                    onError={a.setError}
+                    onFile={(name, url) => attach(name, url)}
+                    onLink={(url, name) => attach(name || url.replace(/^https?:\/\//, '').slice(0, 60), url)}
+                  />
                 </>
               )}
               <Err msg={a.error} />
@@ -451,6 +430,7 @@ export function SubTodayTab({ classId }: { classId: string }) {
             <p className="muted">The teacher hasn't left a lesson plan for today.</p>
           )}
           <div className="row">
+            <button onClick={() => go('sub-plan')}>Full plan, seats and notes</button>
             <button className="primary" onClick={() => go(`class/${classId}/attendance`)}>
               Take attendance
             </button>
@@ -477,6 +457,7 @@ export function SchoolAttendanceTab() {
           {fmtLong(data.date)} · {absent} absences · {data.classes.filter((k) => !k.taken).length} classes not taken yet
         </span>
       </div>
+      <ReportedAbsences date={data.date} />
       <table className="compact">
         <thead>
           <tr>

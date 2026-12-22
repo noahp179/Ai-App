@@ -58,6 +58,7 @@ interface ParentForm {
   author: string;
   answer: 'yes' | 'no' | null;
   signedName: string;
+  canSign: boolean;
   respondedAt: string | null;
   paid: boolean;
   done: boolean;
@@ -126,6 +127,7 @@ export function AnnouncementsBar() {
   const shown = (list.data ?? []).filter((a) => !hidden.includes(a.id)).slice(0, 3);
   if (!shown.length) return null;
   const hide = (id: string) => {
+    void api('POST', `/announcements/${id}/read`).catch(() => {});
     const next = [...hidden, id];
     setHidden(next);
     localStorage.setItem('teachaid.hiddenAnn', JSON.stringify(next.slice(-100)));
@@ -683,7 +685,8 @@ function ParentFormCard({ f, onDone }: { f: ParentForm; onDone: () => void }) {
         {f.feeCents > 0 && <Badge tone="info">{money(f.feeCents)}</Badge>}
       </div>
       {f.body && <Md text={f.body} />}
-      {f.needsConsent && !signed && (
+      {f.needsConsent && !signed && !f.canSign && <p className="muted small">The school has set your account to view only for {f.studentName.split(' ')[0]}, so another guardian signs this.</p>}
+      {f.needsConsent && !signed && f.canSign && (
         <div className="sign-box">
           <div className="row">
             <button className={answer === 'yes' ? 'pick active' : 'pick'} onClick={() => setAnswer('yes')}>

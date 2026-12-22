@@ -13,14 +13,17 @@ const STATUS_TONE: Record<string, 'good' | 'warn' | 'bad' | 'info' | 'plain'> = 
 const STATUS_LABEL: Record<string, string> = { graded: 'Graded', submitted: 'Turned in', missing: 'Missing', started: 'In progress', assigned: 'To do', excused: 'Excused', scheduled: 'Scheduled' };
 
 function label(it: CalendarItem): string {
+  if (it.type === 'step') return `Step: ${it.title}`;
   if (it.type === 'post') return `Posts: ${it.title}`;
   if (it.type === 'event') return it.kind === 'test' ? `Test: ${it.title}` : it.kind === 'no_school' ? `No school: ${it.title}` : it.title;
   return it.title;
 }
 
 export function CalendarPage({ me }: { me: Me }) {
-  const staff = me.role !== 'student';
-  const classes = useLoad<ClassSummary[]>('/classes');
+  const parent = me.role === 'parent';
+  const staff = me.role !== 'student' && !parent;
+  // A parent's calendar is coloured and filtered by child, everyone else's by class.
+  const classes = useLoad<ClassSummary[]>(parent ? '/parent/kids' : '/classes');
   const [view, setView] = useState<'month' | 'agenda'>('month');
   const [cursor, setCursor] = useState(() => {
     const d = new Date();
@@ -39,7 +42,7 @@ export function CalendarPage({ me }: { me: Me }) {
   const [from, to] = view === 'month' ? [gridStart, gridEnd] : [agendaFrom, agendaTo];
   const cal = useLoad<CalendarItem[]>(`/calendar?from=${from.toISOString()}&to=${to.toISOString()}`);
   useEvents((ev) => (ev === 'assigned' || ev === 'graded' || ev === 'notification') && cal.reload());
-  const color = (classId: string) => COLORS[Math.max(0, (classes.data ?? []).findIndex((k) => k.id === classId)) % COLORS.length];
+  const color = (classId: string) => !classId ? '#5f6b85' : COLORS[Math.max(0, (classes.data ?? []).findIndex((k) => k.id === classId)) % COLORS.length];
   // A school-wide no-school day is entered once per class: show it once.
   const seen = new Set<string>();
   const items = (cal.data ?? []).filter((it) => {
@@ -62,12 +65,12 @@ export function CalendarPage({ me }: { me: Me }) {
     <div className="page wide-page">
       <div className="page-head">
         <div>
-          <h1>Calendar</h1>
-          <p className="muted">{staff ? 'Due dates, scheduled posts and class events across your classes.' : 'Everything due across your classes, plus tests and events.'}</p>
+          <h1>{parent ? 'Family calendar' : 'Calendar'}</h1>
+          <p className="muted">{parent ? 'Every child’s due dates, tests, events and interviews in one place.' : staff ? 'Due dates, scheduled posts and class events across your classes.' : 'Everything due across your classes, plus tests and events.'}</p>
         </div>
         <div className="row tight">
           <select className="auto" value={only} onChange={(e) => setOnly(e.target.value)}>
-            <option value="">All classes</option>
+            <option value="">{parent ? 'Everyone' : 'All classes'}</option>
             {(classes.data ?? []).map((k) => (
               <option key={k.id} value={k.id}>
                 {k.name}
@@ -127,9 +130,9 @@ export function CalendarPage({ me }: { me: Me }) {
                     <a
                       key={it.id}
                       href={`#/${it.link}`}
-                      className={`chip ${it.type}${it.kind === 'no_school' ? ' no-school' : ''}${it.status === 'missing' ? ' missing' : ''}${it.status === 'graded' || it.status === 'submitted' ? ' done' : ''}`}
+                      className={`chip ${it.type}${it.kind === 'no_school' ? ' no-school' : ''}${it.status === 'missing' ? ' missing' : ''}${it.status === 'graded' || it.status === 'submitted' || it.status === 'done' ? ' done' : ''}`}
                       style={{ ['--c' as string]: color(it.classId) }}
-                      title={`${it.className} · ${label(it)}${it.allDay ? '' : ` · ${time(it.at)}`}${it.status ? ` · ${STATUS_LABEL[it.status] ?? it.status}` : ''}`}
+                      title={`${it.className ? `${it.className} · ` : ''}${label(it)}${it.allDay ? '' : ` · ${time(it.at)}`}${it.status ? ` · ${STATUS_LABEL[it.status] ?? it.status}` : ''}`}
                     >
                       {label(it)}
                     </a>
@@ -159,7 +162,7 @@ export function CalendarPage({ me }: { me: Me }) {
                         <strong>{label(it)}</strong>
                         <span className="muted small">
                           {it.className}
-                          {it.allDay ? '' : ` · ${it.type === 'due' ? 'due ' : ''}${time(it.at)}`}
+                          {it.allDay ? '' : `${it.className ? ' · ' : ''}${it.type === 'due' ? 'due ' : ''}${time(it.at)}`}
                         </span>
                       </span>
                       {it.type === 'due' && it.status && <Badge tone={STATUS_TONE[it.status] ?? 'plain'}>{STATUS_LABEL[it.status] ?? it.status}</Badge>}
