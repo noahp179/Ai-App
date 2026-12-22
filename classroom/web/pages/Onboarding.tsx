@@ -469,7 +469,7 @@ function AiChoiceStep({ answers }: { answers: Record<string, string> }) {
       </div>
       {pick !== 'demo' && (
         <label className="field">
-          <span className="field-label">API key (optional, you can add it later under School, then Settings)</span>
+          <span className="field-label">API key (optional, you can add it later under Manage school, then Settings)</span>
           <input type="password" value={key} placeholder="Paste your key" onChange={(e) => ((answers.key = e.target.value), setKey(e.target.value))} />
         </label>
       )}
@@ -559,7 +559,7 @@ export function InvitePanel({ invite }: { invite: NonNullable<OnboardingView['in
         <button onClick={() => copy('code', invite.code)}>{copied === 'code' ? 'Copied ✓' : 'Copy code'}</button>
       </div>
       <p className="muted small">
-        {staff ? 'Teachers can also sign up with “Teacher” and this code. You can find it any time under School, then Settings.' : 'Students can also pick “Join a class” when they sign up and type the code. It’s always on your class page.'}
+        {staff ? 'Teachers can also pick “I’m a teacher” on the sign-in page and type this code. You can find it any time under Manage school, then Settings.' : 'Students can also pick “I’m a student” on the sign-in page and type the code. It’s always on your class page.'}
       </p>
     </div>
   );

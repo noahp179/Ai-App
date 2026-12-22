@@ -343,7 +343,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       const admins = db.all<{ id: string }>("SELECT id FROM users WHERE school_id = ? AND role = 'admin'", [schoolId]);
       if (spent >= sc.ai_budget_cents) {
         for (const ad of admins)
-          notifyOnce(ad.id, { kind: 'budget', title: 'AI budget used up for this month', body: 'Students now get the built-in tutor until next month. Raise the budget under School to switch back.', link: 'school/ai-usage', key: `budget100:${month}` });
+          notifyOnce(ad.id, { kind: 'budget', title: 'AI budget used up for this month', body: 'Students now get the built-in tutor until next month. Raise the budget under Manage school, then AI, to switch back.', link: 'school/ai-usage', key: `budget100:${month}` });
         return { provider: 'demo', model: '', baseUrl: '', key: '' };
       }
       if (spent >= sc.ai_budget_cents * 0.8)
@@ -2135,7 +2135,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const days = Math.min(60, Math.max(1, Number(c.url.searchParams.get('days') ?? 14) || 14));
     const exclude = (c.url.searchParams.get('exclude') ?? '').split(',').filter(Boolean);
     const loads = classLoads(id!, from, days, tz, exclude);
-    return { days: loads, suggested: suggestDay(loads.filter((d) => d.date >= today), c.url.searchParams.get('kind') === 'test') };
+    return { days: loads, suggested: suggestDay(loads.filter((d) => d.date > today), c.url.searchParams.get('kind') === 'test') };
   });
   /** Spreads drafts over school days around busy days, then (with apply) sets their due and posting times. */
   const scheduleDrafts = (u: UserRow, k: ClassRow, drafts: AssignmentRow[], body: Row) => {
@@ -2587,7 +2587,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       }
     }
     if (!questions.length)
-      throw new HttpError(400, `The co-pilot needs the school's AI key to write questions for ${missing.join(', ')}. Add one under School settings, or pick other expectations.`);
+      throw new HttpError(400, `The co-pilot needs the school's AI key to write questions for ${missing.join(', ')}. Add one under Manage school, then Settings, or pick other expectations.`);
     const covered = [...new Set(questions.flatMap((q) => q.skills ?? []))];
     const strands = [...new Set(covered.map((cd) => exps.find((e) => e.code === cd)?.strand).filter(Boolean))];
     const title = titleIn || `${strands.join(' and ') || 'Skills'} ${kind === 'test' ? 'test' : kind === 'practice' ? 'practice' : 'homework'}`;
@@ -3535,7 +3535,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const p = db.get<{ name: string }>('SELECT name FROM users WHERE id = ?', [parentId]);
     if (!db.get('SELECT 1 FROM open_links WHERE parent_id = ? AND student_id = ?', [parentId, row.student_id])) {
       for (const ad of db.all<{ id: string }>("SELECT id FROM users WHERE school_id = ? AND role = 'admin'", [st.school_id]))
-        notify(ad.id, { kind: 'parent', title: `${p?.name ?? 'Someone'} asked to follow ${st.name}`, body: 'They can’t see anything until you allow it under School, Families.', link: 'school/families' });
+        notify(ad.id, { kind: 'parent', title: `${p?.name ?? 'Someone'} asked to follow ${st.name}`, body: 'They can’t see anything until you allow it under Manage school, then Families.', link: 'school/families' });
       return;
     }
     notify(row.student_id, { kind: 'parent', title: `${p?.name ?? 'A parent'} can now see your progress`, body: 'They see grades, due dates and a weekly summary. They can’t read your chats.', link: 'progress' });
@@ -5812,7 +5812,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (!s) throw new HttpError(404, 'Time not found.');
     db.run('DELETE FROM interview_slots WHERE id = ?', [s.id]);
     if (s.parent_id)
-      notify(s.parent_id, { kind: 'interview', title: `${u.name} cancelled your interview`, body: `It was set for ${dueText(s.starts_at, s.parent_id)}. You can book another time.`, link: 'interviews' });
+      notify(s.parent_id, { kind: 'interview', title: `${u.name} cancelled your interview`, body: `It was set for ${dueText(s.starts_at, s.parent_id).replace('Due ', '')}. You can book another time.`, link: 'interviews' });
     return { ok: true };
   });
   /** The teachers of a parent's children, with their open times and the parent's bookings. */
@@ -5848,7 +5848,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       throw new HttpError(409, 'You already have a time with this teacher for this child. Cancel it first to pick another.');
     const r = db.run('UPDATE interview_slots SET parent_id = ?, student_id = ?, note = ?, booked_at = ? WHERE id = ? AND parent_id IS NULL', [u.id, sid, str(c.body, 'note', { optional: true, max: 500 }), now(opts), s.id]);
     if (!Number((r as { changes?: number }).changes ?? 1)) throw new HttpError(409, 'Someone just booked that time. Pick another one.');
-    notify(s.teacher_id, { kind: 'interview', title: `Interview booked: ${u.name} (${nameOf(sid)})`, body: dueText(s.starts_at, s.teacher_id), link: 'interviews' });
+    notify(s.teacher_id, { kind: 'interview', title: `Interview booked: ${u.name} (${nameOf(sid)})`, body: dueText(s.starts_at, s.teacher_id).replace('Due ', ''), link: 'interviews' });
     return slotView(db.get<SlotRow>('SELECT * FROM interview_slots WHERE id = ?', [s.id])!);
   });
   route('POST', '/interviews/slots/:id/cancel', (c, [id]) => {

@@ -388,8 +388,8 @@ export function TeachersCard({ classId, canManage }: { classId: string; canManag
       </ul>
       {canManage && (
         <div className="row wrap">
-          <input placeholder="Teacher's email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
-          <select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
+          <input aria-label="Teacher's email" placeholder="Teacher's email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+          <select aria-label="Role" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
             <option value="co">Co-teacher</option>
             <option value="sub">Substitute for one day</option>
           </select>

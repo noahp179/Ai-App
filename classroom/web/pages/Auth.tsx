@@ -98,7 +98,7 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
           </Field>
         )}
         {mode === 'teacher' && (
-          <Field label="School code" hint="Your school admin finds it under School, then Settings.">
+          <Field label="School code" hint="Your school admin finds it under Manage school, then Settings.">
             <input required value={f.teacherCode} onChange={(e) => setF({ ...f, teacherCode: e.target.value.toUpperCase() })} />
           </Field>
         )}

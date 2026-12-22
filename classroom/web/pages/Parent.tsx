@@ -157,7 +157,7 @@ function ChildCard({ child }: { child: ChildSummary }) {
           {missing > 0 ? <Badge tone="bad">{missing} missing</Badge> : <Badge tone="good">Nothing missing</Badge>}
         </div>
       </div>
-      <table className="compact">
+      <table className="compact stack">
         <thead>
           <tr>
             <th>Class</th>
@@ -173,12 +173,12 @@ function ChildCard({ child }: { child: ChildSummary }) {
               <td>
                 <strong>{k.name}</strong>
               </td>
-              <td>{k.teacherName}</td>
-              <td>
+              <td data-label="Teacher">{k.teacherName}</td>
+              <td data-label="Average">
                 <Badge tone={tone(k.average)}>{pct(k.average)}</Badge>
               </td>
-              <td>{k.aiAverage === null ? '–' : Math.round(k.aiAverage)}</td>
-              <td className="small">{k.recent[0] ? `${k.recent[0].title}: ${pct(k.recent[0].percent)}` : <span className="muted">None yet</span>}</td>
+              <td data-label="AI-use score">{k.aiAverage === null ? '–' : Math.round(k.aiAverage)}</td>
+              <td className="small" data-label="Latest grade">{k.recent[0] ? `${k.recent[0].title}: ${pct(k.recent[0].percent)}` : <span className="muted">None yet</span>}</td>
             </tr>
           ))}
         </tbody>
@@ -251,7 +251,7 @@ function ChildPage({ child, error }: { child: ChildSummary | null; error: string
           {k.recent.length === 0 ? (
             <p className="muted small">No grades yet.</p>
           ) : (
-            <table className="compact">
+            <table className="compact stack">
               <thead>
                 <tr>
                   <th>Work</th>
@@ -264,13 +264,15 @@ function ChildPage({ child, error }: { child: ChildSummary | null; error: string
               <tbody>
                 {k.recent.map((r, i) => (
                   <tr key={i}>
-                    <td>{r.title}</td>
                     <td>
+                      <strong>{r.title}</strong>
+                    </td>
+                    <td data-label="Grade">
                       <Badge tone={tone(r.percent)}>{pct(r.percent)}</Badge>
                     </td>
-                    <td>{r.aiScore === null ? '–' : Math.round(r.aiScore)}</td>
-                    <td className="small">{r.comment || <span className="muted">–</span>}</td>
-                    <td className="small muted">{fmtDay(r.gradedAt)}</td>
+                    <td data-label="AI use">{r.aiScore === null ? '–' : Math.round(r.aiScore)}</td>
+                    <td className="small" data-label="Teacher comment">{r.comment || <span className="muted">–</span>}</td>
+                    <td className="small muted" data-label="Graded">{fmtDay(r.gradedAt)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -359,7 +361,7 @@ export function InviteParentCard() {
         </ul>
       )}
       {made ? (
-        <Field label="Give this code to your parent" hint={`They enter it at sign-up under "Parent". It works once, until ${fmtDay(made.expiresAt)}.`}>
+        <Field label="Give this code to your parent" hint={`They choose “I’m a parent” on the sign-in page and type it in. It works once, until ${fmtDay(made.expiresAt)}.`}>
           <code className="code big-code">{made.code}</code>
         </Field>
       ) : (

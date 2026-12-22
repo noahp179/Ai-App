@@ -885,7 +885,7 @@ export function BookingsPage({ isAdmin }: { isAdmin: boolean }) {
         <strong>{day(date)}</strong>
       </div>
       <Err msg={error ?? a.error} />
-      {data && !data.bells.length && <Empty>The office needs to set the bell times first, under School, Timetable.</Empty>}
+      {data && !data.bells.length && <Empty>The office needs to set the bell times first, under Manage school, then Staff and timetable.</Empty>}
       {data && data.bells.length > 0 && data.items.length === 0 && <Empty>Nothing to book yet.</Empty>}
       {data && data.bells.length > 0 && data.items.length > 0 && (
         <div className="card table-wrap">

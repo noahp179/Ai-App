@@ -286,7 +286,7 @@ export function InterviewsTeacherPage() {
               ))}
             </select>
           </label>
-          <input className="medium-input" aria-label="Room or video link" placeholder="Room or video link" value={location} onChange={(e) => setLocation(e.target.value)} />
+          <input className="grow-input" aria-label="Room or video link" placeholder="Room or video link" value={location} onChange={(e) => setLocation(e.target.value)} />
           <button className="primary" disabled={act.busy} onClick={() => act.run(async () => (await api('POST', '/interviews/slots', { date, from, to, minutes, gap, location }), slots.reload()))}>
             Add times
           </button>
@@ -742,7 +742,7 @@ export function PayPage({ paymentId }: { paymentId: string }) {
           </>
         ) : x.provider === 'demo' ? (
           <>
-            <div className="notice">Demo payments: no card is needed and no money moves. A school connects its payment provider under School settings.</div>
+            <div className="notice">Demo payments: no card is needed and no money moves. A school connects its payment provider under Manage school, then Settings.</div>
             <div className="row top-gap">
               <button className="primary" disabled={act.busy} onClick={() => act.run(async () => (await api('POST', `/payments/${paymentId}/demo-confirm`), p.reload()))}>
                 Complete demo payment
@@ -773,7 +773,7 @@ export function PaymentSettings() {
       <h3 className="no-margin">Fee payments</h3>
       <p className="muted small">Parents pay trip and activity fees from the Forms page. Stripe sends them to its own secure checkout page, so TeachAID never sees card details.</p>
       <div className="row wrap">
-        <select value={cur} onChange={(e) => setProvider(e.target.value)}>
+        <select aria-label="Payment provider" value={cur} onChange={(e) => setProvider(e.target.value)}>
           <option value="demo">Demo payments (no money moves)</option>
           <option value="stripe">Stripe</option>
         </select>

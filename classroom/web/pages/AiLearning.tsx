@@ -2,7 +2,7 @@
 // role-plays, worked examples that fade out, reading levels, and revise and resubmit.
 import { useEffect, useRef, useState } from 'react';
 import type { ReadingLevel, ReadingVersions, ResubmitPolicy, Scenario, ShowMeView, SourceFile, SourceKind, StudentAssignment, TutorCharacter, WorkVersion } from '../../shared';
-import { api, fmtDate, go, useLoad } from '../api';
+import { api, fmtDate, go, useLoad, noStop } from '../api';
 import { Badge, Empty, Err, Field, Loading, Md, pct, useAction, sure } from '../ui';
 import { TutorPanel } from './Chat';
 import { TutorStyleCard } from './Tutoring';
@@ -709,7 +709,7 @@ export function ReviseCard({ assignmentId, revise: r, percent, onChange }: { ass
     return (
       <div className="notice row between wrap">
         <span>
-          <strong>You are revising.</strong> Your mark of {pct(percent)} stands until you hand this in. {r.rule} Hand in by {fmtDate(r.until)}.
+          <strong>You are revising.</strong> Your mark of {pct(percent)} stands until you hand this in. {r.rule} Hand in by {noStop(fmtDate(r.until))}.
         </span>
         <button className="small" disabled={a.busy} onClick={() => a.run(async () => (await api('POST', `/assignments/${assignmentId}/revise/cancel`), onChange()))}>
           Keep my old version
@@ -724,7 +724,7 @@ export function ReviseCard({ assignmentId, revise: r, percent, onChange }: { ass
         <div>
           <strong>You can revise this</strong>
           <div className="muted small">
-            Use the feedback, fix your answers and hand it in again by {fmtDate(r.until)}. {r.rule} {r.left} revision{r.left === 1 ? '' : 's'} left.
+            Use the feedback, fix your answers and hand it in again by {noStop(fmtDate(r.until))}. {r.rule} {r.left} revision{r.left === 1 ? '' : 's'} left.
           </div>
         </div>
         <button className="primary" disabled={a.busy} onClick={() => a.run(async () => (await api('POST', `/assignments/${assignmentId}/revise`), onChange()))}>

@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { LITERACY } from '../../literacy';
 import type { FeedbackRequest, ReminderGroup, ReminderHow, ReminderPrefs, VolunteerEntry, WorkStep } from '../../shared';
-import { api, fmtDate, useLoad } from '../api';
+import { api, fmtDate, useLoad, noStop } from '../api';
 import { Badge, copyText, Err, Loading, Md, Tabs, useAction, sure } from '../ui';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -129,7 +129,7 @@ export function StepsCard({ assignmentId, dueAt }: { assignmentId: string; dueAt
       <section className="card row between wrap">
         <div>
           <strong>Big project?</strong>
-          <div className="muted small">Split it into small steps, each with its own day{dueAt ? `, before ${fmtDate(dueAt)}` : ''}.</div>
+          <div className="muted small">Split it into small steps, each with its own day{dueAt ? `, before ${noStop(fmtDate(dueAt))}` : ''}.</div>
           <Err msg={a.error} />
         </div>
         <button disabled={a.busy} onClick={() => void a.run(async () => setDraft(await api('POST', `/assignments/${assignmentId}/steps/suggest`)))}>

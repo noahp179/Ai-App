@@ -955,7 +955,7 @@ export function CounsellorSetting() {
     <div className="card">
       <h3 className="no-margin">Student check-ins</h3>
       <p className="muted small">Students can share how they're doing each day. Only the person you choose here can read check-ins, and they're told right away about anything urgent. Leave it off to hide check-ins.</p>
-      <select value={d.data.counsellorId ?? ''} onChange={(e) => act.run(async () => (await api('PUT', '/school/counsellor', { userId: e.target.value || null }), d.reload()))}>
+      <select aria-label="Counsellor" value={d.data.counsellorId ?? ''} onChange={(e) => act.run(async () => (await api('PUT', '/school/counsellor', { userId: e.target.value || null }), d.reload()))}>
         <option value="">Off</option>
         {d.data.staff.map((s) => (
           <option key={s.id} value={s.id}>

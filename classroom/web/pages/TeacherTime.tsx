@@ -1,7 +1,7 @@
 // Round 13, teacher time: class assistant, comment bank, quiet hours, course copies, exports, late rules and printing.
 import { useEffect, useRef, useState } from 'react';
 import { thinkingKey, type AssistantAction, type AssistantMessage, type Assignment, type BankComment, type CourseCopyPreview, type GradeView, type LatePolicy, type QuietHours, type StudentAssignment } from '../../shared';
-import { api, fmtDate, go, useEvents, useLoad } from '../api';
+import { api, fmtDate, go, useEvents, useLoad, noStop } from '../api';
 import { Badge, Empty, Err, Field, Loading, Md, useAction, sure } from '../ui';
 
 // ---------- class assistant ----------
@@ -241,7 +241,7 @@ export function QuietHoursCard() {
       )}
       {data.waiting > 0 && data.until && (
         <div className="notice small">
-          {data.waiting} message{data.waiting === 1 ? '' : 's'} waiting until {when(data.until)}.{' '}
+          {data.waiting} message{data.waiting === 1 ? '' : 's'} waiting until {noStop(when(data.until))}.{' '}
           <button className="link" onClick={() => a.run(async () => (await api('POST', '/me/quiet-hours/show'), reload()))}>
             Show now
           </button>
@@ -259,7 +259,7 @@ export function QuietNotice({ quiet, urgent, onUrgent }: { quiet: { name: string
     <div className="notice small">
       {quiet.map((x) => (
         <div key={x.name}>
-          {urgent ? `${x.name} will get this right away.` : `${x.name} has quiet hours on. They’ll get this ${when(x.until)}.`}
+          {urgent ? `${x.name} will get this right away.` : `${x.name} has quiet hours on. They’ll get this ${noStop(when(x.until))}.`}
         </div>
       ))}
       <label className="check">

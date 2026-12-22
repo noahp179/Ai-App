@@ -107,6 +107,8 @@ export function fmtDate(iso: string | null | undefined): string {
   const d = new Date(iso);
   return d.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
+/** For a time at the end of a sentence: "2:52 p.m." already ends with a full stop. */
+export const noStop = (text: string): string => text.replace(/\.$/, '');
 export function ago(iso: string): string {
   const s = (Date.now() - Date.parse(iso)) / 1000;
   if (s < 60) return 'just now';

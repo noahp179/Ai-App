@@ -263,7 +263,7 @@ export function ProjectPage({ groupId, meId, staff }: { groupId: string; meId: s
       <section className="card">
         <h3>Who did what</h3>
         <p className="muted small">Kept automatically. Nobody can edit it, and your teacher sees the same record.</p>
-        <table className="table">
+        <table className="table stack">
           <thead>
             <tr>
               <th>Student</th>
@@ -276,11 +276,13 @@ export function ProjectPage({ groupId, meId, staff }: { groupId: string; meId: s
           <tbody>
             {data.members.map((m) => (
               <tr key={m.id}>
-                <td>{m.name}</td>
-                <td>{m.done}</td>
-                <td>{m.files}</td>
-                <td>{m.messages}</td>
-                <td>{m.lastAt ? ago(m.lastAt) : <Badge tone="warn">Not yet</Badge>}</td>
+                <td>
+                  <strong>{m.name}</strong>
+                </td>
+                <td data-label="Tasks finished">{m.done}</td>
+                <td data-label="Files added">{m.files}</td>
+                <td data-label="Messages">{m.messages}</td>
+                <td data-label="Last active">{m.lastAt ? ago(m.lastAt) : <Badge tone="warn">Not yet</Badge>}</td>
               </tr>
             ))}
           </tbody>

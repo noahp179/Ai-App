@@ -1371,7 +1371,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
       randomUUID(), school, author, title, body, audience, JSON.stringify(grades), JSON.stringify(classIds), pinned ? 1 : 0, expires, iso(NOW - ago),
     ]);
   ann(teacher, 'Winter break starts after Wednesday', 'The last day of classes is Wednesday, December 23. School reopens Monday, January 4. Have a restful break!', 'all', [], [], true, 20 * H, '2027-01-04');
-  ann(teacher, 'Grade 10 parent night, January 14', 'Meet your child’s teachers from 4 to 7 PM. Book a 10-minute interview under Interviews.', 'parents', [10], [], false, 26 * H, '2027-01-15');
+  ann(teacher, 'Grade 10 parent night, January 14', 'Meet your child’s teachers from 4 to 7 PM. You can book a 10-minute interview from the menu.', 'parents', [10], [], false, 26 * H, '2027-01-15');
   ann(teacher, 'Lab coats on Tuesday', 'We are dissecting flowers in Biology on Tuesday. Bring a lab coat or an old shirt.', 'students', [], [bio], false, 30 * H, null);
   ann(okafor, 'Chemistry 11 study session', 'Extra help for the moles unit test in room 112 at lunch on Tuesday.', 'students', [], [chem], false, 8 * H, null);
   // More parents, so the teacher's interview list and the form counts look like a real class.

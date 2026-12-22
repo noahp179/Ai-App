@@ -151,7 +151,7 @@ export function buildDigest(d: DigestInput): Digest {
     headline,
     '',
     ...sections.flatMap((s) => [s.title, ...s.lines.map((l) => `  • ${l}`), '']),
-    'You are getting this because you are linked to this student in TeachAID. You can turn these emails off under Settings.',
+    'You are getting this because you are linked to this student in TeachAID.',
   ].join('\n');
   return { subject, headline, sections, text };
 }

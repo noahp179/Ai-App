@@ -244,7 +244,7 @@ export function registerTogether(ctx: AppCtx) {
     const topic = str(c.body, 'topic', { max: 200 });
     db.run('UPDATE office_slots SET student_id = ?, topic = ? WHERE id = ? AND student_id IS NULL', [u.id, topic, s.id]);
     if (slotRow(s.id).student_id !== u.id) throw new HttpError(409, 'Someone just took that time. Pick another.');
-    ctx.notify(s.teacher_id, { kind: 'office', title: `${u.name} booked office hours`, body: `${when(s.starts_at, s.teacher_id)}. ${topic}`, link: 'office-hours' });
+    ctx.notify(s.teacher_id, { kind: 'office', title: `${u.name} booked office hours`, body: `${when(s.starts_at, s.teacher_id)}${topic ? ` · ${topic}` : ''}`, link: 'office-hours' });
     return slotView(slotRow(s.id), u);
   });
   route('POST', '/office-hours/:id/cancel', (c, [id]) => {
