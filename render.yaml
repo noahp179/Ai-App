@@ -20,7 +20,8 @@ services:
       # Opens /demo-results, and lets the server save to the results database.
       - key: DEMO_OWNER_CODE
         sync: false
+      # Public by design: this key can only call the two functions that check the owner code.
       - key: DEMO_STORE_URL
-        sync: false
+        value: https://ogtlioooerxzsoosefbk.supabase.co
       - key: DEMO_STORE_KEY
-        sync: false
+        value: sb_publishable_Nzq_AyWNzfvYf_80zypsYw_u1r57GWi

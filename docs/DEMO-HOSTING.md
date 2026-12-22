@@ -19,7 +19,7 @@
 | `DEMO_STORE_URL`, `DEMO_STORE_KEY` | The Supabase project's address and publishable key |
 | `DEMO_DIR` | Where copies are kept. Defaults to the temporary folder |
 
-`render.yaml` sets it up on Render's free plan. That plan sleeps after 15 minutes without visitors and takes about a minute to wake, so something should open `/healthz` every 10 minutes.
+[Deploy it](https://render.com/deploy?repo=https://github.com/noahp179/Ai-App/tree/claude/project-thread-dyylb3): `render.yaml` sets it up on Render’s free plan and asks for the Groq key and the owner code. That plan sleeps after 15 minutes without visitors and takes about a minute to wake, so something should open `/healthz` every 10 minutes.
 
 ## Results database
 
