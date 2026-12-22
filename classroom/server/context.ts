@@ -1,0 +1,81 @@
+// What the feature modules (teacherTime.ts and friends) share with the main API: the database, the router and
+// the helpers that enforce who can see what. app.ts builds one of these and hands it to each module.
+import type { Db } from '../../src/core/db/database';
+import type { Flag, GradeView, Question } from '../shared';
+import type { SchoolAi } from './ai';
+import type { Misconception } from './coach';
+import type { AssignmentRow, ClassRow, Ctx, Handler, Row, UserRow } from './core';
+import type { Expectation, SkillState } from './learning';
+
+export type Cell = {
+  state: 'assigned' | 'started' | 'submitted' | 'missing' | 'excused';
+  percent: number | null;
+  aiScore: number | null;
+  needsReview: boolean;
+  submissionId: string | null;
+  submittedAt: string | null;
+  dueAt: string | null;
+  late: boolean;
+};
+export type PublishedRow = { id: string; title: string; kind: string; due_at: string | null; ai_mode: string };
+export type RosterStudent = { id: string; name: string; email: string; grp: string };
+export type Notice = { kind: string; title: string; body?: string; link?: string; key?: string };
+export type FoundMisconception = Misconception & { skills: string[]; assignmentId: string; assignmentTitle: string };
+
+export interface AppCtx {
+  db: Db;
+  log: (line: string) => void;
+  /** The current time as an ISO string. Tests can move it. */
+  now: () => string;
+  route: (method: string, path: string, handler: Handler) => void;
+  /** Live event to one user's open pages. */
+  publish: (userId: string, event: string, data: unknown) => void;
+  notify: (userId: string, n: Notice) => void;
+  notifyOnce: (userId: string, n: Notice & { key: string }) => void;
+  dueText: (iso: string | null, userId?: string) => string;
+
+  requireUser: (c: Ctx) => UserRow;
+  requireStaff: (c: Ctx) => UserRow;
+  requireParent: (c: Ctx) => UserRow;
+  requireAdmin: (c: Ctx) => UserRow;
+  requireStudent: (c: Ctx) => UserRow;
+  classFor: (id: string) => ClassRow;
+  /** Throws unless this member of staff teaches the class. */
+  teacherClass: (u: UserRow, classId: string) => ClassRow;
+  /** Throws unless this user is in the class, as a student or as staff. */
+  memberClass: (u: UserRow, classId: string) => ClassRow;
+  staffClassIds: (u: UserRow) => string[];
+  isEnrolled: (classId: string, studentId: string) => boolean;
+
+  studentsIn: (classId: string) => RosterStudent[];
+  publishedIn: (classId: string) => PublishedRow[];
+  assignmentRow: (id: string) => AssignmentRow;
+  questionsOf: (a: AssignmentRow, studentId?: string | null) => Question[];
+  isAssigned: (assignmentId: string, studentId: string) => boolean;
+  insertAssignment: (row: Omit<AssignmentRow, 'created_at' | 'published_at' | 'publish_at'>) => AssignmentRow;
+  assignToStudents: (a: AssignmentRow, studentIds: string[], reason: string) => void;
+  cellFor: (a: { id: string; due_at: string | null }, studentId: string) => Cell | null;
+  statsOf: (cells: Cell[]) => { average: number | null; aiAverage: number | null; missing: number; toReview: number; submitted: number; assigned: number; late: number };
+  gradeOf: (submissionId: string) => GradeView | null;
+  reviewIsOpen: (assignmentId: string) => boolean;
+
+  schoolAi: (schoolId: string, feature?: string, classId?: string | null) => SchoolAi;
+  expectationsFor: (classId: string) => Expectation[];
+  statesFor: (classId: string, studentId: string, forStudent?: boolean) => SkillState[];
+  questionsForSkill: (code: string, count: number, seed: string, avoid: Set<string>) => Question[];
+  misconceptionsFor: (a: AssignmentRow) => FoundMisconception[];
+  classNotes: (classId: string) => { text: string; titles: string[] };
+
+  parentsOf: (studentId: string) => string[];
+  childrenOf: (parentId: string) => { id: string; name: string }[];
+  childOf: (parentId: string, studentId: string) => { id: string; name: string };
+  nameOf: (userId: string | null) => string;
+  /** The user's time zone, or Toronto when their browser hasn't told us yet. */
+  localTz: (userId: string) => string;
+  /** Today's date (YYYY-MM-DD) where the user is. */
+  todayOf: (userId: string) => string;
+  /** 1 for Monday to 7 for Sunday. */
+  weekdayOf: (date: string) => number;
+}
+
+export type { Flag, Row };

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MessageThreadSummary, MessageThreadView } from '../../shared';
 import { ago, api, fmtDate, go, useEvents, useLoad } from '../api';
+import { QuietHoursCard, QuietNotice, useQuiet } from './TeacherTime';
 import { Badge, Empty, Err, Field, useAction } from '../ui';
 
 /** Inbox on the left, the open conversation on the right. `base` is the route prefix ('messages' or 'school/messages'). */
-export function MessagesPage({ threadId, me, admin = false }: { threadId?: string; me: { id: string }; admin?: boolean }) {
+export function MessagesPage({ threadId, me, admin = false }: { threadId?: string; me: { id: string; role?: string }; admin?: boolean }) {
   const [q, setQ] = useState('');
   const base = admin ? 'school/messages' : 'messages';
   const list = useLoad<MessageThreadSummary[]>(admin ? `/school/messages${q ? `?q=${encodeURIComponent(q)}` : ''}` : '/messages');
@@ -49,6 +50,7 @@ export function MessagesPage({ threadId, me, admin = false }: { threadId?: strin
             </li>
           ))}
         </ul>
+        {!admin && (me.role === 'teacher' || me.role === 'admin') && <QuietHoursCard />}
       </div>
       <div className="thread-pane">
         {composing ? (
@@ -68,6 +70,7 @@ export function MessagesPage({ threadId, me, admin = false }: { threadId?: strin
 function Thread({ id, me, admin, onChange }: { id: string; me: { id: string }; admin: boolean; onChange: () => void }) {
   const { data, error, reload } = useLoad<MessageThreadView>(admin ? `/school/messages/${id}` : `/messages/${id}`);
   const [text, setText] = useState('');
+  const [urgent, setUrgent] = useState(false);
   const a = useAction();
   const end = useRef<HTMLDivElement>(null);
   useEvents((ev, d) => ev === 'message' && d.threadId === id && reload());
@@ -79,8 +82,9 @@ function Thread({ id, me, admin, onChange }: { id: string; me: { id: string }; a
   if (!data) return <Err msg={error} />;
   const send = () =>
     a.run(async () => {
-      await api('POST', `/messages/${id}`, { body: text });
+      await api('POST', `/messages/${id}`, { body: text, urgent });
       setText('');
+      setUrgent(false);
       reload();
     });
   return (
@@ -113,6 +117,7 @@ function Thread({ id, me, admin, onChange }: { id: string; me: { id: string }; a
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && text.trim()) void send();
             }}
           />
+          <QuietNotice quiet={data.quiet ?? []} urgent={urgent} onUrgent={setUrgent} />
           <div className="row">
             <button className="primary" disabled={!text.trim() || a.busy} onClick={send}>
               Send
@@ -132,9 +137,11 @@ function Compose({ onSent }: { onSent: (id: string) => void }) {
   const [find, setFind] = useState('');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
+  const [urgent, setUrgent] = useState(false);
   const a = useAction();
   const list = (contacts.data ?? []).filter((c) => !to.includes(c.id) && (!find || `${c.name} ${c.label}`.toLowerCase().includes(find.toLowerCase())));
   const byId = new Map((contacts.data ?? []).map((c) => [c.id, c]));
+  const quiet = useQuiet(to.map((id) => ({ id, name: byId.get(id)?.name ?? '' })));
   return (
     <div className="card">
       <h3>New message</h3>
@@ -169,6 +176,7 @@ function Compose({ onSent }: { onSent: (id: string) => void }) {
       <Field label="Message">
         <textarea rows={6} value={body} onChange={(e) => setBody(e.target.value)} />
       </Field>
+      <QuietNotice quiet={quiet} urgent={urgent} onUrgent={setUrgent} />
       <Err msg={a.error} />
       <div className="row">
         <button
@@ -176,7 +184,7 @@ function Compose({ onSent }: { onSent: (id: string) => void }) {
           disabled={!to.length || !subject.trim() || !body.trim() || a.busy}
           onClick={() =>
             a.run(async () => {
-              const { id } = await api<{ id: string }>('POST', '/messages', { to, subject, body });
+              const { id } = await api<{ id: string }>('POST', '/messages', { to, subject, body, urgent });
               onSent(id);
             })
           }

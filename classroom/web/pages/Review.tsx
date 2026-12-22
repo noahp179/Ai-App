@@ -41,6 +41,7 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
         </div>
         <div className="row">
           <ShareButton assignmentId={x.id} />
+          <button onClick={() => go(`assignment/${x.id}/print`)}>Print</button>
           <button onClick={() => go(`assignment/${x.id}/edit`)}>Edit</button>
           {x.status === 'draft' && (
             <button className="primary" onClick={() => act.run(async () => (await api('POST', `/assignments/${x.id}/publish`), a.reload(), subs.reload()))}>

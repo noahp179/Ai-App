@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -11,8 +11,15 @@ export function Md({ text }: { text: string }) {
 }
 
 export function Tabs({ tabs, active, onChange }: { tabs: { id: string; label: ReactNode }[]; active: string; onChange: (id: string) => void }) {
+  const bar = useRef<HTMLDivElement>(null);
+  // On a long tab bar, keep the open tab in sight.
+  useEffect(() => {
+    const el = bar.current;
+    const tab = el?.querySelector<HTMLElement>('.tab.active');
+    if (el && tab && (tab.offsetLeft + tab.offsetWidth > el.scrollLeft + el.clientWidth || tab.offsetLeft < el.scrollLeft)) el.scrollLeft = tab.offsetLeft - 40;
+  }, [active]);
   return (
-    <div className="tabs" role="tablist">
+    <div className="tabs" role="tablist" ref={bar}>
       {tabs.map((t) => (
         <button key={t.id} role="tab" aria-selected={t.id === active} className={t.id === active ? 'tab active' : 'tab'} onClick={() => onChange(t.id)}>
           {t.label}

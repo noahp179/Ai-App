@@ -58,7 +58,10 @@ import { STUDENT_TOOLS, thinkingKey } from '../shared';
 import { callModel, checkLeak, checkReply, classifyStudentMessage, judgeMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ReviewItem, type SchoolAi } from './ai';
 import { combine, gradeWork, scoreAiUse, type LoggedMessage, type WrittenGrader } from './grading';
 import { migrateClassroom } from './schema';
-import { checkVars, cleanVars, draw, fewerChoices, instantiate, seeded } from '../variants';
+import { code, HttpError, num, parseQuestions, str, type AssignmentRow, type ClassRow, type Ctx, type Handler, type Row, type UserRow } from './core';
+import type { AppCtx, Cell } from './context';
+import { registerTeacherTime } from './teacherTime';
+import { draw, fewerChoices, instantiate, seeded } from '../variants';
 import { cardsFromNotes, careersFor, checkPeerComment, examPlan, FLASHCARD_PROMPT, MOODS, moodNeedsCare, pairReviewers, type Card, type PeerCheck } from './growth';
 import { cleanAttachment, demoVisualReply, describeAttachment, ORAL_DONE, ORAL_FOLLOW_UP, ORAL_INTRO, ORAL_PROMPT, planOral, rateOral, scoreExplanation, type OralPlanItem } from './tools';
 import { ADAPTIVE_LEVELS, atLevel, cleanRules, essayFeedback, findMisconceptions, isStyle, judgeReply, nextLevel, QUALITY_PROMPT, rewritesForStudent, ruleNudge, styled, TUTOR_STYLES, type EssayComment, type MisconceptionInput, type QualityItem, type TutorStyle } from './coach';
@@ -72,56 +75,8 @@ import { cleanPolicy, DEFAULT_POLICY, GUIDES, LANGUAGES, languageName, money, pa
 import { ARENA_GOOD, ARENA_POLICY, ARENA_QUESTIONS, ARENA_TRICKS, ARENA_TRICKS_NEEDED, arenaDone, parseOnboarding, POINTS_PER_STEP, sampleAssignment, STEPS, TUTOR_QUIZ, VISIT_STEPS, type OnboardingState } from './onboarding';
 import { addDays, demoFacilitator, demoPractice, estimateMinutes, facilitatorPrompt, firstStep, localDate, nextStep, orderPlan, REVIEW_INTERVALS, zonedToUtc, type PlanItem } from './study';
 
-export class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-type Row = Record<string, unknown>;
-type UserRow = { id: string; school_id: string; email: string; name: string; role: Me['role']; password_hash: string };
-type AssignmentRow = {
-  id: string;
-  class_id: string;
-  title: string;
-  kind: Assignment['kind'];
-  instructions: string;
-  materials: string;
-  questions: string;
-  ai_mode: Assignment['aiMode'];
-  ai_max_messages: number;
-  ai_blocked_topics: string;
-  ai_weight: number;
-  time_limit_min: number | null;
-  due_at: string | null;
-  status: Assignment['status'];
-  target_group: string;
-  published_at: string | null;
-  publish_at: string | null;
-  created_at: string;
-  practice_of?: string | null;
-  practice_for?: string | null;
-  show_thinking?: number;
-  lockdown?: number;
-  draws?: string;
-  oral_check?: number;
-  peer_review?: number;
-  tools?: string;
-};
-type ClassRow = { id: string; school_id: string; teacher_id: string; name: string; subject: string; join_code: string; mark_categories?: string; grade?: number | null; sis_code?: string };
 type SessionRow = { id: string; student_id: string; class_id: string | null; assignment_id: string | null; policy: string; paused: number; started_at: string; last_active_at: string; kind: 'work' | 'review' };
 type MsgRow = { id: string; session_id: string; role: ChatMessage['role']; content: string; flags: string; draft: string | null; created_at: string; attachment?: string | null };
-
-interface Ctx {
-  method: string;
-  url: URL;
-  body: Row;
-  user: UserRow | null;
-}
-type Handler = (c: Ctx, params: string[]) => unknown | Promise<unknown>;
 
 export interface ClassroomOptions {
   dbPath: string;
@@ -139,13 +94,6 @@ export interface ClassroomOptions {
 }
 
 const now = (o: ClassroomOptions) => (o.now ? o.now() : new Date()).toISOString();
-const code = (n: number) => {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = randomBytes(n);
-  let s = '';
-  for (const b of bytes) s += alphabet[b % alphabet.length];
-  return s;
-};
 const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 export function hashPassword(pw: string): string {
   const salt = randomBytes(16);
@@ -157,61 +105,6 @@ function checkPassword(pw: string, stored: string): boolean {
   const a = scryptSync(pw, Buffer.from(salt, 'hex'), 32);
   const b = Buffer.from(hash, 'hex');
   return a.length === b.length && timingSafeEqual(a, b);
-}
-
-function str(body: Row, key: string, opts: { max?: number; optional?: boolean; min?: number } = {}): string {
-  const v = body[key];
-  if (v === undefined || v === null || v === '') {
-    if (opts.optional) return '';
-    throw new HttpError(400, `${key} is required.`);
-  }
-  if (typeof v !== 'string') throw new HttpError(400, `${key} must be text.`);
-  const t = v.trim();
-  if (opts.min && t.length < opts.min) throw new HttpError(400, `${key} must be at least ${opts.min} characters.`);
-  if (t.length > (opts.max ?? 200)) throw new HttpError(400, `${key} is too long.`);
-  return t;
-}
-function num(body: Row, key: string, fallback: number | null, min: number, max: number): number | null {
-  const v = body[key];
-  if (v === undefined || v === null || v === '') return fallback;
-  const n = Number(v);
-  if (!Number.isFinite(n) || n < min || n > max) throw new HttpError(400, `${key} must be between ${min} and ${max}.`);
-  return n;
-}
-
-function parseQuestions(v: unknown): Question[] {
-  if (v === undefined) return [];
-  if (!Array.isArray(v) || v.length > 100) throw new HttpError(400, 'questions must be a list of up to 100 questions.');
-  return v.map((raw, i) => {
-    const q = raw as Row;
-    const type = q.type;
-    if (type !== 'mc' && type !== 'numeric' && type !== 'short' && type !== 'long') throw new HttpError(400, `Question ${i + 1} has an unknown type.`);
-    const prompt = str(q, 'prompt', { max: 4000 });
-    const answer = typeof q.answer === 'string' ? q.answer.trim().slice(0, 4000) : String(q.answer ?? '');
-    const choices = type === 'mc' ? (Array.isArray(q.choices) ? q.choices.map((c) => String(c).trim()).filter(Boolean).slice(0, 10) : []) : undefined;
-    if (type === 'mc' && (!choices || choices.length < 2)) throw new HttpError(400, `Question ${i + 1} needs at least two choices.`);
-    if (type === 'mc' && choices && !choices.includes(answer)) throw new HttpError(400, `Question ${i + 1}: the answer must be one of the choices.`);
-    const vars = type === 'numeric' || type === 'mc' || type === 'short' ? cleanVars(q.vars) : undefined;
-    if (type === 'numeric' && !vars && !Number.isFinite(Number(answer))) throw new HttpError(400, `Question ${i + 1}: the answer must be a number.`);
-    if (vars) {
-      const problem = checkVars({ id: 'x', type, prompt, answer, points: 1, vars } as Question);
-      if (problem) throw new HttpError(400, `Question ${i + 1} ${problem}.`);
-    }
-    const points = Number(q.points ?? 1);
-    return {
-      id: typeof q.id === 'string' && q.id ? q.id.slice(0, 40) : randomUUID().slice(0, 8),
-      type,
-      prompt,
-      answer,
-      points: Number.isFinite(points) && points > 0 ? Math.min(points, 100) : 1,
-      ...(choices ? { choices } : {}),
-      ...(typeof q.explanation === 'string' && q.explanation.trim() ? { explanation: q.explanation.trim().slice(0, 4000) } : {}),
-      ...(Array.isArray(q.skills) && q.skills.length ? { skills: q.skills.map((x) => String(x).trim().slice(0, 20)).filter(Boolean).slice(0, 6) } : {}),
-      ...(typeof q.category === 'string' && q.category.trim() ? { category: q.category.trim().slice(0, 8) } : {}),
-      ...(typeof q.rubricId === 'string' && q.rubricId && (type === 'short' || type === 'long') ? { rubricId: q.rubricId.slice(0, 40) } : {}),
-      ...(vars ? { vars } : {}),
-    };
-  });
 }
 
 type RosterRowOut = { line: number; name: string; email: string; group: string; error: string | null; status: 'error' | 'already' | 'enroll' | 'new'; password: string | null };
@@ -468,6 +361,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       needsReview: !!g.needs_review,
       status: g.status as GradeView['status'],
       teacherComment: g.teacher_comment as string,
+      ...(g.late_days ? { late: { days: g.late_days as number, penalty: g.late_penalty as number, waived: !!g.late_waived, before: (g.raw_percent as number | null) ?? (g.final_percent as number) } } : {}),
     };
   };
 
@@ -702,6 +596,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
          status = 'auto', updated_at = excluded.updated_at`,
       [subId, g.workScore, g.workMax, JSON.stringify(g.workDetail), g.aiScore, JSON.stringify(g.aiDetail), g.finalPercent, g.needsReview ? 1 : 0, now(opts)],
     );
+    teacherTime.applyLate(subId);
     return { grade: g, assignment: a, studentId: s.student_id };
   };
 
@@ -1270,6 +1165,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       now(opts),
       s.id,
     ]);
+    teacherTime.applyLate(s.id);
     logEdit(a.id, s.student_id, u.id, `Set the grade to ${combined.finalPercent}%`);
     applyScoreRules(a.id, s.student_id, combined.finalPercent);
     publish(s.student_id, 'graded', { assignmentId: a.id });
@@ -1296,16 +1192,6 @@ export function createClassroomServer(opts: ClassroomOptions) {
   });
 
   // Gradebook, dashboard and student profiles
-  type Cell = {
-    state: 'assigned' | 'started' | 'submitted' | 'missing' | 'excused';
-    percent: number | null;
-    aiScore: number | null;
-    needsReview: boolean;
-    submissionId: string | null;
-    submittedAt: string | null;
-    dueAt: string | null;
-    late: boolean;
-  };
   const cellFor = (a: { id: string; due_at: string | null }, studentId: string): Cell | null => {
     const t = db.get<{ due_override: string | null; excused: number }>('SELECT due_override, excused FROM assignment_targets WHERE assignment_id = ? AND student_id = ?', [a.id, studentId]);
     if (!t) return null;
@@ -4305,9 +4191,11 @@ export function createClassroomServer(opts: ClassroomOptions) {
     return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
   };
   route('GET', '/messages/contacts', (c) => contactsOf(requireUser(c)));
+  /** Leaves out messages still waiting for the reader's quiet hours to end. Takes the reader's id as its parameter. */
+  const NOT_HELD = 'NOT EXISTS (SELECT 1 FROM message_holds h WHERE h.message_id = m.id AND h.user_id = ?)';
   const threadSummary = (tid: string, meId: string): MessageThreadSummary => {
     const t = db.get<{ id: string; subject: string; last_at: string }>('SELECT * FROM msg_threads WHERE id = ?', [tid])!;
-    const last = db.get<{ body: string; name: string }>('SELECT m.body, u.name FROM messages m JOIN users u ON u.id = m.author_id WHERE m.thread_id = ? ORDER BY m.created_at DESC LIMIT 1', [tid]);
+    const last = db.get<{ body: string; name: string }>(`SELECT m.body, u.name FROM messages m JOIN users u ON u.id = m.author_id WHERE m.thread_id = ? AND ${NOT_HELD} ORDER BY m.created_at DESC LIMIT 1`, [tid, meId]);
     const read = db.get<{ last_read_at: string | null }>('SELECT last_read_at FROM msg_members WHERE thread_id = ? AND user_id = ?', [tid, meId])?.last_read_at ?? '';
     return {
       id: t.id,
@@ -4316,21 +4204,23 @@ export function createClassroomServer(opts: ClassroomOptions) {
       lastAt: t.last_at,
       lastText: last?.body.slice(0, 140) ?? '',
       lastAuthor: last?.name ?? '',
-      unread: Number(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE thread_id = ? AND author_id != ? AND created_at > ?', [tid, meId, read])?.n ?? 0),
+      unread: Number(db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM messages m WHERE thread_id = ? AND author_id != ? AND ${NOT_HELD} AND created_at > ?`, [tid, meId, meId, read])?.n ?? 0),
     };
   };
   route('GET', '/messages', (c) => {
     const u = requireUser(c);
-    return db.all<{ thread_id: string }>('SELECT m.thread_id FROM msg_members m JOIN msg_threads t ON t.id = m.thread_id WHERE m.user_id = ? ORDER BY t.last_at DESC', [u.id]).map((r) => threadSummary(r.thread_id, u.id));
+    return db.all<{ thread_id: string }>('SELECT m.thread_id FROM msg_members m JOIN msg_threads t ON t.id = m.thread_id WHERE m.user_id = ? ORDER BY t.last_at DESC', [u.id]).map((r) => threadSummary(r.thread_id, u.id)).filter((t) => t.lastAuthor);
   });
-  const postMessage = (u: UserRow, tid: string, body: string) => {
+  const postMessage = (u: UserRow, tid: string, body: string, urgent = false) => {
     const at = now(opts);
-    db.run('INSERT INTO messages (id, thread_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)', [randomUUID(), tid, u.id, body, at]);
+    const mid = randomUUID();
+    db.run('INSERT INTO messages (id, thread_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)', [mid, tid, u.id, body, at]);
     db.run('UPDATE msg_threads SET last_at = ? WHERE id = ?', [at, tid]);
     db.run('UPDATE msg_members SET last_read_at = ? WHERE thread_id = ? AND user_id = ?', [at, tid, u.id]);
     const subject = db.get<{ subject: string }>('SELECT subject FROM msg_threads WHERE id = ?', [tid])!.subject;
     for (const m of db.all<{ user_id: string }>('SELECT user_id FROM msg_members WHERE thread_id = ? AND user_id != ?', [tid, u.id])) {
-      notify(m.user_id, { kind: 'message', title: `Message from ${u.name}: ${subject}`, body: body.slice(0, 140), link: `messages/${tid}` });
+      if (teacherTime.holdMessage(u, m.user_id, mid, body, urgent)) continue;
+      notify(m.user_id, { kind: 'message', title: `${urgent ? 'Urgent: m' : 'M'}essage from ${u.name}: ${subject}`, body: body.slice(0, 140), link: `messages/${tid}` });
       publish(m.user_id, 'message', { threadId: tid });
     }
   };
@@ -4344,18 +4234,19 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const tid = randomUUID();
     db.run('INSERT INTO msg_threads (id, school_id, subject, created_by, created_at, last_at) VALUES (?, ?, ?, ?, ?, ?)', [tid, u.school_id, subject, u.id, now(opts), now(opts)]);
     for (const id of [u.id, ...to]) db.run('INSERT INTO msg_members (thread_id, user_id) VALUES (?, ?)', [tid, id]);
-    postMessage(u, tid, body);
+    postMessage(u, tid, body, c.body.urgent === true);
     return { id: tid };
   });
-  const threadView = (tid: string, readOnly: boolean): MessageThreadView => {
+  const threadView = (tid: string, readOnly: boolean, meId = ''): MessageThreadView => {
     const t = db.get<{ id: string; subject: string }>('SELECT * FROM msg_threads WHERE id = ?', [tid])!;
     return {
       id: t.id,
       subject: t.subject,
       members: db.all<{ id: string; name: string; role: string }>('SELECT u.id, u.name, u.role FROM msg_members m JOIN users u ON u.id = m.user_id WHERE m.thread_id = ? ORDER BY u.name', [tid]),
       messages: db
-        .all<{ id: string; author_id: string; name: string; body: string; created_at: string }>('SELECT m.id, m.author_id, u.name, m.body, m.created_at FROM messages m JOIN users u ON u.id = m.author_id WHERE m.thread_id = ? ORDER BY m.created_at', [tid])
+        .all<{ id: string; author_id: string; name: string; body: string; created_at: string }>(`SELECT m.id, m.author_id, u.name, m.body, m.created_at FROM messages m JOIN users u ON u.id = m.author_id WHERE m.thread_id = ? AND ${NOT_HELD} ORDER BY m.created_at`, [tid, meId])
         .map((m) => ({ id: m.id, authorId: m.author_id, authorName: m.name, body: m.body, createdAt: m.created_at })),
+      ...(meId ? teacherTime.quietFor(tid, meId) : {}),
       readOnly,
     };
   };
@@ -4363,12 +4254,12 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const u = requireUser(c);
     if (!db.get('SELECT 1 FROM msg_members WHERE thread_id = ? AND user_id = ?', [id!, u.id])) throw new HttpError(404, 'Conversation not found.');
     db.run('UPDATE msg_members SET last_read_at = ? WHERE thread_id = ? AND user_id = ?', [now(opts), id!, u.id]);
-    return threadView(id!, false);
+    return threadView(id!, false, u.id);
   });
   route('POST', '/messages/:id', (c, [id]) => {
     const u = requireUser(c);
     if (!db.get('SELECT 1 FROM msg_members WHERE thread_id = ? AND user_id = ?', [id!, u.id])) throw new HttpError(404, 'Conversation not found.');
-    postMessage(u, id!, str(c.body, 'body', { max: 5000 }));
+    postMessage(u, id!, str(c.body, 'body', { max: 5000 }), c.body.urgent === true);
     return { ok: true };
   });
   route('GET', '/school/messages', (c) => {
@@ -6603,6 +6494,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
         now(opts),
         s.id,
       ]);
+      teacherTime.applyLate(s.id);
       logEdit(a.id, s.student_id, u.id, `Graded with the grading assistant: ${combined.finalPercent}%`);
       if (!left) {
         graded++;
@@ -6778,6 +6670,56 @@ export function createClassroomServer(opts: ClassroomOptions) {
     return { unit, plan };
   });
 
+  // ---------- feature modules ----------
+  const ctx: AppCtx = {
+    db,
+    log,
+    now: () => now(opts),
+    route,
+    publish,
+    notify,
+    notifyOnce,
+    dueText,
+    requireUser,
+    requireStaff,
+    requireParent,
+    requireAdmin,
+    requireStudent,
+    classFor,
+    teacherClass,
+    memberClass,
+    staffClassIds,
+    isEnrolled,
+    studentsIn,
+    publishedIn,
+    assignmentRow,
+    questionsOf,
+    isAssigned,
+    insertAssignment,
+    assignToStudents,
+    cellFor,
+    statsOf,
+    gradeOf,
+    reviewIsOpen,
+    schoolAi,
+    expectationsFor,
+    statesFor,
+    questionsForSkill,
+    misconceptionsFor,
+    classNotes,
+    parentsOf,
+    childrenOf,
+    childOf,
+    nameOf,
+    localTz,
+    todayOf,
+    weekdayOf,
+  };
+  const teacherTime = registerTeacherTime(ctx);
+  const tickModules = () => {
+    teacherTime.tick();
+  };
+
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (!url.pathname.startsWith('/api/')) return serveStatic(url, res);
@@ -6832,6 +6774,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       tickDigests();
       tickQuality();
       tickCommunity();
+      tickModules();
     } catch (e) {
       log(`rule tick failed: ${String(e)}`);
     }
@@ -6845,6 +6788,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     tickSchedule,
     tickDigests,
     tickQuality,
+    tickModules,
     backfillPractice,
     close: () =>
       new Promise<void>((resolve) => {

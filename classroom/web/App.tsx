@@ -24,6 +24,7 @@ import { MessagesPage, useUnreadMessages } from './pages/Messages';
 import { AdaptiveListPage, AdaptivePage } from './pages/Tutoring';
 import { AiPolicyPage, AnnouncementsBar, AnnouncementsPage, DistrictPage, FormsPage, GuidesPage, InterviewsTeacherPage } from './pages/Community';
 import { CheckinsPage, GoalsCard, MoodCheckInCard, StudyHubPage } from './pages/Growth';
+import { AssistantPage, PrintPage } from './pages/TeacherTime';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
 import { GettingStartedCard, HelpMenu, JoinClassPage, OnboardingLayer, onboardingChanged, TutorArenaPage, useOnboarding } from './pages/Onboarding';
 
@@ -85,6 +86,8 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'work' && id && sub && staff) page = <WorkPage assignmentId={id} studentId={sub} />;
   else if (section === 'class' && id) page = staff ? <TeacherClassPage classId={id} tab={sub ?? 'stream'} extra={extra} /> : <StudentClassPage classId={id} tab={sub ?? 'work'} />;
   else if (section === 'assignment' && id && sub === 'edit') page = <AssignmentEditor assignmentId={id} />;
+  else if (section === 'assignment' && id && sub === 'print') page = <PrintPage assignmentId={id} staff={staff} />;
+  else if (section === 'assistant' && staff) page = <AssistantPage />;
   else if (section === 'new-assignment' && id) page = <AssignmentEditor classId={id} initialCodes={sub ? sub.split(',') : undefined} />;
   else if (section === 'assignment' && id) page = staff ? <AssignmentResultsPage assignmentId={id} /> : <StudentAssignmentPage assignmentId={id} />;
   else if (section === 'submission' && id) page = <SubmissionPage submissionId={id} />;
@@ -135,6 +138,11 @@ function Shell({ me }: { me: Me }) {
           <a href="#/" className={!section ? 'nav active' : 'nav'} data-tour="home">
             Home
           </a>
+          {staff && (
+            <a href="#/assistant" className={section === 'assistant' ? 'nav active' : 'nav'}>
+              Class assistant
+            </a>
+          )}
           <a href="#/calendar" className={section === 'calendar' ? 'nav active' : 'nav'} data-tour="calendar">
             Calendar
           </a>

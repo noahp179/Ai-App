@@ -1,4 +1,5 @@
 import { FlashcardsTeacherTab } from './Growth';
+import { ClassSettingsTab, ExportMenu } from './TeacherTime';
 import { RosterImport } from './Roster';
 import { MarksTab } from './Marks';
 import { GroupsTab } from './Study';
@@ -59,9 +60,12 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
             {k.data.subject} · {k.data.students.length} students · class code <code className="code">{k.data.joinCode}</code>
           </div>
         </div>
-        <button className="primary" onClick={() => go(`new-assignment/${classId}`)}>
-          New assignment
-        </button>
+        <div className="row">
+          <ExportMenu classId={classId} />
+          <button className="primary" onClick={() => go(`new-assignment/${classId}`)}>
+            New assignment
+          </button>
+        </div>
       </div>
       {safety && (
         <div className="alert bad" role="alert">
@@ -88,11 +92,13 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
           { id: 'groups', label: 'Study groups' },
           { id: 'flashcards', label: 'Flashcards and challenges' },
           { id: 'auto', label: 'Auto-assign' },
+          { id: 'settings', label: 'Settings' },
         ]}
       />
       {tab === 'stream' && <Stream classId={classId} canPost />}
       {tab === 'assignments' && <AssignmentsTab classId={classId} />}
       {tab === 'auto' && <RulesTab classId={classId} />}
+      {tab === 'settings' && <ClassSettingsTab key={classId} classId={classId} name={k.data.name} />}
       {tab === 'live' && (
         <>
           <TutorStyleCard classId={classId} />

@@ -1,4 +1,5 @@
 import { ChallengesCard } from './Growth';
+import { LateMark, LateNote } from './TeacherTime';
 import { useEffect, useRef, useState } from 'react';
 import { AI_MODE_LABELS, thinkingKey, type GradeView, type StudentAssignment, type WorkPhoto } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
@@ -237,7 +238,13 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
           {data.extraTimePct ? ` (includes your ${data.extraTimePct}% extra time)` : ''}
           {data.lockdown ? ' · full-screen mode' : ''}
         </div>
+        <LateNote key={data.submission?.submittedAt ?? 'open'} assignmentId={assignmentId} />
         {data.instructions && <Md text={data.instructions} />}
+        {started && data.kind !== 'test' && !data.lockdown && (
+          <p>
+            <a href={`#/assignment/${assignmentId}/print`}>Print this</a>
+          </p>
+        )}
         {data.materials && (
           <details className="card">
             <summary>Class notes for this assignment</summary>
@@ -400,6 +407,7 @@ function GradeCard({ grade, questions }: { grade: GradeView | null; questions: {
           ))}
         </div>
       )}
+      <LateMark grade={grade} />
       {grade.teacherComment && (
         <div className="notice">
           <strong>Teacher:</strong> {grade.teacherComment}

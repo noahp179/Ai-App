@@ -195,6 +195,10 @@ export interface MessageThreadView {
   members: { id: string; name: string; role: string }[];
   messages: { id: string; authorId: string; authorName: string; body: string; createdAt: string }[];
   readOnly: boolean;
+  /** Messages kept back by the reader's own quiet hours. */
+  held?: { count: number; until: string };
+  /** Members whose quiet hours are on right now, and when they will see a new message. */
+  quiet?: { name: string; until: string }[];
 }
 
 export interface Assignment {
@@ -331,6 +335,8 @@ export interface GradeView {
   needsReview: boolean;
   status: 'auto' | 'reviewed';
   teacherComment: string;
+  /** Set when the class's late work rule took marks off (or a teacher waived it). */
+  late?: { days: number; penalty: number; waived: boolean; before: number };
 }
 
 export interface LiveSession {
@@ -661,4 +667,39 @@ export interface ArenaResult {
   caught: string | null;
   found: string[];
   done: boolean;
+}
+
+// ---------- Round 13: teacher time ----------
+export interface LatePolicy {
+  on: boolean;
+  graceDays: number;
+  perDay: number;
+  max: number;
+}
+export interface QuietHours {
+  on: boolean;
+  from: string;
+  to: string;
+  weekends: boolean;
+}
+export interface BankComment {
+  id: string;
+  body: string;
+  shortcut: string;
+  uses: number;
+}
+export type AssistantAction = { label: string; link: string } | { label: string; remind: { classId: string; assignmentId: string; studentIds: string[] } };
+export interface AssistantMessage {
+  id: string;
+  role: 'teacher' | 'assistant';
+  content: string;
+  actions: AssistantAction[];
+  createdAt: string;
+}
+export interface CourseCopyPreview {
+  weeks: number;
+  assignments: { title: string; kind: string; dueAt: string | null }[];
+  lessons: number;
+  flashcards: number;
+  skippedDates: number;
 }

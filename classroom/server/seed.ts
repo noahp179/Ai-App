@@ -1493,6 +1493,16 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     db.run("INSERT INTO ai_usage (id, school_id, feature, provider, input_tokens, output_tokens, cost_cents, created_at) VALUES (?, ?, 'tutor', 'anthropic', 0, 0, ?, ?)", [randomUUID(), sid, nb.spend, iso(NOW - D)]);
   });
 
+  // ---------- round 13: teacher time ----------
+  for (const [i, [shortcut, body]] of [
+    ['units', 'Check your units: every number in the last line needs one.'],
+    ['why', 'Good answer. Next time, add one sentence on why it happens.'],
+    ['own', 'Please write this in your own words, using the class notes.'],
+    ['great', 'Clear, careful work. Keep showing your steps like this.'],
+  ].entries())
+    db.run('INSERT INTO comment_bank (id, user_id, body, shortcut, uses, created_at) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), teacher, body!, shortcut!, 9 - i * 2, iso(NOW - 20 * D + i)]);
+  db.run('UPDATE classes SET late_policy = ? WHERE id = ?', [JSON.stringify({ on: true, graceDays: 1, perDay: 5, max: 20 }), bio]);
+
   // Demo accounts have used the app for a term already, so they skip onboarding.
   db.run('UPDATE users SET onboarding = ?', [JSON.stringify({ welcomed: true, dismissed: true })]);
   return { teacher: 'teacher@demo.teachaid', students: ['ava@demo.teachaid', 'liam@demo.teachaid', 'maya@demo.teachaid'], password: DEMO_PASSWORD };

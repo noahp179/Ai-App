@@ -75,6 +75,12 @@ Computed from the chat log and the student's work, out of 100, and shown to the 
 
 Each assignment sets how much the AI-use score counts toward the final grade (20% by default). If a student used no AI, only the work counts.
 
+## Round 3 ideas
+
+Each group lives in its own server module (`classroom/server/*.ts`, wired up through `context.ts`) and its own web page.
+
+- **Teacher time** (`teacherTime.ts`): class assistant, comment bank, quiet hours, copying a course, spreadsheet exports, late work rules, printing. The assistant answers common questions from the database without AI; anything else goes to the school's AI with student names replaced by numbers.
+
 ## Not done yet
 
 - Security hardening was deferred on purpose for the MVP: there is no rate limiting, password reset, email verification or SSO; school AI keys are stored unencrypted in the database. Fix these before real student data goes in.
@@ -90,6 +96,6 @@ Each assignment sets how much the AI-use score counts toward the final grade (20
 - `classroom/server/` — API (`app.ts`), AI gateway (`ai.ts`), grading (`grading.ts`), schema, demo seed. Reuses the provider adapters in `src/core/ai/`.
 - `classroom/web/` — React web app.
 - `classroom/shared.ts` — types shared by both.
-- Tests: `tests/integration/classroom.test.ts`.
+- Tests: `tests/integration/classroom*.test.ts`.
 
 - The auto-scheduler does not know public holidays: add them as no-school days. Notifications are in-app only for now; email and phone push are not built yet.
