@@ -843,7 +843,9 @@ a.guide-card:hover { border-color: var(--accent); }
 .ob-slide > div > p { margin: 0 0 var(--space-4); }
 .ob-actions { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--line); }
 .ob-hello { text-align: center; padding: var(--space-3) 0; }
-.ob-hello p { max-width: 480px; margin: 0 auto var(--space-3); }
+.ob-hello p, .ob-slide > .ob-hello > p { max-width: 520px; margin: 0 auto var(--space-3); }
+.ob-hello h2 { margin: 0 0 var(--space-2); }
+.ob-hello .ob-hero-emoji { margin-left: auto; margin-right: auto; }
 .ob-hero-emoji { font-size: 64px; line-height: 1; margin-bottom: var(--space-3); display: inline-block; }
 .ob-hero-emoji.wave { animation: ob-wave 1.6s ease-in-out 0.2s 2; transform-origin: 70% 80%; }
 @keyframes ob-wave { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(14deg); } 40% { transform: rotate(-8deg); } 60% { transform: rotate(14deg); } 80% { transform: rotate(-4deg); } }

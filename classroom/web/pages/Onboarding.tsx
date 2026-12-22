@@ -220,6 +220,7 @@ type Slide = { key: string; render: () => React.ReactNode; next?: { label: strin
 
 function WelcomeWizard({ me, view, onDone, onSkip }: { me: Me; view: OnboardingView; onDone: (v: OnboardingView, tour: boolean) => void; onSkip: () => void }) {
   const [at, setAt] = useState(0);
+  const [, bump] = useState(0);
   const act = useAction();
   const answers = useRef<Record<string, string>>({ ...view.answers });
   const finish = async (tour: boolean) => {
@@ -233,7 +234,7 @@ function WelcomeWizard({ me, view, onDone, onSkip }: { me: Me; view: OnboardingV
       : view.role === 'teacher'
         ? TeacherSlides({ me, view, answers: answers.current })
         : view.role === 'student'
-          ? StudentSlides({ answers: answers.current })
+          ? StudentSlides({ answers: answers.current, refresh: () => bump((x) => x + 1) })
           : ParentSlides({ view });
   const all: Slide[] = [
     {
@@ -709,11 +710,15 @@ function TeacherToolsStep() {
 
 const AVATARS = ['🦊', '🐼', '🐸', '🦉', '🐙', '🦄', '🐯', '🐧', '🚀', '⚡', '🎧', '🌵'];
 
-function StudentSlides({ answers }: { answers: Record<string, string> }): Slide[] {
+function StudentSlides({ answers, refresh }: { answers: Record<string, string>; refresh: () => void }): Slide[] {
   return [
     { key: 'avatar', render: () => <AvatarStep answers={answers} />, next: { label: 'That’s me' } },
     { key: 'how', render: () => <HowTutorWorks />, next: { label: 'Got it' } },
-    { key: 'quiz', render: () => <TutorQuiz inline />, next: { label: 'Next' } },
+    {
+      key: 'quiz',
+      render: () => <TutorQuiz inline onFinished={() => ((answers.quizDone = '1'), refresh())} />,
+      next: { label: answers.quizDone ? 'Continue' : 'Skip the game' },
+    },
     { key: 'arena', render: () => <ArenaTeaser />, next: { label: 'Next' } },
   ];
 }
