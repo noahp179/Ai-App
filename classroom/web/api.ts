@@ -64,7 +64,7 @@ function ensureSource() {
   const token = getToken();
   if (source || !token) return;
   source = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
-  for (const ev of ['ai.message', 'safety', 'submitted', 'assigned', 'graded', 'session', 'reopened', 'notification', 'group', 'message', 'focus', 'oral']) {
+  for (const ev of ['ai.message', 'safety', 'submitted', 'assigned', 'graded', 'session', 'reopened', 'notification', 'group', 'message', 'focus', 'oral', 'quiz', 'focusmode', 'pass']) {
     source.addEventListener(ev, (e) => {
       const data = JSON.parse((e as MessageEvent).data) as Record<string, unknown>;
       for (const l of listeners) l(ev, data);

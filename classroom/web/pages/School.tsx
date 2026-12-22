@@ -6,6 +6,7 @@ import { api, go, useLoad } from '../api';
 import { Badge, Empty, Err, Field, Tabs, pct, tone, useAction } from '../ui';
 import { MarksSettings } from './Marks';
 import { SchoolAttendanceTab } from './Daily';
+import { SchoolPassesTab } from './LiveClass';
 import { QualityTab } from './Tutoring';
 import { MessagesPage } from './Messages';
 
@@ -20,7 +21,7 @@ interface School {
 
 export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; tab: string; extra?: string; meId: string }) {
   if (!isAdmin) return <SettingsPage />;
-  const t = ['overview', 'attendance', 'messages', 'ai-usage', 'ai-policy', 'quality', 'sync', 'sign-in', 'settings'].includes(tab) ? tab : 'overview';
+  const t = ['overview', 'attendance', 'passes', 'messages', 'ai-usage', 'ai-policy', 'quality', 'sync', 'sign-in', 'settings'].includes(tab) ? tab : 'overview';
   return (
     <div className="page">
       <h1>School</h1>
@@ -30,6 +31,7 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
         tabs={[
           { id: 'overview', label: 'Overview' },
           { id: 'attendance', label: 'Attendance' },
+          { id: 'passes', label: 'Hall passes' },
           { id: 'messages', label: 'Message log' },
           { id: 'ai-usage', label: 'AI usage and budget' },
           { id: 'ai-policy', label: 'AI policy' },
@@ -41,6 +43,7 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
       />
       {t === 'overview' && <OverviewTab />}
       {t === 'attendance' && <SchoolAttendanceTab />}
+      {t === 'passes' && <SchoolPassesTab />}
       {t === 'messages' && <MessagesPage threadId={extra} me={{ id: meId }} admin />}
       {t === 'ai-usage' && <AiUsageTab />}
       {t === 'quality' && <QualityTab />}

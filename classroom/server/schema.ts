@@ -1,4 +1,5 @@
 import type { Db } from '../../src/core/db/database';
+import { migrateRound3 } from './schemaRound3';
 
 /** Classroom schema. One SQLite file per deployment; a deployment can hold several schools. */
 export function migrateClassroom(db: Db): void {
@@ -750,6 +751,7 @@ export function migrateClassroom(db: Db): void {
       db.userVersion = 18;
     });
   }
+  migrateRound3(db);
 }
 
 function migrateV1(db: Db): void {

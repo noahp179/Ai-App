@@ -1,4 +1,5 @@
 import { ChallengesCard } from './Growth';
+import { AskForPass } from './LiveClass';
 import { LateMark, LateNote } from './TeacherTime';
 import { useEffect, useRef, useState } from 'react';
 import { AI_MODE_LABELS, thinkingKey, type GradeView, type StudentAssignment, type WorkPhoto } from '../../shared';
@@ -28,9 +29,14 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
   useEvents((ev) => (ev === 'assigned' || ev === 'graded' || ev === 'reopened') && work.reload());
   return (
     <div className="page">
-      <h1>{k.data?.name}</h1>
-      <div className="muted">
-        {k.data?.subject} · {k.data?.teacherName}
+      <div className="row between wrap">
+        <div>
+          <h1>{k.data?.name}</h1>
+          <div className="muted">
+            {k.data?.subject} · {k.data?.teacherName}
+          </div>
+        </div>
+        <AskForPass classId={classId} />
       </div>
       <Tabs
         active={tab}

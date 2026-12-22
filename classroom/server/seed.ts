@@ -1503,6 +1503,21 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     db.run('INSERT INTO comment_bank (id, user_id, body, shortcut, uses, created_at) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), teacher, body!, shortcut!, 9 - i * 2, iso(NOW - 20 * D + i)]);
   db.run('UPDATE classes SET late_policy = ? WHERE id = ?', [JSON.stringify({ on: true, graceDays: 1, perDay: 5, max: 20 }), bio]);
 
+  // ---------- round 14: live classroom ----------
+  const seats = Object.fromEntries(bioStudents.map((s, i) => [`${Math.floor(i / 6)}-${i % 6}`, s.id]));
+  db.run('UPDATE classes SET seating = ?, routines = ? WHERE id = ?', [
+    JSON.stringify({ rows: 4, cols: 6, seats }),
+    'Phones go in the bin by the door at the start of class.\n\nMaya can help with the projector. If you need anything, Mr. Okafor is in room 210.\n\nThe last five minutes are for cleaning up and writing down homework.',
+    bio,
+  ]);
+  const pass = (studentId: string, reason: string, minutes: number, outAgo: number, backAgo: number | null) =>
+    db.run("INSERT INTO hall_passes (id, school_id, class_id, student_id, reason, minutes, status, requested_at, decided_by, out_at, back_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+      randomUUID(), school, bio, studentId, reason, minutes, backAgo === null ? 'out' : 'returned', iso(NOW - (outAgo + 1) * 60_000), teacher, iso(NOW - outAgo * 60_000), backAgo === null ? null : iso(NOW - backAgo * 60_000),
+    ]);
+  pass(bioStudents[6]!.id, 'Washroom', 5, 24, 20);
+  pass(bioStudents[9]!.id, 'Office', 10, 16, 3);
+  pass(bioStudents[12]!.id, 'Library', 15, 6, null);
+
   // Demo accounts have used the app for a term already, so they skip onboarding.
   db.run('UPDATE users SET onboarding = ?', [JSON.stringify({ welcomed: true, dismissed: true })]);
   return { teacher: 'teacher@demo.teachaid', students: ['ava@demo.teachaid', 'liam@demo.teachaid', 'maya@demo.teachaid'], password: DEMO_PASSWORD };

@@ -703,3 +703,77 @@ export interface CourseCopyPreview {
   flashcards: number;
   skippedDates: number;
 }
+
+// ---------- Round 14: live classroom ----------
+export interface QuizView {
+  id: string;
+  classId: string;
+  title: string;
+  state: 'lobby' | 'question' | 'answer' | 'done';
+  index: number;
+  total: number;
+  seconds: number;
+  /** Milliseconds left to answer, so clocks that disagree don't matter. */
+  msLeft: number;
+  isHost: boolean;
+  question: { prompt: string; choices: string[] } | null;
+  /** Which choice is right, and why. Sent only once the question has closed. */
+  correct: number | null;
+  explanation: string;
+  counts: number[];
+  answered: number;
+  players: { id: string; name: string; score: number; gained: number }[];
+  me: { joined: boolean; choice: number | null; right: boolean | null; gained: number; score: number; rank: number } | null;
+}
+export interface FocusSession {
+  id: string;
+  classId: string;
+  className: string;
+  teacherName: string;
+  assignmentId: string | null;
+  assignmentTitle: string;
+  endsAt: string;
+  msLeft: number;
+}
+export interface FocusRoster extends FocusSession {
+  students: { id: string; name: string; state: 'here' | 'away' | 'offline'; since: string | null; timesLeft: number; awayMs: number }[];
+}
+export interface HallPass {
+  id: string;
+  classId: string;
+  className: string;
+  studentId: string;
+  studentName: string;
+  reason: string;
+  minutes: number;
+  status: 'requested' | 'out' | 'returned' | 'denied' | 'cancelled';
+  requestedAt: string;
+  outAt: string | null;
+  backAt: string | null;
+  overdue: boolean;
+  approvedBy: string;
+}
+export interface LiveNow {
+  quizzes: { id: string; title: string; className: string }[];
+  focus: FocusSession | null;
+  /** A student's own open pass, or the passes in a teacher's classes that need attention. */
+  passes: HallPass[];
+}
+export interface SeatingPlan {
+  rows: number;
+  cols: number;
+  seats: Record<string, string>;
+}
+export interface SubPlanClass {
+  classId: string;
+  className: string;
+  subject: string;
+  starts: string;
+  ends: string;
+  room: string;
+  lesson: { title: string; plan: string; files: { id: string; name: string; url: string }[] } | null;
+  routines: string;
+  students: { id: string; name: string; group: string; supports: string }[];
+  seating: SeatingPlan | null;
+  due: string[];
+}

@@ -451,6 +451,7 @@ export function SubTodayTab({ classId }: { classId: string }) {
             <p className="muted">The teacher hasn't left a lesson plan for today.</p>
           )}
           <div className="row">
+            <button onClick={() => go('sub-plan')}>Full plan, seats and notes</button>
             <button className="primary" onClick={() => go(`class/${classId}/attendance`)}>
               Take attendance
             </button>

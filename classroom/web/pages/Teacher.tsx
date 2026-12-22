@@ -1,4 +1,5 @@
 import { FlashcardsTeacherTab } from './Growth';
+import { RoomTab } from './LiveClass';
 import { ClassSettingsTab, ExportMenu } from './TeacherTime';
 import { RosterImport } from './Roster';
 import { MarksTab } from './Marks';
@@ -87,6 +88,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
           { id: 'planner', label: 'Unit planner' },
           { id: 'attendance', label: 'Attendance' },
           { id: 'lessons', label: 'Lessons' },
+          { id: 'room', label: 'In class' },
           { id: 'students', label: 'Students' },
           { id: 'live', label: 'Live monitor' },
           { id: 'groups', label: 'Study groups' },
@@ -98,6 +100,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
       {tab === 'stream' && <Stream classId={classId} canPost />}
       {tab === 'assignments' && <AssignmentsTab classId={classId} />}
       {tab === 'auto' && <RulesTab classId={classId} />}
+      {tab === 'room' && <RoomTab key={classId} classId={classId} />}
       {tab === 'settings' && <ClassSettingsTab key={classId} classId={classId} name={k.data.name} />}
       {tab === 'live' && (
         <>

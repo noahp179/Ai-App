@@ -80,6 +80,7 @@ Each assignment sets how much the AI-use score counts toward the final grade (20
 Each group lives in its own server module (`classroom/server/*.ts`, wired up through `context.ts`) and its own web page.
 
 - **Teacher time** (`teacherTime.ts`): class assistant, comment bank, quiet hours, copying a course, spreadsheet exports, late work rules, printing. The assistant answers common questions from the database without AI; anything else goes to the school's AI with student names replaced by numbers.
+- **Live classroom** (`liveClass.ts`): live quiz game, focus mode, seating plans, name picker, group maker, substitute plan, hall passes. The quiz never sends the right answer until a question closes, and it refuses a bank that feeds a test that is still open. Focus mode shows who left the page; it can't block other apps.
 
 ## Not done yet
 

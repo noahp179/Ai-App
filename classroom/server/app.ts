@@ -60,6 +60,7 @@ import { combine, gradeWork, scoreAiUse, type LoggedMessage, type WrittenGrader 
 import { migrateClassroom } from './schema';
 import { code, HttpError, num, parseQuestions, str, type AssignmentRow, type ClassRow, type Ctx, type Handler, type Row, type UserRow } from './core';
 import type { AppCtx, Cell } from './context';
+import { registerLiveClass } from './liveClass';
 import { registerTeacherTime } from './teacherTime';
 import { draw, fewerChoices, instantiate, seeded } from '../variants';
 import { cardsFromNotes, careersFor, checkPeerComment, examPlan, FLASHCARD_PROMPT, MOODS, moodNeedsCare, pairReviewers, type Card, type PeerCheck } from './growth';
@@ -6716,6 +6717,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     weekdayOf,
   };
   const teacherTime = registerTeacherTime(ctx);
+  registerLiveClass(ctx);
   const tickModules = () => {
     teacherTime.tick();
   };
