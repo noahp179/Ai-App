@@ -41,6 +41,8 @@ export type AssignmentRow = {
   oral_check?: number;
   peer_review?: number;
   tools?: string;
+  reading?: string;
+  resubmit?: string;
 };
 export type ClassRow = { id: string; school_id: string; teacher_id: string; name: string; subject: string; join_code: string; mark_categories?: string; grade?: number | null; sis_code?: string };
 export interface Ctx {

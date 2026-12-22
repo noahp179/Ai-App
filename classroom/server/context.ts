@@ -64,6 +64,8 @@ export interface AppCtx {
   statesFor: (classId: string, studentId: string, forStudent?: boolean) => SkillState[];
   questionsForSkill: (code: string, count: number, seed: string, avoid: Set<string>) => Question[];
   misconceptionsFor: (a: AssignmentRow) => FoundMisconception[];
+  /** Questions on work this student could still hand in. Nothing may show their answers. */
+  openQuestionsFor: (studentId: string, classId?: string | null) => Question[];
   classNotes: (classId: string) => { text: string; titles: string[] };
 
   parentsOf: (studentId: string) => string[];

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AI_MODE_HELP, AI_MODE_LABELS, type AiMode, type ChatAttachment, type ChatMessage } from '../../shared';
+import { AI_MODE_HELP, AI_MODE_LABELS, type AiMode, type ChatAttachment, type ChatMessage, type Scenario } from '../../shared';
 import { api, useEvents } from '../api';
 import { canListen, canSpeak, speak, useDictation } from './Tools';
 import { Badge, Err, Md } from '../ui';
@@ -17,7 +17,7 @@ const FLAG_LABELS: Record<string, string> = {
   safety: 'Safety concern',
 };
 
-export function ChatLog({ messages, viewer }: { messages: ChatMessage[]; viewer: 'teacher' | 'student' }) {
+export function ChatLog({ messages, viewer, tutorName = 'AI tutor' }: { messages: ChatMessage[]; viewer: 'teacher' | 'student'; tutorName?: string }) {
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'nearest' });
@@ -28,7 +28,7 @@ export function ChatLog({ messages, viewer }: { messages: ChatMessage[]; viewer:
       {messages.map((m) => (
         <div key={m.id} className={`msg ${m.role}`}>
           <div className="msg-who">
-            {m.role === 'student' ? (viewer === 'student' ? 'You' : 'Student') : m.role === 'assistant' ? 'AI tutor' : m.role === 'teacher' ? 'Teacher' : 'TeachAID'}
+            {m.role === 'student' ? (viewer === 'student' ? 'You' : 'Student') : m.role === 'assistant' ? tutorName : m.role === 'teacher' ? 'Teacher' : 'TeachAID'}
             {viewer === 'teacher' &&
               m.flags.map((f, i) => (
                 <Badge key={i} tone={f.kind === 'safety' ? 'bad' : 'warn'}>
@@ -37,6 +37,15 @@ export function ChatLog({ messages, viewer }: { messages: ChatMessage[]; viewer:
               ))}
           </div>
           <div className="msg-body">{m.role === 'assistant' ? <Md text={m.content} /> : m.content}</div>
+          {!!m.sources?.length && (
+            <div className="msg-sources">
+              {m.sources.map((x) => (
+                <a key={x.n} href={`#/source/${x.id}/${x.page}`}>
+                  [{x.n}] {x.name}, {x.unit} {x.page}
+                </a>
+              ))}
+            </div>
+          )}
           {m.attachment && (
             <div className="msg-attach">
               {m.attachment.image && <img src={m.attachment.image} alt={m.attachment.kind === 'graph' ? 'Graph' : 'Whiteboard'} />}
@@ -52,7 +61,9 @@ export function ChatLog({ messages, viewer }: { messages: ChatMessage[]; viewer:
 
 interface SessionView {
   id: string;
-  kind: 'work' | 'review' | 'study';
+  kind: 'work' | 'review' | 'study' | 'roleplay';
+  /** The character the tutor speaks as, if the class has one for this unit. */
+  character?: string;
   mode: AiMode;
   paused: boolean;
   remaining: number;
@@ -61,7 +72,7 @@ interface SessionView {
 }
 
 /** The student's AI tutor. `getDraft` returns the current answers so grading can see how hints were used. */
-export function TutorPanel({ assignmentId, getDraft, closed, review, classId }: { assignmentId: string | null; getDraft?: () => Record<string, string>; closed?: boolean; review?: boolean; classId?: string | null }) {
+export function TutorPanel({ assignmentId, getDraft, closed, review, classId, scenario }: { assignmentId: string | null; getDraft?: () => Record<string, string>; closed?: boolean; review?: boolean; classId?: string | null; scenario?: Scenario }) {
   const [s, setS] = useState<SessionView | null>(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -70,13 +81,13 @@ export function TutorPanel({ assignmentId, getDraft, closed, review, classId }: 
   const [spokenIn, setSpokenIn] = useState(false);
   const dict = useDictation((t) => (setText(t), setSpokenIn(true)));
   const load = () =>
-    api<SessionView>('POST', '/ai/sessions', { assignmentId, review: review === true, classId: classId ?? undefined })
+    api<SessionView>('POST', '/ai/sessions', { assignmentId, review: review === true, classId: classId ?? undefined, scenarioId: scenario?.id })
       .then(setS)
       .catch((e: Error) => setErr(e.message));
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assignmentId, review, classId]);
+  }, [assignmentId, review, classId, scenario?.id]);
   useEvents((ev, d) => {
     if (ev === 'session' && s && d.sessionId === s.id) void load();
   });
@@ -126,7 +137,11 @@ export function TutorPanel({ assignmentId, getDraft, closed, review, classId }: 
   return (
     <div className="card tutor">
       <div className="tutor-head">
-        {s.kind === 'review' ? (
+        {scenario ? (
+          <div className="muted small">
+            {scenario.kind === 'debate' ? 'Make your case and answer theirs.' : scenario.kind === 'interview' ? 'Ask your questions.' : 'Answer as you would in real life.'} Your teacher can read this chat. {s.remaining} of {s.maxMessages} messages left.
+          </div>
+        ) : s.kind === 'review' ? (
           <>
             <strong>Answer review</strong> <Badge tone="good">Graded</Badge>
             <div className="muted small">Your work is graded, so the tutor can now show the correct answers and explain where marks were lost. Try "explain number 2".</div>
@@ -135,7 +150,7 @@ export function TutorPanel({ assignmentId, getDraft, closed, review, classId }: 
           <>
             <div className="row between">
               <span>
-                <strong>AI tutor</strong> <Badge tone="info">{AI_MODE_LABELS[s.mode]}</Badge>
+                <strong>{s.character ? `${s.character}, your AI tutor` : 'AI tutor'}</strong> <Badge tone="info">{AI_MODE_LABELS[s.mode]}</Badge>
               </span>
               {canSpeak() && (
                 <label className="check small">
@@ -148,19 +163,19 @@ export function TutorPanel({ assignmentId, getDraft, closed, review, classId }: 
         )}
         {assignmentId && <div className="notice small">Your teacher can read this chat. {s.remaining} of {s.maxMessages} messages left.</div>}
       </div>
-      <ChatLog messages={s.messages} viewer="student" />
+      <ChatLog messages={s.messages} viewer="student" tutorName={scenario ? scenario.character : s.character} />
       {s.paused ? (
         <div className="notice">Your teacher has paused AI help for you.</div>
       ) : closed ? (
         <div className="notice">The tutor is closed because you submitted.</div>
       ) : (
         <form className="tutor-form" onSubmit={send}>
-          <input placeholder={s.kind === 'review' ? 'Ask about any question, e.g. explain number 1' : 'Ask how or why, not just what…'} value={text} onChange={(e) => (setText(e.target.value), setSpokenIn(false))} disabled={busy || s.remaining === 0} />
+          <input placeholder={scenario ? (scenario.kind === 'debate' ? 'I think…' : 'Say or ask something') : s.kind === 'review' ? 'Ask about any question, e.g. explain number 1' : 'Ask how or why, not just what…'} value={text} onChange={(e) => (setText(e.target.value), setSpokenIn(false))} disabled={busy || s.remaining === 0} />
           <button type="button" className={dict.on ? 'mic icon on' : 'mic icon'} onClick={dict.toggle} aria-pressed={dict.on} aria-label={dict.on ? 'Stop listening' : 'Speak your question'} title={canListen() ? 'Speak your question' : 'Speaking needs Chrome or Edge'} disabled={busy || s.remaining === 0}>
             <span className="mic-dot" aria-hidden />
           </button>
           <button className="primary" disabled={busy || !text.trim() || s.remaining === 0}>
-            {busy ? '…' : 'Ask'}
+            {busy ? '…' : scenario ? 'Send' : 'Ask'}
           </button>
         </form>
       )}

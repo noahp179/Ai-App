@@ -1,4 +1,5 @@
 import { ChallengesCard } from './Growth';
+import { LearnTab, ReadingNotes, ReviseCard, VersionsCard } from './AiLearning';
 import { AskForPass } from './LiveClass';
 import { LateMark, LateNote } from './TeacherTime';
 import { useEffect, useRef, useState } from 'react';
@@ -43,6 +44,7 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
         onChange={(t) => go(`class/${classId}/${t}`)}
         tabs={[
           { id: 'work', label: 'My work' },
+          { id: 'learn', label: 'Learn' },
           { id: 'skills', label: 'My skills' },
           { id: 'groups', label: 'Study groups' },
           { id: 'stream', label: 'Stream' },
@@ -50,6 +52,8 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
       />
       {tab === 'stream' ? (
         <Stream classId={classId} canPost={false} />
+      ) : tab === 'learn' ? (
+        <LearnTab key={classId} classId={classId} />
       ) : tab === 'skills' ? (
         <StudentMap classId={classId} />
       ) : tab === 'groups' ? (
@@ -251,12 +255,7 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
             <a href={`#/assignment/${assignmentId}/print`}>Print this</a>
           </p>
         )}
-        {data.materials && (
-          <details className="card">
-            <summary>Class notes for this assignment</summary>
-            <Md text={data.materials} />
-          </details>
-        )}
+        {data.materials && <ReadingNotes assignmentId={assignmentId} text={data.materials} level={data.readingLevel} />}
         {!started ? (
           <div className="card">
             <p>{data.timeLimitMin ? `The ${data.timeLimitMin} minute timer starts when you click Start.` : 'Your answers save automatically as you work.'}</p>
@@ -276,6 +275,7 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
           <>
             {left !== null && !submitted && <div className={left < 120_000 ? 'alert bad' : 'alert'}>Time left: {Math.floor(left / 60000)}:{String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}</div>}
             {submitted && data.oralCheck && <OralCheckCard assignmentId={assignmentId} />}
+            {data.revise && <ReviseCard assignmentId={assignmentId} revise={data.revise} percent={data.grade?.finalPercent ?? null} onChange={reload} />}
             {submitted && <GradeCard grade={data.grade} questions={data.questions} />}
             {data.questions.map((q, i) => {
               const result = data.grade?.workDetail.find((r) => r.questionId === q.id);
@@ -327,6 +327,7 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
                 </div>
               );
             })}
+            {data.revise && <VersionsCard key={`${data.submission?.submittedAt}-${data.revise.revising}`} path={`/assignments/${assignmentId}/versions`} questions={data.questions} answers={answers} />}
             {!submitted && <StudentToolsCard tools={data.tools} tutorOn={showTutor && !released && !graded} />}
             {data.aiMode !== 'off' && (
               <div className="card">
@@ -414,6 +415,11 @@ function GradeCard({ grade, questions }: { grade: GradeView | null; questions: {
         </div>
       )}
       <LateMark grade={grade} />
+      {grade.revision && (
+        <p className="muted small">
+          Revised {grade.revision.count === 1 ? 'once' : `${grade.revision.count} times`}. Before: {pct(grade.revision.before)}. This version by itself: {pct(grade.revision.own)}.
+        </p>
+      )}
       {grade.teacherComment && (
         <div className="notice">
           <strong>Teacher:</strong> {grade.teacherComment}

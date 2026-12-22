@@ -1,3 +1,4 @@
+import { VersionsCard } from './AiLearning';
 import { CommentBank, LateMark } from './TeacherTime';
 import { useEffect, useState } from 'react';
 import { AI_MODE_LABELS, thinkingKey, type Assignment, type ChatMessage, type GradeView, type WorkPhoto, type WritingView } from '../../shared';
@@ -142,6 +143,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
           </div>
         )}
 
+        {sub && <VersionsCard path={`/assignments/${assignmentId}/students/${studentId}/versions`} questions={data.assignment.questions} answers={sub.answers} />}
         <div className="row between">
           <h3 className="no-margin">Answers</h3>
           {!editing ? (

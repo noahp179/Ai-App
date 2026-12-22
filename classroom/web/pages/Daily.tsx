@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CurriculumView, TodayPeriod } from '../../shared';
 import { api, go, useLoad } from '../api';
 import { Badge, Empty, Err, Field, Md, useAction } from '../ui';
+import { AddFile } from './AiLearning';
 import { SkillTags } from './Learning';
 
 const DAY = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -206,7 +207,6 @@ export function LessonsTab({ classId }: { classId: string }) {
   const cur = useLoad<{ curriculum: CurriculumView | null }>(`/classes/${classId}/curriculum`);
   const [edit, setEdit] = useState<(Omit<Lesson, 'id' | 'files'> & { id?: string; files: Lesson['files'] }) | null>(null);
   const [showTimes, setShowTimes] = useState(false);
-  const file = useRef<HTMLInputElement>(null);
   const a = useAction();
   if (!data) return <Err msg={error} />;
   const classDays = data.days.length ? [...new Set(data.days)] : [1, 2, 3, 4, 5];
@@ -218,6 +218,12 @@ export function LessonsTab({ classId }: { classId: string }) {
     a.run(async () => {
       const l = await api<Lesson>('PUT', `/classes/${classId}/lessons/${edit!.date}`, { title: edit!.title, plan: edit!.plan, codes: edit!.codes });
       setEdit({ ...edit!, id: l.id, files: l.files });
+      reload();
+    });
+  const attach = (name: string, url: string) =>
+    void a.run(async () => {
+      const { id } = await api<{ id: string }>('POST', `/lessons/${edit!.id}/files`, { name, url });
+      setEdit({ ...edit!, files: [...edit!.files, { id, name, url }] });
       reload();
     });
   return (
@@ -295,43 +301,14 @@ export function LessonsTab({ classId }: { classId: string }) {
                       })
                     }
                   />
-                  <div className="row">
-                    <button onClick={() => file.current?.click()}>Attach a file</button>
-                    <button
-                      onClick={() => {
-                        const url = prompt('Link to a page, video or document');
-                        if (url)
-                          void a.run(async () => {
-                            const { id } = await api<{ id: string }>('POST', `/lessons/${edit.id}/files`, { name: url.replace(/^https?:\/\//, '').slice(0, 60), url });
-                            setEdit({ ...edit, files: [...edit.files, { id, name: url.replace(/^https?:\/\//, '').slice(0, 60), url }] });
-                            reload();
-                          });
-                      }}
-                    >
-                      Add a link
-                    </button>
-                    <input
-                      ref={file}
-                      type="file"
-                      hidden
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        e.target.value = '';
-                        if (!f) return;
-                        if (f.size > 2_000_000) return a.setError('Files can be up to 2 MB here. Add a link for bigger files.');
-                        const url = await new Promise<string>((res) => {
-                          const r = new FileReader();
-                          r.onload = () => res(String(r.result));
-                          r.readAsDataURL(f);
-                        });
-                        void a.run(async () => {
-                          const { id } = await api<{ id: string }>('POST', `/lessons/${edit.id}/files`, { name: f.name, url });
-                          setEdit({ ...edit, files: [...edit.files, { id, name: f.name, url }] });
-                          reload();
-                        });
-                      }}
-                    />
-                  </div>
+                  <AddFile
+                    maxMb={10}
+                    anyLink
+                    busy={a.busy}
+                    onError={a.setError}
+                    onFile={(name, url) => attach(name, url)}
+                    onLink={(url, name) => attach(name || url.replace(/^https?:\/\//, '').slice(0, 60), url)}
+                  />
                 </>
               )}
               <Err msg={a.error} />

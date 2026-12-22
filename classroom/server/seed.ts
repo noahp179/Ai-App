@@ -1,6 +1,7 @@
 // Demo data so a school can try TeachAID in five minutes: one teacher with two
 // full classes, a term of assignments, graded and ungraded work, and AI tutor
 // chats from students who use AI well and badly. Uses the built-in demo tutor.
+import { CHARACTERS, SCENARIO_STARTERS } from './tutorModes';
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../../src/core/db/database';
 import type { AiPolicy, Flag, OralTurn, Question } from '../shared';
@@ -1517,6 +1518,29 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   pass(bioStudents[6]!.id, 'Washroom', 5, 24, 20);
   pass(bioStudents[9]!.id, 'Office', 10, 16, 3);
   pass(bioStudents[12]!.id, 'Library', 15, 6, null);
+
+  // ---------- round 15: AI and learning ----------
+  const addSource = (classId: string | null, kind: string, name: string, unit: string, subject: string, pages: string[]) => {
+    const id = randomUUID();
+    db.run("INSERT INTO sources (id, school_id, class_id, kind, name, url, provider, unit, subject, created_by, created_at) VALUES (?, ?, ?, ?, ?, '', 'upload', ?, ?, ?, ?)", [id, school, classId, kind, name, unit, subject, teacher, iso(NOW - 12 * D)]);
+    pages.forEach((t, i) => db.run('INSERT INTO source_pages (source_id, page, text) VALUES (?, ?, ?)', [id, i + 1, t]));
+  };
+  addSource(bio, 'material', 'Unit 2 slides: Plants and energy', 'slide', '', [
+    'Unit 2: Plants and energy\nBy the end of this unit you can explain how plants capture light and store energy.',
+    'Why leaves are green\nPigments in a leaf absorb red and blue light. Green light is reflected, so that is the colour we see.',
+    'Stomata\nStomata are tiny pores, mostly on the underside of a leaf. Guard cells open and close each pore. Open stomata let gases move in and out, but the plant also loses water vapour.',
+    'What limits the rate?\nLight intensity, temperature and the amount of carbon dioxide can each limit the rate. When one factor is in short supply, adding more of another makes no difference.',
+    'Leaf disk lab\nDisks sink when the air is pulled out of them. As gas builds up inside, they float. Counting floating disks each minute measures the rate.',
+  ]);
+  addSource(bio, 'material', 'Lab safety handout', 'page', '', ['Lab safety\nWear goggles whenever liquids are heated. Tie back long hair. Tell the teacher about any spill or broken glass right away.', 'Clean-up\nRinse glassware twice. Leaf waste goes in the compost bin, never in the sink.']);
+  addSource(null, 'curriculum', 'Science course outline', 'page', 'Science', ['Course overview\nStudents investigate living systems, chemical reactions, climate and light. Every unit includes one lab and one written task.', 'Assessment\nTerm work counts for 70 percent and final evaluation for 30 percent. Labs are assessed on inquiry and communication.']);
+  addSource(null, 'policy', 'Responsible AI use policy', 'page', '', ['Students may use AI to learn, never to write work they hand in. Teachers check any AI suggestion before it affects a mark. AI feedback must be kind, specific and about the work.']);
+  addSource(null, 'rubric', 'School writing rubric', 'page', '', ['Level 4: insightful ideas, strong evidence, clear organization. Level 3: clear ideas with evidence. Level 2: some ideas, little evidence. Level 1: limited ideas.']);
+  const character = (name: string, unit: string) => ({ ...CHARACTERS.find((x) => x.name === name)!, id: unit.slice(0, 8) || 'general', unit });
+  db.run('UPDATE classes SET characters = ? WHERE id = ?', [JSON.stringify([character('Lab partner', 'Plants'), character('Detective', 'Cells and systems')]), bio]);
+  SCENARIO_STARTERS.slice(0, 3).forEach((s, i) =>
+    db.run('INSERT INTO scenarios (id, class_id, kind, title, character, brief, points, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [randomUUID(), bio, s.kind, s.title, s.character, s.brief, JSON.stringify(s.points), teacher, iso(NOW - 5 * D + i)]),
+  );
 
   // Demo accounts have used the app for a term already, so they skip onboarding.
   db.run('UPDATE users SET onboarding = ?', [JSON.stringify({ welcomed: true, dismissed: true })]);

@@ -24,6 +24,7 @@ import { MessagesPage, useUnreadMessages } from './pages/Messages';
 import { AdaptiveListPage, AdaptivePage } from './pages/Tutoring';
 import { AiPolicyPage, AnnouncementsBar, AnnouncementsPage, DistrictPage, FormsPage, GuidesPage, InterviewsTeacherPage } from './pages/Community';
 import { CheckinsPage, GoalsCard, MoodCheckInCard, StudyHubPage } from './pages/Growth';
+import { PartnerPage, SourcePage } from './pages/AiLearning';
 import { LiveBar, QuizPage, SubPlanPage } from './pages/LiveClass';
 import { AssistantPage, PrintPage } from './pages/TeacherTime';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
@@ -88,6 +89,8 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'class' && id) page = staff ? <TeacherClassPage classId={id} tab={sub ?? 'stream'} extra={extra} /> : <StudentClassPage classId={id} tab={sub ?? 'work'} />;
   else if (section === 'assignment' && id && sub === 'edit') page = <AssignmentEditor assignmentId={id} />;
   else if (section === 'assignment' && id && sub === 'print') page = <PrintPage assignmentId={id} staff={staff} />;
+  else if (section === 'source' && id) page = <SourcePage key={id} id={id} page={Number(route[2]) || 1} />;
+  else if (section === 'partner' && id && route[2]) page = <PartnerPage key={route[2]} classId={id} scenarioId={route[2]} />;
   else if (section === 'quiz' && id) page = <QuizPage key={id} quizId={id} />;
   else if (section === 'sub-plan' && staff) page = <SubPlanPage />;
   else if (section === 'assistant' && staff) page = <AssistantPage />;

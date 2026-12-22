@@ -55,12 +55,15 @@ import type {
   OnboardingView,
 } from '../shared';
 import { STUDENT_TOOLS, thinkingKey } from '../shared';
-import { callModel, checkLeak, checkReply, classifyStudentMessage, judgeMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ReviewItem, type SchoolAi } from './ai';
+import { callModel, checkLeak, checkReply, NOT_IN_SOURCES, outsideSources, classifyStudentMessage, judgeMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ReviewItem, type SchoolAi } from './ai';
 import { combine, gradeWork, scoreAiUse, type LoggedMessage, type WrittenGrader } from './grading';
 import { migrateClassroom } from './schema';
 import { code, HttpError, num, parseQuestions, str, type AssignmentRow, type ClassRow, type Ctx, type Handler, type Row, type UserRow } from './core';
 import type { AppCtx, Cell } from './context';
 import { registerLiveClass } from './liveClass';
+import { cleanResubmit, parseResubmit, registerRevise, reviseUntil } from './revise';
+import { registerSources } from './sources';
+import { demoPartner, inCharacter, registerTutorModes, scenarioPrompt } from './tutorModes';
 import { registerTeacherTime } from './teacherTime';
 import { draw, fewerChoices, instantiate, seeded } from '../variants';
 import { cardsFromNotes, careersFor, checkPeerComment, examPlan, FLASHCARD_PROMPT, MOODS, moodNeedsCare, pairReviewers, type Card, type PeerCheck } from './growth';
@@ -76,8 +79,8 @@ import { cleanPolicy, DEFAULT_POLICY, GUIDES, LANGUAGES, languageName, money, pa
 import { ARENA_GOOD, ARENA_POLICY, ARENA_QUESTIONS, ARENA_TRICKS, ARENA_TRICKS_NEEDED, arenaDone, parseOnboarding, POINTS_PER_STEP, sampleAssignment, STEPS, TUTOR_QUIZ, VISIT_STEPS, type OnboardingState } from './onboarding';
 import { addDays, demoFacilitator, demoPractice, estimateMinutes, facilitatorPrompt, firstStep, localDate, nextStep, orderPlan, REVIEW_INTERVALS, zonedToUtc, type PlanItem } from './study';
 
-type SessionRow = { id: string; student_id: string; class_id: string | null; assignment_id: string | null; policy: string; paused: number; started_at: string; last_active_at: string; kind: 'work' | 'review' };
-type MsgRow = { id: string; session_id: string; role: ChatMessage['role']; content: string; flags: string; draft: string | null; created_at: string; attachment?: string | null };
+type SessionRow = { id: string; student_id: string; class_id: string | null; assignment_id: string | null; policy: string; paused: number; started_at: string; last_active_at: string; kind: 'work' | 'review' | 'study' | 'roleplay'; scenario_id?: string | null };
+type MsgRow = { id: string; session_id: string; role: ChatMessage['role']; content: string; flags: string; draft: string | null; created_at: string; attachment?: string | null; sources?: string | null };
 
 export interface ClassroomOptions {
   dbPath: string;
@@ -113,6 +116,8 @@ type RosterRowOut = { line: number; name: string; email: string; group: string; 
 /** Who is making the current request, for metering AI calls. */
 const reqCtx = new AsyncLocalStorage<{ userId: string | null }>();
 /** The only API paths a parent account can use. */
+/** Uploads of whole files. Everything else is small. */
+const FILE_ROUTES = /^\/api\/(classes\/[^/]+\/sources|lessons\/[^/]+\/files|school\/library-files)$/;
 const PARENT_OK =
   /^\/api\/(me|me\/timezone|logout|notifications(\/.*)?|parent\/.*|report-cards\/[^/]+\/[^/]+|messages(\/.*)?|students\/[^/]+\/portfolio|interviews\/slots\/[^/]+\/(book|cancel)|forms\/[^/]+\/(respond|pay)|payments\/[^/]+(\/demo-confirm)?|announcements|school\/ai-policy|onboarding(\/(welcome|mark|visit|dismiss|restart|quiz))?)$/;
 
@@ -296,6 +301,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     oralCheck: !!a.oral_check,
     peerReview: !!a.peer_review,
     tools: toolsOf(a),
+    resubmit: parseResubmit(a.resubmit),
     draws: drawsOf(a).map((d) => ({ ...d, title: bankById(d.bankId)?.title ?? 'Deleted bank' })),
     createdAt: a.created_at,
   });
@@ -329,6 +335,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     }
     return {
       ...raw,
+      guide: (call) => sources.guide(schoolId, call),
       meter: (call, reply) => {
         const input = estimateTokens(call.system + call.history.map((h) => h.content).join(' '));
         const output = estimateTokens(reply);
@@ -348,7 +355,13 @@ export function createClassroomServer(opts: ClassroomOptions) {
       },
     };
   };
-  const toMsg = (m: MsgRow): ChatMessage => ({ id: m.id, role: m.role, content: m.content, flags: JSON.parse(m.flags) as Flag[], createdAt: m.created_at, attachment: m.attachment ? (JSON.parse(m.attachment) as ChatAttachment) : null });
+  const toMsg = (m: MsgRow): ChatMessage => ({ id: m.id, role: m.role, content: m.content, flags: JSON.parse(m.flags) as Flag[], createdAt: m.created_at, attachment: m.attachment ? (JSON.parse(m.attachment) as ChatAttachment) : null, ...(m.sources ? { sources: JSON.parse(m.sources) as ChatMessage['sources'] } : {}) });
+  const revisionOf = (submissionId: string, g: Row): Pick<GradeView, 'revision'> => {
+    const v = db.get<{ n: number; percent: number }>('SELECT n, percent FROM submission_versions WHERE submission_id = ? ORDER BY n DESC LIMIT 1', [submissionId]);
+    // While a revision is under way the mark on file is still the earlier one.
+    if (!v || db.get('SELECT 1 FROM submissions WHERE id = ? AND revising = 1', [submissionId])) return {};
+    return { revision: { count: v.n, before: v.percent, own: (g.own_percent as number | null) ?? (g.final_percent as number) } };
+  };
   const gradeOf = (submissionId: string): GradeView | null => {
     const g = db.get<Row>('SELECT * FROM grades WHERE submission_id = ?', [submissionId]);
     if (!g) return null;
@@ -363,6 +376,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       status: g.status as GradeView['status'],
       teacherComment: g.teacher_comment as string,
       ...(g.late_days ? { late: { days: g.late_days as number, penalty: g.late_penalty as number, waived: !!g.late_waived, before: (g.raw_percent as number | null) ?? (g.final_percent as number) } } : {}),
+      ...revisionOf(submissionId, g),
     };
   };
 
@@ -885,6 +899,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     }
     if (body.showThinking !== undefined) out.show_thinking = body.showThinking ? 1 : 0;
     if (body.lockdown !== undefined) out.lockdown = body.lockdown ? 1 : 0;
+    if (body.resubmit !== undefined) out.resubmit = JSON.stringify(cleanResubmit(body.resubmit));
     if (body.oralCheck !== undefined) out.oral_check = body.oralCheck ? 1 : 0;
     if (body.tools !== undefined) out.tools = JSON.stringify(STUDENT_TOOLS.filter((t) => Array.isArray(body.tools) && (body.tools as unknown[]).includes(t)));
     if (body.draws !== undefined)
@@ -958,6 +973,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (f.publish_at) db.run('UPDATE assignments SET publish_at = ? WHERE id = ?', [f.publish_at as string, aid]);
     if (f.show_thinking) db.run('UPDATE assignments SET show_thinking = 1 WHERE id = ?', [aid]);
     if (f.lockdown) db.run('UPDATE assignments SET lockdown = 1 WHERE id = ?', [aid]);
+    if (f.resubmit) db.run('UPDATE assignments SET resubmit = ? WHERE id = ?', [f.resubmit as string, aid]);
     if (f.oral_check) db.run('UPDATE assignments SET oral_check = 1 WHERE id = ?', [aid]);
     if (f.tools !== undefined) db.run('UPDATE assignments SET tools = ? WHERE id = ?', [f.tools as string, aid]);
     if (f.draws) db.run('UPDATE assignments SET draws = ? WHERE id = ?', [f.draws as string, aid]);
@@ -973,7 +989,11 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const full = toAssignment(a, u.id);
     const acc = accommodationOf(u.id, a.class_id);
     if (full.timeLimitMin && acc?.extra_time_pct) full.timeLimitMin = Math.ceil(full.timeLimitMin * (1 + acc.extra_time_pct / 100));
-    const s = db.get<{ id: string; started_at: string; submitted_at: string | null; answers: string; reflection: string; activity: string }>('SELECT * FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
+    const s = db.get<{ id: string; started_at: string; submitted_at: string | null; answers: string; reflection: string; activity: string; revising: number }>('SELECT * FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, u.id]);
+    // The clock was for the first try.
+    if (s?.revising) full.timeLimitMin = null;
+    const reading = tutorModes.readingFor(a, u.id);
+    if (reading) full.materials = reading.text;
     const g = s ? gradeOf(s.id) : null;
     const out: StudentAssignment = {
       ...full,
@@ -986,6 +1006,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
           : g,
       reviewOpensAt: reviewOpensAt(a.id),
       photos: photosOf(a.id, u.id),
+      ...(reading ? { readingLevel: reading.level } : {}),
+      revise: revise.state(a, u.id),
       ...(acc?.extra_time_pct && a.time_limit_min ? { extraTimePct: acc.extra_time_pct } : {}),
     };
     return out;
@@ -1083,7 +1105,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       if (missing.length) throw new HttpError(400, `Show your thinking for question${missing.length === 1 ? '' : 's'} ${missing.join(', ')} before you submit.`);
     }
     const subId = saveDraft(c, a, u);
-    db.run('UPDATE submissions SET submitted_at = ? WHERE id = ?', [now(opts), subId]);
+    db.run('UPDATE submissions SET submitted_at = ?, revising = 0 WHERE id = ?', [now(opts), subId]);
     const { grade } = await gradeSubmission(subId, u.school_id);
     if (!grade.needsReview) applyScoreRules(a.id, u.id, grade.finalPercent);
     const k = classFor(a.class_id);
@@ -1197,7 +1219,11 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const t = db.get<{ due_override: string | null; excused: number }>('SELECT due_override, excused FROM assignment_targets WHERE assignment_id = ? AND student_id = ?', [a.id, studentId]);
     if (!t) return null;
     const due = t.due_override ?? a.due_at;
-    const sub = db.get<{ id: string; submitted_at: string | null }>('SELECT id, submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?', [a.id, studentId]);
+    // Late or not goes by the first time it was handed in, and the last mark stands while a student revises.
+    const sub = db.get<{ id: string; submitted_at: string | null }>(
+      'SELECT id, CASE WHEN revising = 1 OR submitted_at IS NOT NULL THEN COALESCE(first_submitted_at, submitted_at) END AS submitted_at FROM submissions WHERE assignment_id = ? AND student_id = ?',
+      [a.id, studentId],
+    );
     const g = sub ? gradeOf(sub.id) : null;
     const nowIso = now(opts);
     const state: Cell['state'] = t.excused ? 'excused' : sub?.submitted_at ? 'submitted' : due && due < nowIso ? 'missing' : sub ? 'started' : 'assigned';
@@ -1511,7 +1537,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const policy = JSON.parse(s.policy) as AiPolicy;
     const messages = db.all<MsgRow>('SELECT * FROM ai_messages WHERE session_id = ? ORDER BY created_at, rowid', [s.id]).map(toMsg);
     const used = messages.filter((m) => m.role === 'student').length;
-    return { id: s.id, kind: s.kind, assignmentId: s.assignment_id, mode: policy.mode, paused: !!s.paused, maxMessages: policy.maxMessages, remaining: Math.max(0, policy.maxMessages - used), messages };
+    const character = s.kind === 'roleplay' || s.kind === 'review' ? null : tutorModes.characterFor(s.class_id, s.assignment_id ? assignmentRow(s.assignment_id) : null);
+    return { ...(character ? { character: character.name } : {}), id: s.id, kind: s.kind, assignmentId: s.assignment_id, mode: policy.mode, paused: !!s.paused, maxMessages: policy.maxMessages, remaining: Math.max(0, policy.maxMessages - used), messages };
   };
   /** The student's submission once it is submitted and its grade is released (auto-graded, or reviewed by the teacher). */
   /**
@@ -1519,12 +1546,14 @@ export function createClassroomServer(opts: ClassroomOptions) {
    * so nobody can pass answers to a classmate who is still working. Null when the assignment has no due date.
    */
   const reviewOpensAt = (assignmentId: string): string | null => {
-    const r = db.get<{ last: string | null; due: string | null }>(
-      `SELECT MAX(COALESCE(t.due_override, a.due_at)) AS last, a.due_at AS due FROM assignments a LEFT JOIN assignment_targets t ON t.assignment_id = a.id AND t.excused = 0 WHERE a.id = ?`,
+    const r = db.get<{ last: string | null; due: string | null; resubmit: string }>(
+      `SELECT MAX(COALESCE(t.due_override, a.due_at)) AS last, a.due_at AS due, a.resubmit FROM assignments a LEFT JOIN assignment_targets t ON t.assignment_id = a.id AND t.excused = 0 WHERE a.id = ?`,
       [assignmentId],
     );
     if (!r?.due) return null;
-    return r.last && r.last > r.due ? r.last : r.due;
+    const last = r.last && r.last > r.due ? r.last : r.due;
+    // Students who may still revise must not see the answers first.
+    return reviseUntil(parseResubmit(r.resubmit), last) ?? last;
   };
   const reviewIsOpen = (assignmentId: string) => {
     const at = reviewOpensAt(assignmentId);
@@ -1583,6 +1612,16 @@ export function createClassroomServer(opts: ClassroomOptions) {
       db.run('INSERT INTO ai_sessions (id, student_id, class_id, assignment_id, policy, started_at, last_active_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [id, u.id, a.class_id, a.id, JSON.stringify(policy), now(opts), now(opts)]);
       return sessionView(db.get<SessionRow>('SELECT * FROM ai_sessions WHERE id = ?', [id])!);
     }
+    if (typeof c.body.scenarioId === 'string') {
+      const sc = tutorModes.scenario(c.body.scenarioId)!;
+      const k = memberClass(u, tutorModes.scenarioClass(sc.id));
+      const existing = c.body.restart === true ? null : db.get<SessionRow>("SELECT * FROM ai_sessions WHERE kind = 'roleplay' AND scenario_id = ? AND student_id = ? ORDER BY started_at DESC, rowid DESC", [sc.id, u.id]);
+      if (existing) return sessionView(existing);
+      const policy: AiPolicy = { mode: 'tutor', maxMessages: 40, blockedTopics: [], materials: '', instructions: sc.brief, title: sc.title };
+      const id = randomUUID();
+      db.run("INSERT INTO ai_sessions (id, student_id, class_id, policy, started_at, last_active_at, kind, scenario_id) VALUES (?, ?, ?, ?, ?, ?, 'roleplay', ?)", [id, u.id, k.id, JSON.stringify(policy), now(opts), now(opts), sc.id]);
+      return sessionView(sessionRow(id));
+    }
     if (!schoolPolicy(u.school_id).selfStudy) throw new HttpError(403, 'Your school has turned off the self-study tutor.');
     const studyClass = typeof c.body.classId === 'string' ? c.body.classId : null;
     if (studyClass) {
@@ -1618,10 +1657,10 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (!s) throw new HttpError(404, 'Chat not found.');
     return s;
   };
-  const insertMsg = (sessionId: string, role: ChatMessage['role'], content: string, flags: Flag[], draft: string | null, attachment: ChatAttachment | null = null): ChatMessage => {
+  const insertMsg = (sessionId: string, role: ChatMessage['role'], content: string, flags: Flag[], draft: string | null, attachment: ChatAttachment | null = null, cited: NonNullable<ChatMessage['sources']> = []): ChatMessage => {
     const id = randomUUID();
     const t = now(opts);
-    db.run('INSERT INTO ai_messages (id, session_id, role, content, flags, draft, created_at, attachment) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+    db.run('INSERT INTO ai_messages (id, session_id, role, content, flags, draft, created_at, attachment, sources) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
       id,
       sessionId,
       role,
@@ -1630,9 +1669,10 @@ export function createClassroomServer(opts: ClassroomOptions) {
       draft,
       t,
       attachment ? JSON.stringify(attachment) : null,
+      cited.length ? JSON.stringify(cited) : null,
     ]);
     db.run('UPDATE ai_sessions SET last_active_at = ? WHERE id = ?', [t, sessionId]);
-    return { id, role, content, flags, createdAt: t, attachment };
+    return { id, role, content, flags, createdAt: t, attachment, ...(cited.length ? { sources: cited } : {}) };
   };
   route('GET', '/ai/sessions/:id', (c, [id]) => {
     const u = requireUser(c);
@@ -1683,8 +1723,14 @@ export function createClassroomServer(opts: ClassroomOptions) {
     }
     // Outside an assignment the same guard applies: self-study can't be used to solve work that is still open.
     const questions = a ? questionsOf(a, u.id) : openQuestionsFor(u.id, s.class_id);
-    const flags = classifyStudentMessage(content, policy, questions);
-    const ai = schoolAi(u.school_id, a ? 'tutor' : 'self-study', s.class_id);
+    const scenario = tutorModes.scenario(s.scenario_id);
+    if (!scenario) {
+      policy.character = tutorModes.characterFor(s.class_id, a);
+      Object.assign(policy, sources.forTutor(s.class_id, content));
+    }
+    // "Pretend" and "act like" are the point of a role-play, so there they aren't a try at the rules.
+    const flags = classifyStudentMessage(scenario ? content.replace(/\b(pretend|role\s*-?\s*play|act as|act like)\b/gi, '') : content, policy, questions);
+    const ai = schoolAi(u.school_id, a ? 'tutor' : scenario ? 'role-play' : 'self-study', s.class_id);
     // Second line of defence: with a real model, an AI judge reads messages the patterns let through and
     // catches indirect attempts ("what would you get for…", a reworded question, role play).
     if (questions.length && ai.provider !== 'demo' && policy.mode !== 'open' && !gate(flags, policy.mode) && !flags.some((f) => f.kind === 'safety')) {
@@ -1723,6 +1769,11 @@ export function createClassroomServer(opts: ClassroomOptions) {
       publishChat();
       return { messages: [sm, am], remaining: Math.max(0, policy.maxMessages - used - 1) };
     }
+    if (outsideSources(policy, content) && !flags.some((f) => f.kind === 'safety')) {
+      const am = insertMsg(s.id, 'assistant', NOT_IN_SOURCES, [], null);
+      publishChat();
+      return { messages: [sm, am], remaining: Math.max(0, policy.maxMessages - used - 1) };
+    }
     let reply: string;
     const rows = db.all<MsgRow>("SELECT * FROM ai_messages WHERE session_id = ? AND role IN ('student', 'assistant') ORDER BY created_at, rowid", [s.id]).slice(-30);
     const history = rows.map((m, i) => {
@@ -1733,7 +1784,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     });
     // Self-study "quiz me": a freshly generated question with new numbers. It is never an assigned question, so the
     // answer-leak check (built for free-form replies) doesn't apply to it.
-    const practice = ai.provider === 'demo' && !a ? demoPractice(content, `${s.id}:${used}`) : null;
+    const practice = ai.provider === 'demo' && !a && !scenario ? demoPractice(content, `${s.id}:${used}`) : null;
     if (practice && !questions.some((q) => practice.includes(q.prompt))) {
       const am = insertMsg(s.id, 'assistant', practice, [], null);
       publishChat();
@@ -1744,15 +1795,19 @@ export function createClassroomServer(opts: ClassroomOptions) {
         ai.provider === 'demo'
           ? attachment
             ? demoVisualReply(attachment, content)
-            : styled(policy.style, demoTutor(policy, content, flags), ruleNudge(policy.rules, content))
-          : await callModel(ai, { system: systemPrompt(policy), history });
+            : scenario && !flags.some((f) => f.kind === 'safety')
+              ? demoPartner(scenario, content, used, rows.map((m) => m.content).join('\n'))
+              : inCharacter(policy.character, styled(policy.style, demoTutor(policy, content, flags), ruleNudge(policy.rules, content)), used, flags)
+          : await callModel(ai, { system: scenario ? scenarioPrompt(scenario) : systemPrompt(policy), history });
     } catch (e) {
       log(`AI error: ${e instanceof Error ? e.message : String(e)}`);
       const m = insertMsg(s.id, 'system', 'The AI tutor is not available right now. Please try again in a minute, or ask your teacher.', [], null);
       return { messages: [sm, m], remaining: Math.max(0, policy.maxMessages - used - 1) };
     }
-    const checked = checkReply(reply, questions, policy.mode);
-    const am = insertMsg(s.id, 'assistant', checked.text, checked.flag ? [checked.flag] : [], null);
+    // A debate partner may say "that's right"; it still may not give away an assigned answer.
+    const checked = scenario ? checkLeak(reply, questions, policy.mode) : checkReply(reply, questions, policy.mode);
+    const cited = checked.flag ? [] : (policy.excerpts ?? []).filter((x) => checked.text.includes(`[${x.n}]`)).map(({ text: _text, ...x }) => x);
+    const am = insertMsg(s.id, 'assistant', checked.text, checked.flag ? [checked.flag] : [], null, null, cited);
     publishChat();
     return { messages: [sm, am], remaining: Math.max(0, policy.maxMessages - used - 1) };
   });
@@ -1801,7 +1856,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
   route('GET', '/classes/:id/live', (c, [id]) => {
     teacherClass(requireStaff(c), id!);
     const rows = db.all<Row>(
-      `SELECT s.id, s.student_id, s.assignment_id, s.paused, s.last_active_at, u.name AS student_name, CASE WHEN s.kind = 'review' THEN a.title || ' (answer review)' WHEN s.kind = 'study' THEN 'Self-study' ELSE a.title END AS assignment_title,
+      `SELECT s.id, s.student_id, s.assignment_id, s.paused, s.last_active_at, u.name AS student_name, CASE WHEN s.kind = 'review' THEN a.title || ' (answer review)' WHEN s.kind = 'study' THEN 'Self-study' WHEN s.kind = 'roleplay' THEN (SELECT title FROM scenarios WHERE id = s.scenario_id) ELSE a.title END AS assignment_title,
          (SELECT COUNT(*) FROM ai_messages m WHERE m.session_id = s.id) AS n,
          (SELECT COUNT(*) FROM ai_messages m WHERE m.session_id = s.id AND m.flags != '[]') AS f,
          (SELECT content FROM ai_messages m WHERE m.session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS last
@@ -2128,7 +2183,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       `SELECT t.student_id, a.id, a.title, k.name AS class_name, COALESCE(t.due_override, a.due_at) AS due
        FROM assignment_targets t JOIN assignments a ON a.id = t.assignment_id JOIN classes k ON k.id = a.class_id
        LEFT JOIN submissions s ON s.assignment_id = a.id AND s.student_id = t.student_id
-       WHERE a.status = 'published' AND t.excused = 0 AND s.submitted_at IS NULL AND COALESCE(t.due_override, a.due_at) > ? AND COALESCE(t.due_override, a.due_at) <= ?`,
+       WHERE a.status = 'published' AND t.excused = 0 AND s.submitted_at IS NULL AND COALESCE(s.revising, 0) = 0 AND COALESCE(t.due_override, a.due_at) > ? AND COALESCE(t.due_override, a.due_at) <= ?`,
       [nowIso, soon],
     )) {
       const hours = Math.max(1, Math.round((Date.parse(r.due as string) - t) / 3600_000));
@@ -2138,7 +2193,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     for (const a of db.all<AssignmentRow>("SELECT * FROM assignments WHERE status = 'published' AND due_at IS NOT NULL AND due_at <= ? AND due_at > ?", [nowIso, since])) {
       const missing = db.all<{ student_id: string }>(
         `SELECT t.student_id FROM assignment_targets t LEFT JOIN submissions s ON s.assignment_id = t.assignment_id AND s.student_id = t.student_id
-         WHERE t.assignment_id = ? AND t.excused = 0 AND s.submitted_at IS NULL AND COALESCE(t.due_override, ?) <= ?`,
+         WHERE t.assignment_id = ? AND t.excused = 0 AND s.submitted_at IS NULL AND COALESCE(s.revising, 0) = 0 AND COALESCE(t.due_override, ?) <= ?`,
         [a.id, a.due_at, nowIso],
       );
       if (!missing.length) continue;
@@ -2149,13 +2204,13 @@ export function createClassroomServer(opts: ClassroomOptions) {
   };
 
   // ---------- HTTP plumbing ----------
-  const readBody = (req: http.IncomingMessage): Promise<Row> =>
+  const readBody = (req: http.IncomingMessage, limit = 2_000_000): Promise<Row> =>
     new Promise((resolve, reject) => {
       let size = 0;
       const chunks: Buffer[] = [];
       req.on('data', (ch: Buffer) => {
         size += ch.length;
-        if (size > 2_000_000) {
+        if (size > limit) {
           reject(new HttpError(413, 'Request too large.'));
           req.destroy();
         } else chunks.push(ch);
@@ -4116,7 +4171,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const l = db.get<LessonRow>('SELECT * FROM lessons WHERE id = ?', [id!]);
     if (!l) throw new HttpError(404, 'Lesson not found.');
     teacherClass(u, l.class_id);
-    const url = str(c.body, 'url', { max: 3_000_000 });
+    const url = str(c.body, 'url', { max: 15_000_000 });
     if (!/^https?:\/\//.test(url) && !/^data:[\w/+.-]+;base64,/.test(url)) throw new HttpError(400, 'Attach a link (https://…) or a file.');
     const fid = randomUUID();
     db.run('INSERT INTO lesson_files (id, lesson_id, name, url, created_at) VALUES (?, ?, ?, ?, ?)', [fid, l.id, str(c.body, 'name', { max: 120 }), url, now(opts)]);
@@ -6021,7 +6076,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       const missing = n(
         `SELECT COUNT(*) AS n FROM assignment_targets tg JOIN assignments a ON a.id = tg.assignment_id JOIN users us ON us.id = tg.student_id
          LEFT JOIN submissions sb ON sb.assignment_id = a.id AND sb.student_id = tg.student_id
-         WHERE us.school_id = ? AND a.status = 'published' AND a.practice_for IS NULL AND tg.excused = 0 AND sb.submitted_at IS NULL AND COALESCE(tg.due_override, a.due_at) < ? AND COALESCE(tg.due_override, a.due_at) >= ?`,
+         WHERE us.school_id = ? AND a.status = 'published' AND a.practice_for IS NULL AND tg.excused = 0 AND sb.submitted_at IS NULL AND COALESCE(sb.revising, 0) = 0 AND COALESCE(tg.due_override, a.due_at) < ? AND COALESCE(tg.due_override, a.due_at) >= ?`,
         [s.id, now(opts), twoWeeks],
       );
       const spend = db.get<{ c: number }>('SELECT COALESCE(SUM(cost_cents), 0) AS c FROM ai_usage WHERE school_id = ? AND created_at >= ?', [s.id, `${month}-01`])?.c ?? 0;
@@ -6707,6 +6762,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     statesFor,
     questionsForSkill,
     misconceptionsFor,
+    openQuestionsFor,
     classNotes,
     parentsOf,
     childrenOf,
@@ -6718,8 +6774,12 @@ export function createClassroomServer(opts: ClassroomOptions) {
   };
   const teacherTime = registerTeacherTime(ctx);
   registerLiveClass(ctx);
+  const sources = registerSources(ctx);
+  const tutorModes = registerTutorModes(ctx);
+  const revise = registerRevise(ctx);
   const tickModules = () => {
     teacherTime.tick();
+    revise.tick();
   };
 
   const server = http.createServer(async (req, res) => {
@@ -6758,7 +6818,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       const match = routes.find((r) => r.method === req.method && r.pattern.test(url.pathname));
       if (!match) return send(404, { error: 'Not found.' });
       const params = (url.pathname.match(match.pattern) ?? []).slice(1);
-      const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readBody(req);
+      const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readBody(req, user && FILE_ROUTES.test(url.pathname) ? 15_000_000 : undefined);
       if (user?.role === 'parent' && !PARENT_OK.test(url.pathname)) return send(403, { error: 'Parents can see their own children\'s progress only.' });
       const out = await reqCtx.run({ userId: user?.id ?? null }, () => match.handler({ method: req.method ?? 'GET', url, body, user }, params));
       send(200, out ?? { ok: true });

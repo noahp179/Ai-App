@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AssistantAction, AssistantMessage, BankComment, CourseCopyPreview, LatePolicy, Question, QuietHours } from '../shared';
 import { callModel, classifyStudentMessage } from './ai';
+import { countRevision, parseResubmit } from './revise';
 import type { AppCtx, Cell } from './context';
 import { code, HttpError, num, str, type AssignmentRow, type ClassRow, type UserRow } from './core';
 import { daysLate, heldUntil, lateRuleText, latePenalty, parseLate, parseQuiet } from './late';
@@ -27,8 +28,9 @@ export function registerTeacherTime(ctx: AppCtx) {
   const policyOf = (classId: string): LatePolicy => parseLate(db.get<{ late_policy: string }>('SELECT late_policy FROM classes WHERE id = ?', [classId])?.late_policy);
   /** Takes the class's late penalty off a mark that was just saved. Keeps the mark before it, so it can be waived. */
   const applyLate = (submissionId: string) => {
-    const r = db.get<{ final_percent: number; late_waived: number; submitted_at: string | null; due: string | null; class_id: string; kind: string }>(
-      `SELECT g.final_percent, g.late_waived, s.submitted_at, COALESCE(t.due_override, a.due_at) AS due, a.class_id, a.kind
+    const r = db.get<{ final_percent: number; late_waived: number; submitted_at: string | null; due: string | null; class_id: string; kind: string; resubmit: string; before: number | null }>(
+      `SELECT g.final_percent, g.late_waived, COALESCE(s.first_submitted_at, s.submitted_at) AS submitted_at, COALESCE(t.due_override, a.due_at) AS due, a.class_id, a.kind, a.resubmit,
+         (SELECT v.percent FROM submission_versions v WHERE v.submission_id = s.id ORDER BY v.n DESC LIMIT 1) AS before
        FROM grades g JOIN submissions s ON s.id = g.submission_id JOIN assignments a ON a.id = s.assignment_id
        LEFT JOIN assignment_targets t ON t.assignment_id = a.id AND t.student_id = s.student_id WHERE g.submission_id = ?`,
       [submissionId],
@@ -37,11 +39,14 @@ export function registerTeacherTime(ctx: AppCtx) {
     const days = r.kind === 'practice' ? 0 : daysLate(r.due, r.submitted_at);
     const penalty = latePenalty(policyOf(r.class_id), days);
     const off = r.late_waived ? 0 : penalty;
-    db.run('UPDATE grades SET raw_percent = ?, late_days = ?, late_penalty = ?, final_percent = ? WHERE submission_id = ?', [
+    const own = Math.max(0, Math.round((r.final_percent - off) * 10) / 10);
+    db.run('UPDATE grades SET raw_percent = ?, late_days = ?, late_penalty = ?, own_percent = ?, final_percent = ? WHERE submission_id = ?', [
       r.final_percent,
       penalty ? days : 0,
       penalty,
-      Math.max(0, Math.round((r.final_percent - off) * 10) / 10),
+      own,
+      // A revised version counts the way the teacher chose.
+      r.before === null ? own : countRevision(parseResubmit(r.resubmit), r.before, own),
       submissionId,
     ]);
   };

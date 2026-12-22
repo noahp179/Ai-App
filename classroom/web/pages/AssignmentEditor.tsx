@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { AI_MODE_HELP, AI_MODE_LABELS, type AiMode, type Assignment, type Question, type QuestionType, type StudentTool } from '../../shared';
+import { AI_MODE_HELP, AI_MODE_LABELS, type AiMode, type Assignment, type Question, type QuestionType, type ResubmitPolicy, type StudentTool } from '../../shared';
 import { api, go, useLoad } from '../api';
 import { Err, Field, useAction } from '../ui';
+import { ReadingVersionsCard, ResubmitFields } from './AiLearning';
 import { WorkloadStrip } from './Calendar';
 import { instantiate } from '../../variants';
 import { CopilotCard, SkillTags } from './Learning';
@@ -36,6 +37,7 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
     showThinking: false,
     lockdown: false,
     oralCheck: false,
+    resubmit: { on: false, days: 7, tries: 1, count: 'best', cap: 80 } as ResubmitPolicy,
     tools: ['whiteboard', 'graph', 'equation'] as StudentTool[],
   });
   const [draws, setDraws] = useState<{ bankId: string; count: number }[]>([]);
@@ -61,6 +63,7 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
       showThinking: x.showThinking,
       lockdown: x.lockdown,
       oralCheck: x.oralCheck,
+      resubmit: x.resubmit,
       tools: x.tools,
     });
     setDraws(x.draws.map((d) => ({ bankId: d.bankId, count: d.count })));
@@ -161,6 +164,7 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
               <strong>Oral check after turning in.</strong> <span className="muted">The tutor asks each student to explain a few of their answers, out loud or typed, without saying if they're right. You get a note on how well they understood.</span>
             </span>
           </label>
+          <ResubmitFields value={f.resubmit} hasDue={!!f.dueAt} onChange={(resubmit) => setF({ ...f, resubmit })} />
           <div className="tool-toggles">
             <span className="field-label">Student tools</span>
             {(['whiteboard', 'graph', 'equation'] as StudentTool[]).map((t) => (
@@ -254,6 +258,8 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
             {assignmentId && (draws.length > 0 || questions.some((q) => q.vars)) && <PreviewCopy assignmentId={assignmentId} />}
           </div>
         </div>
+
+        {assignmentId && <ReadingVersionsCard assignmentId={assignmentId} />}
 
         <Err msg={a.error ?? existing.error} />
         <div className="row sticky-actions">

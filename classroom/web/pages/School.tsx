@@ -6,6 +6,7 @@ import { api, go, useLoad } from '../api';
 import { Badge, Empty, Err, Field, Tabs, pct, tone, useAction } from '../ui';
 import { MarksSettings } from './Marks';
 import { SchoolAttendanceTab } from './Daily';
+import { SchoolLibraryTab } from './AiLearning';
 import { SchoolPassesTab } from './LiveClass';
 import { QualityTab } from './Tutoring';
 import { MessagesPage } from './Messages';
@@ -21,7 +22,7 @@ interface School {
 
 export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; tab: string; extra?: string; meId: string }) {
   if (!isAdmin) return <SettingsPage />;
-  const t = ['overview', 'attendance', 'passes', 'messages', 'ai-usage', 'ai-policy', 'quality', 'sync', 'sign-in', 'settings'].includes(tab) ? tab : 'overview';
+  const t = ['overview', 'attendance', 'passes', 'messages', 'ai-usage', 'ai-policy', 'ai-library', 'quality', 'sync', 'sign-in', 'settings'].includes(tab) ? tab : 'overview';
   return (
     <div className="page">
       <h1>School</h1>
@@ -35,6 +36,7 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
           { id: 'messages', label: 'Message log' },
           { id: 'ai-usage', label: 'AI usage and budget' },
           { id: 'ai-policy', label: 'AI policy' },
+          { id: 'ai-library', label: 'AI library' },
           { id: 'quality', label: 'Tutor quality' },
           { id: 'sync', label: 'Class list sync' },
           { id: 'sign-in', label: 'Sign-in' },
@@ -46,6 +48,7 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
       {t === 'passes' && <SchoolPassesTab />}
       {t === 'messages' && <MessagesPage threadId={extra} me={{ id: meId }} admin />}
       {t === 'ai-usage' && <AiUsageTab />}
+      {t === 'ai-library' && <SchoolLibraryTab />}
       {t === 'quality' && <QualityTab />}
       {t === 'ai-policy' && <AiPolicyBuilder />}
       {t === 'sync' && <SyncTab />}

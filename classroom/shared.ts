@@ -140,6 +140,13 @@ export interface AiPolicy {
   /** The class's tutor style and the teacher's rules, read live from the class. */
   style?: 'encouraging' | 'strict' | 'coach';
   rules?: string[];
+  /** Pages from the class's materials that fit the question, and whether the tutor may use anything else. */
+  excerpts?: SourceExcerpt[];
+  sourcesOnly?: boolean;
+  /** Who the tutor speaks as in this unit. */
+  character?: TutorCharacter | null;
+  /** Set for debates, interviews and role-plays. */
+  scenario?: Scenario | null;
 }
 
 export interface Me {
@@ -224,6 +231,8 @@ export interface Assignment {
   showThinking: boolean;
   /** Full-screen test mode: leaving the page or full screen is recorded for the teacher. */
   lockdown: boolean;
+  /** Whether students may fix graded work, and how the new mark counts. */
+  resubmit: ResubmitPolicy;
   /** Questions each student gets at random from question banks, on top of the fixed ones. */
   draws: { bankId: string; count: number; title?: string }[];
   /** After turning in, students explain their answers out loud (or typed) to the tutor; the teacher gets a note on their understanding. */
@@ -281,6 +290,10 @@ export type StudentAssignment = Omit<Assignment, 'questions'> & {
   photos?: WorkPhoto[];
   /** Extra time from the student's accommodations, already included in timeLimitMin. */
   extraTimePct?: number;
+  /** Which reading version of the notes this student has, when the teacher made versions. */
+  readingLevel?: ReadingLevel;
+  /** Whether the student may revise graded work, until when, and how the mark counts. */
+  revise?: { open: boolean; until: string | null; left: number; rule: string; revising: boolean; reason: string } | null;
 };
 
 export interface Flag {
@@ -305,6 +318,8 @@ export interface ChatMessage {
   flags: Flag[];
   createdAt: string;
   attachment?: ChatAttachment | null;
+  /** The pages this reply came from. */
+  sources?: { n: number; id: string; name: string; page: number; unit: string }[];
 }
 
 export interface AiCriterion {
@@ -337,6 +352,8 @@ export interface GradeView {
   teacherComment: string;
   /** Set when the class's late work rule took marks off (or a teacher waived it). */
   late?: { days: number; penalty: number; waived: boolean; before: number };
+  /** Set once the student has revised: how many times, the mark before, and what this version earned by itself. */
+  revision?: { count: number; before: number; own: number };
 }
 
 export interface LiveSession {
@@ -776,4 +793,82 @@ export interface SubPlanClass {
   students: { id: string; name: string; group: string; supports: string }[];
   seating: SeatingPlan | null;
   due: string[];
+}
+
+// ---------- Round 15: AI and learning ----------
+export type SourceKind = 'material' | 'curriculum' | 'policy' | 'rubric';
+export interface SourceExcerpt {
+  n: number;
+  id: string;
+  name: string;
+  page: number;
+  unit: string;
+  text: string;
+}
+export interface SourceFile {
+  id: string;
+  kind: SourceKind;
+  name: string;
+  /** Where the original lives, for Drive and OneDrive files. */
+  link: string | null;
+  provider: string;
+  unit: string;
+  subject: string;
+  /** Pages the tutor can read. */
+  pages: number;
+  /** Why the tutor can't read it, if so. */
+  note: string;
+  addedBy: string;
+  createdAt: string;
+}
+export interface TutorCharacter {
+  id: string;
+  name: string;
+  voice: string;
+  /** Curriculum strand it covers. '' is the rest of the class. */
+  unit: string;
+  /** Things it likes to say, for the built-in tutor. */
+  lines: string[];
+}
+export interface Scenario {
+  id: string;
+  kind: 'debate' | 'interview' | 'roleplay';
+  title: string;
+  character: string;
+  brief: string;
+  points: string[];
+}
+export interface ShowMeView {
+  id: string;
+  label: string;
+  problem: string;
+  /** `work` is null when it is the student's turn to do the step. */
+  steps: { say: string; work: string | null }[];
+  hidden: number;
+  round: number;
+  tries: number;
+  done: boolean;
+}
+export type ReadingLevel = 'easier' | 'on' | 'stretch';
+export interface ReadingVersions {
+  on: boolean;
+  easier: string;
+  stretch: string;
+}
+export type ResubmitCount = 'latest' | 'best' | 'average' | 'cap';
+export interface ResubmitPolicy {
+  on: boolean;
+  /** Days after the due date that students can still revise. Answer review stays closed until then. */
+  days: number;
+  tries: number;
+  count: ResubmitCount;
+  cap: number;
+}
+export interface WorkVersion {
+  n: number;
+  submittedAt: string;
+  percent: number;
+  answers: Record<string, string>;
+  earned: Record<string, number>;
+  comment: string;
 }

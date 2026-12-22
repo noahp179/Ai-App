@@ -1,4 +1,5 @@
 import { FlashcardsTeacherTab } from './Growth';
+import { ClassTutorTab } from './AiLearning';
 import { RoomTab } from './LiveClass';
 import { ClassSettingsTab, ExportMenu } from './TeacherTime';
 import { RosterImport } from './Roster';
@@ -13,7 +14,6 @@ import { Stream } from './Stream';
 import { ClassSkillsTab } from './Learning';
 import { UnitPlannerTab } from './TeacherTools';
 import { AttendanceTab, LessonsTab, SubTodayTab, TeachersCard } from './Daily';
-import { TutorStyleCard } from './Tutoring';
 import { AccommodationList, describeAcc, useClassAccommodations } from './Supports';
 
 interface ClassDetail {
@@ -90,6 +90,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
           { id: 'lessons', label: 'Lessons' },
           { id: 'room', label: 'In class' },
           { id: 'students', label: 'Students' },
+          { id: 'tutor', label: 'AI tutor' },
           { id: 'live', label: 'Live monitor' },
           { id: 'groups', label: 'Study groups' },
           { id: 'flashcards', label: 'Flashcards and challenges' },
@@ -100,13 +101,11 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
       {tab === 'stream' && <Stream classId={classId} canPost />}
       {tab === 'assignments' && <AssignmentsTab classId={classId} />}
       {tab === 'auto' && <RulesTab classId={classId} />}
+      {tab === 'tutor' && <ClassTutorTab key={classId} classId={classId} />}
       {tab === 'room' && <RoomTab key={classId} classId={classId} />}
       {tab === 'settings' && <ClassSettingsTab key={classId} classId={classId} name={k.data.name} />}
       {tab === 'live' && (
-        <>
-          <TutorStyleCard classId={classId} />
-          <LiveTab classId={classId} initial={extra ?? null} />
-        </>
+        <LiveTab classId={classId} initial={extra ?? null} />
       )}
       {tab === 'grades' && <Gradebook classId={classId} />}
       {tab === 'marks' && <MarksTab classId={classId} />}
