@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Md, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, useAction } from '../ui';
 
 // ---------- Tutor style and class rules ----------
 
@@ -16,7 +16,7 @@ export function TutorStyleCard({ classId }: { classId: string }) {
   const [rules, setRules] = useState('');
   const [saved, setSaved] = useState(false);
   useEffect(() => setRules((d.data?.rules ?? []).join('\n')), [d.data]);
-  if (!d.data) return <Err msg={d.error} />;
+  if (!d.data) return <Loading error={d.error} />;
   const save = (body: Record<string, unknown>) =>
     a.run(async () => {
       await api('PUT', `/classes/${classId}/tutor`, body);
@@ -145,7 +145,7 @@ interface Misconception {
 export function MisconceptionsCard({ classId, assignmentId }: { classId: string; assignmentId?: string }) {
   const d = useLoad<Misconception[]>(assignmentId ? `/assignments/${assignmentId}/misconceptions` : `/classes/${classId}/misconceptions`);
   const [open, setOpen] = useState<number | null>(0);
-  if (!d.data) return <Err msg={d.error} />;
+  if (!d.data) return <Loading error={d.error} />;
   return (
     <section className="card">
       <h3 className="no-margin">Shared mistakes</h3>
@@ -246,7 +246,7 @@ export function QualityTab() {
   const d = useLoad<QualityReport[]>('/school/quality');
   const a = useAction();
   const [show, setShow] = useState<'flagged' | 'all'>('flagged');
-  if (!d.data) return <Err msg={d.error} />;
+  if (!d.data) return <Loading error={d.error} />;
   const r = d.data[0];
   const run = () => a.run(async () => (await api('POST', '/school/quality'), d.reload()));
   return (
@@ -347,11 +347,11 @@ interface Run {
 
 export function AdaptiveListPage() {
   const d = useLoad<{ classId: string; className: string; skills: { code: string; description: string; level: number | null; best: number | null; total: number }[] }[]>('/me/adaptive');
-  if (!d.data) return <Err msg={d.error} />;
+  if (!d.data) return <Loading page error={d.error} />;
   const withSkills = d.data.filter((k) => k.skills.length);
   return (
     <div className="page">
-      <h1>Adaptive practice</h1>
+      <h1>Practice questions</h1>
       <p className="muted">One question at a time. Get two right in a row and it gets harder; miss one and it steps back. Practice here doesn't count toward your marks.</p>
       {!withSkills.length && <Empty>Your classes don't have practice skills yet.</Empty>}
       {withSkills.map((k) => (
@@ -361,7 +361,7 @@ export function AdaptiveListPage() {
             {k.skills.map((s) => (
               <button key={s.code} className="adaptive-skill" onClick={() => go(`adaptive/${k.classId}/${s.code}`)}>
                 <span>
-                  <strong>{s.code}</strong> {s.description}
+                  <strong>{s.description}</strong> <span className="muted small">{s.code}</span>
                 </span>
                 <span className="small muted">{s.total ? `Level ${(s.level ?? 0) + 1} of 4 · ${s.total} done` : 'Start'}</span>
               </button>
@@ -383,7 +383,7 @@ export function AdaptivePage({ classId, code }: { classId: string; code: string 
     void a.run(async () => setRun(await api<Run>('POST', '/me/adaptive', { classId, code })));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [classId, code]);
-  if (!run) return <div className="page">{a.error ? <Err msg={a.error} /> : <p className="muted">Loading…</p>}</div>;
+  if (!run) return <Loading page error={a.error} />;
   const q = run.question;
   const submit = () =>
     a.run(async () => {
@@ -395,12 +395,11 @@ export function AdaptivePage({ classId, code }: { classId: string; code: string 
   return (
     <div className="page narrow">
       <button className="link" onClick={() => go('adaptive')}>
-        ← All skills
+        ← All practice questions
       </button>
       <h1>
-        {run.code} <span className="muted">practice</span>
+        {run.description.replace(/\.$/, '')}
       </h1>
-      <p className="muted">{run.description}</p>
       <div className="level-track" aria-label={`Level ${run.level + 1} of ${run.levels.length}`}>
         {run.levels.map((l, i) => (
           <div key={l} className={i === run.level ? 'level current' : i < run.level ? 'level done' : 'level'}>

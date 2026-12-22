@@ -1,3 +1,4 @@
+import { ResetPassword } from './Account';
 import { ProjectsTab } from './Together';
 import { FlashcardsTeacherTab } from './Growth';
 import { ClassTutorTab } from './AiLearning';
@@ -9,7 +10,7 @@ import { GroupsTab } from './Study';
 import { useState } from 'react';
 import { AI_MODE_LABELS, type Assignment, type ChatMessage, type LiveSession } from '../../shared';
 import { ago, api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Tabs, pct, tone, useAction } from '../ui';
+import { Badge, Empty, Err, Loading, Tabs, pct, tone, useAction, sure, GroupedTabs, type TabGroup } from '../ui';
 import { ChatLog } from './Chat';
 import { Stream } from './Stream';
 import { ClassSkillsTab } from './Learning';
@@ -27,13 +28,63 @@ interface ClassDetail {
   myRole?: 'owner' | 'co' | 'sub';
 }
 
+const CLASS_TABS: TabGroup[] = [
+  { id: 'posts', label: 'Posts', tabs: [{ id: 'stream', label: 'Posts' }] },
+  {
+    id: 'work',
+    label: 'Assignments',
+    tabs: [
+      { id: 'assignments', label: 'All assignments' },
+      { id: 'planner', label: 'Unit planner' },
+      { id: 'auto', label: 'Auto-assign' },
+      { id: 'projects', label: 'Group projects' },
+    ],
+  },
+  {
+    id: 'marks-area',
+    label: 'Marks',
+    tabs: [
+      { id: 'grades', label: 'Gradebook' },
+      { id: 'marks', label: 'Term marks' },
+      { id: 'skills', label: 'Skills' },
+    ],
+  },
+  {
+    id: 'day',
+    label: 'In class',
+    tabs: [
+      { id: 'attendance', label: 'Attendance' },
+      { id: 'lessons', label: 'Lesson plans' },
+      { id: 'room', label: 'Quiz, seating and groups' },
+    ],
+  },
+  {
+    id: 'ai',
+    label: 'AI tutor',
+    tabs: [
+      { id: 'live', label: 'Live monitor' },
+      { id: 'tutor', label: 'Tutor setup' },
+    ],
+  },
+  {
+    id: 'people',
+    label: 'Students',
+    tabs: [
+      { id: 'students', label: 'Class list' },
+      { id: 'groups', label: 'Study groups' },
+      { id: 'flashcards', label: 'Flashcards and challenges' },
+    ],
+  },
+  { id: 'settings-area', label: 'Settings', tabs: [{ id: 'settings', label: 'Settings' }] },
+];
+
 export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab: string; extra?: string }) {
   const k = useLoad<ClassDetail>(`/classes/${classId}`);
   const [safety, setSafety] = useState<string | null>(null);
   useEvents((ev, d) => {
     if (ev === 'safety' && d.classId === classId) setSafety(`${String(d.studentName)} wrote something that may mean they are at risk. Open Live monitor now.`);
   });
-  if (!k.data) return <div className="page"><Err msg={k.error} /></div>;
+  if (!k.data) return <Loading page error={k.error} />;
   if (k.data.myRole === 'sub') {
     const t = tab === 'attendance' ? 'attendance' : 'today';
     return (
@@ -77,29 +128,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
           </button>
         </div>
       )}
-      <Tabs
-        active={tab}
-        onChange={(t) => go(`class/${classId}/${t}`)}
-        tabs={[
-          { id: 'stream', label: 'Stream' },
-          { id: 'assignments', label: 'Assignments' },
-          { id: 'grades', label: 'Gradebook' },
-          { id: 'marks', label: 'Term marks' },
-          { id: 'skills', label: 'Skills' },
-          { id: 'planner', label: 'Unit planner' },
-          { id: 'attendance', label: 'Attendance' },
-          { id: 'lessons', label: 'Lessons' },
-          { id: 'room', label: 'In class' },
-          { id: 'students', label: 'Students' },
-          { id: 'tutor', label: 'AI tutor' },
-          { id: 'live', label: 'Live monitor' },
-          { id: 'projects', label: 'Group projects' },
-          { id: 'groups', label: 'Study groups' },
-          { id: 'flashcards', label: 'Flashcards and challenges' },
-          { id: 'auto', label: 'Auto-assign' },
-          { id: 'settings', label: 'Settings' },
-        ]}
-      />
+      <GroupedTabs active={tab} onChange={(t) => go(`class/${classId}/${t}`)} groups={CLASS_TABS} />
       {tab === 'stream' && <Stream classId={classId} canPost />}
       {tab === 'assignments' && <AssignmentsTab classId={classId} />}
       {tab === 'auto' && <RulesTab classId={classId} />}
@@ -134,7 +163,7 @@ function AssignmentsTab({ classId }: { classId: string }) {
   const { data, error, reload } = useLoad<AssignmentRow[]>(`/classes/${classId}/assignments`);
   useEvents((ev) => ev === 'submitted' && reload());
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   if (!data.length) return <Empty>No assignments yet. Click New assignment to make one.</Empty>;
   return (
     <div className="table-wrap">
@@ -197,6 +226,8 @@ interface Rule {
   lastRunAt: string | null;
 }
 
+const clock = (hhmm: string | null) => new Date(`2026-01-01T${hhmm ?? '00:00'}`).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
 function RulesTab({ classId }: { classId: string }) {
   const rules = useLoad<Rule[]>(`/classes/${classId}/rules`);
   const assignments = useLoad<AssignmentRow[]>(`/classes/${classId}/assignments`);
@@ -208,7 +239,7 @@ function RulesTab({ classId }: { classId: string }) {
   return (
     <div>
       <p className="muted">
-        Rules post work for you. Schedule rules post a copy of a template every week (times are UTC on the server). Score rules give extra practice to any student who scores under a threshold.
+        Rules post work for you. A weekly rule posts a copy of a template every week. A score rule gives extra practice to any student who scores under a mark you choose.
       </p>
       <Err msg={rules.error} />
       {(rules.data ?? []).map((r) => (
@@ -216,7 +247,7 @@ function RulesTab({ classId }: { classId: string }) {
           <div>
             {r.kind === 'weekly' ? (
               <>
-                Every <strong>{DAYS[r.weekday ?? 0]}</strong> at {r.time} UTC, post <strong>{r.templateTitle}</strong> to {r.targetGroup ? `group ${r.targetGroup}` : 'the whole class'}, due in {r.dueDays} days.
+                Every <strong>{DAYS[r.weekday ?? 0]}</strong> at {clock(r.time)}, post <strong>{r.templateTitle}</strong> to {r.targetGroup ? `group ${r.targetGroup}` : 'the whole class'}, due in {r.dueDays} days.
               </>
             ) : (
               <>
@@ -232,7 +263,7 @@ function RulesTab({ classId }: { classId: string }) {
             {r.kind === 'weekly' && (
               <button onClick={() => a.run(async () => (await api('POST', `/rules/${r.id}/run`), rules.reload(), assignments.reload()))}>Post now</button>
             )}
-            <button className="link danger" onClick={() => a.run(async () => (await api('DELETE', `/rules/${r.id}`), rules.reload()))}>
+            <button className="link danger" onClick={() => sure('Delete this rule? Work it already posted stays.', 'Delete rule', () => a.run(async () => (await api('DELETE', `/rules/${r.id}`), rules.reload())))}>
               Delete
             </button>
           </div>
@@ -275,7 +306,7 @@ function RulesTab({ classId }: { classId: string }) {
                   </select>
                 </label>
                 <label>
-                  Time (UTC)
+                  Time
                   <input type="time" value={f.time} onChange={(e) => setF({ ...f, time: e.target.value })} />
                 </label>
                 <label>
@@ -420,7 +451,7 @@ function Gradebook({ classId }: { classId: string }) {
   const [show, setShow] = useState<'final' | 'ai'>('final');
   const [picked, setPicked] = useState<string[]>([]);
   useEvents((ev) => ev === 'submitted' && reload());
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   if (!data.assignments.length) return <Empty>Post an assignment to start the gradebook.</Empty>;
   const groups = [...new Set(data.students.map((s) => s.group).filter(Boolean))].sort();
   const students = data.students.filter((s) => (!group || s.group === group) && s.name.toLowerCase().includes(q.toLowerCase()));
@@ -448,7 +479,7 @@ function Gradebook({ classId }: { classId: string }) {
       <div className="row wrap toolbar">
         <input className="search" placeholder="Find a student" value={q} onChange={(e) => setQ(e.target.value)} />
         {groups.length > 0 && (
-          <select className="auto" value={group} onChange={(e) => setGroup(e.target.value)}>
+          <select className="auto" aria-label="Group" value={group} onChange={(e) => setGroup(e.target.value)}>
             <option value="">All groups</option>
             {groups.map((g) => (
               <option key={g} value={g}>
@@ -457,7 +488,7 @@ function Gradebook({ classId }: { classId: string }) {
             ))}
           </select>
         )}
-        <select className="auto" value={show} onChange={(e) => setShow(e.target.value as 'final' | 'ai')}>
+        <select className="auto" aria-label="What to show" value={show} onChange={(e) => setShow(e.target.value as 'final' | 'ai')}>
           <option value="final">Show final grades</option>
           <option value="ai">Show AI-use scores</option>
         </select>
@@ -601,9 +632,10 @@ function StudentsTab({ k, reload }: { k: ClassDetail; reload: () => void }) {
                   <td>{st ? `${st.submitted} / ${st.assigned}` : '–'}</td>
                   <td>{st?.missing ? <Badge tone="bad">{st.missing}</Badge> : '0'}</td>
                   <td>
-                    <input className="small-input" defaultValue={s.group} onBlur={(e) => e.target.value !== s.group && a.run(async () => (await api('PUT', `/classes/${k.id}/students/${s.id}`, { group: e.target.value }), reload()))} />
+                    <input className="small-input" aria-label={`Group for ${s.name}`} defaultValue={s.group} onBlur={(e) => e.target.value !== s.group && a.run(async () => (await api('PUT', `/classes/${k.id}/students/${s.id}`, { group: e.target.value }), reload()))} />
                   </td>
                   <td>
+                    <ResetPassword id={s.id} name={s.name} />{' '}
                     {confirm === s.id ? (
                       <span className="row">
                         <button className="danger" onClick={() => a.run(async () => (await api('DELETE', `/classes/${k.id}/students/${s.id}`), setConfirm(null), reload()))}>

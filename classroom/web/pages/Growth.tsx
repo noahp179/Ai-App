@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, fmtDate, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Md, Tabs, pct, tone, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, Tabs, pct, tone, useAction, sure } from '../ui';
 
 // ---------- shapes returned by the server ----------
 
@@ -142,7 +142,7 @@ function PracticeTestButton({ classId, label = 'Start a practice test' }: { clas
 
 function ExamPrepTab() {
   const prep = useLoad<PrepClass[]>('/me/exam-prep');
-  if (!prep.data) return <Err msg={prep.error} />;
+  if (!prep.data) return <Loading error={prep.error} />;
   if (!prep.data.length) return <Empty>No tests in the next three weeks. When one is posted, your study plan shows up here.</Empty>;
   return (
     <>
@@ -204,7 +204,7 @@ function ExamPrepTab() {
 function FlashcardsTab() {
   const decks = useLoad<DeckClass[]>('/me/flashcards');
   const [open, setOpen] = useState<string | null>(null);
-  if (!decks.data) return <Err msg={decks.error} />;
+  if (!decks.data) return <Loading error={decks.error} />;
   const withCards = decks.data.filter((d) => d.total > 0);
   if (!withCards.length) return <Empty>Your teachers haven't made flashcards yet.</Empty>;
   const deck = withCards.find((d) => d.classId === open);
@@ -299,7 +299,7 @@ export function GoalsCard({ full }: { full?: boolean }) {
   const g = useLoad<Goals>('/me/goals');
   const act = useAction();
   const [custom, setCustom] = useState('');
-  if (!g.data) return <Err msg={g.error} />;
+  if (!g.data) return <Loading error={g.error} />;
   const add = (body: Record<string, unknown>) => act.run(async () => (await api('POST', '/me/goals', body), setCustom(''), g.reload()));
   const done = g.data.goals.filter((x) => x.done).length;
   return (
@@ -329,7 +329,7 @@ export function GoalsCard({ full }: { full?: boolean }) {
             )}
           </div>
           <span className="muted small">{x.target > 1 ? `${x.progress} / ${x.target}` : x.done ? 'Done' : 'Not yet'}</span>
-          <button className="link" onClick={() => act.run(async () => (await api('DELETE', `/me/goals/${x.id}`), g.reload()))}>
+          <button className="link" onClick={() => sure('Remove this goal?', 'Remove goal', () => act.run(async () => (await api('DELETE', `/me/goals/${x.id}`), g.reload())))}>
             Remove
           </button>
         </div>
@@ -362,7 +362,7 @@ export function GoalsCard({ full }: { full?: boolean }) {
 
 function PeerReviewTab() {
   const pr = useLoad<{ toDo: PeerItem[]; received: PeerItem[] }>('/me/peer-reviews');
-  if (!pr.data) return <Err msg={pr.error} />;
+  if (!pr.data) return <Loading error={pr.error} />;
   const open = pr.data.toDo.filter((x) => x.status !== 'submitted');
   const sent = pr.data.toDo.filter((x) => x.status === 'submitted');
   return (
@@ -552,7 +552,7 @@ function PortfolioTab() {
   const act = useAction();
   const [pick, setPick] = useState('');
   const [reflection, setReflection] = useState('');
-  if (!p.data) return <Err msg={p.error} />;
+  if (!p.data) return <Loading error={p.error} />;
   return (
     <>
       <div className="card">
@@ -604,7 +604,7 @@ export function PortfolioList({ items, onRemove }: { items: PortfolioItem[]; onR
             <div className="row">
               {x.percent !== null && <Badge tone={tone(x.percent)}>{pct(x.percent)}</Badge>}
               {onRemove && (
-                <button className="link" onClick={() => onRemove(x.id)}>
+                <button className="link" onClick={() => sure('Remove this from your portfolio? The work and its grade stay.', 'Remove it', () => onRemove(x.id))}>
                   Remove
                 </button>
               )}
@@ -624,7 +624,7 @@ export function PortfolioList({ items, onRemove }: { items: PortfolioItem[]; onR
 /** Staff and parents see a student's portfolio. */
 export function StudentPortfolioCard({ studentId }: { studentId: string }) {
   const p = useLoad<PortfolioItem[]>(`/students/${studentId}/portfolio`);
-  if (!p.data) return <Err msg={p.error} />;
+  if (!p.data) return <Loading error={p.error} />;
   return (
     <>
       <h2 className="section-title">Portfolio</h2>
@@ -637,7 +637,7 @@ export function StudentPortfolioCard({ studentId }: { studentId: string }) {
 
 function CareersTab() {
   const c = useLoad<CareerSkill[]>('/me/careers');
-  if (!c.data) return <Err msg={c.error} />;
+  if (!c.data) return <Loading error={c.error} />;
   if (!c.data.length) return <Empty>Do some practice and homework first, and we'll show careers that use the skills you're strongest in.</Empty>;
   return (
     <>
@@ -670,7 +670,7 @@ export function ChallengesCard({ classId, staff }: { classId: string; staff: boo
   const [kind, setKind] = useState('flashcards');
   const [target, setTarget] = useState(300);
   const [days, setDays] = useState(7);
-  if (!list.data) return <Err msg={list.error} />;
+  if (!list.data) return <Loading error={list.error} />;
   const live = list.data.filter((x) => !x.ended);
   const past = list.data.filter((x) => x.ended);
   if (!staff && !live.length) return null;
@@ -703,13 +703,13 @@ export function ChallengesCard({ classId, staff }: { classId: string; staff: boo
       {staff && (
         <>
           <div className="row top-gap">
-            <select value={kind} onChange={(e) => setKind(e.target.value)}>
+            <select aria-label="What to count" value={kind} onChange={(e) => setKind(e.target.value)}>
               <option value="flashcards">Flashcard reviews</option>
               <option value="practice">Practice questions</option>
             </select>
-            <input type="number" min={5} value={target} onChange={(e) => setTarget(Number(e.target.value))} style={{ width: 90 }} />
+            <input type="number" aria-label="Goal" min={5} value={target} onChange={(e) => setTarget(Number(e.target.value))} style={{ width: 90 }} />
             <span>in</span>
-            <input type="number" min={1} max={60} value={days} onChange={(e) => setDays(Number(e.target.value))} style={{ width: 70 }} />
+            <input type="number" aria-label="Days" min={1} max={60} value={days} onChange={(e) => setDays(Number(e.target.value))} style={{ width: 70 }} />
             <span>days</span>
             <button className="primary" disabled={act.busy} onClick={() => act.run(async () => (await api('POST', `/classes/${classId}/challenges`, { kind, target, days }), list.reload()))}>
               Start challenge
@@ -781,7 +781,7 @@ export function FlashcardsTeacherTab({ classId }: { classId: string }) {
                 <td>{x.back}</td>
                 <td className="muted small">{x.source === 'ai' ? 'From notes' : 'Typed'}</td>
                 <td>
-                  <button className="link" onClick={() => act.run(async () => (await api('DELETE', `/flashcards/${x.id}`), cards.reload()))}>
+                  <button className="link" onClick={() => sure('Delete this flashcard for the whole class?', 'Delete card', () => act.run(async () => (await api('DELETE', `/flashcards/${x.id}`), cards.reload())))}>
                     Delete
                   </button>
                 </td>
@@ -950,7 +950,7 @@ export function CheckinsPage() {
 export function CounsellorSetting() {
   const d = useLoad<{ counsellorId: string | null; staff: { id: string; name: string }[] }>('/school/counsellor');
   const act = useAction();
-  if (!d.data) return <Err msg={d.error} />;
+  if (!d.data) return <Loading error={d.error} />;
   return (
     <div className="card">
       <h3 className="no-margin">Student check-ins</h3>

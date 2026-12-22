@@ -2,7 +2,7 @@ import { PeerReviewTeacherCard } from './Growth';
 import { useEffect } from 'react';
 import { AI_MODE_LABELS, type Assignment, type GradeView } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, pct, tone, useAction } from '../ui';
+import { Badge, Empty, Err, Loading, pct, tone, useAction } from '../ui';
 import { InsightsCard } from './Learning';
 import { GradingAssistant, ShareButton } from './TeacherTools';
 import { MisconceptionsCard } from './Tutoring';
@@ -24,7 +24,7 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
   useEvents((ev) => ev === 'submitted' && subs.reload());
   const act = useAction();
   const focus = useFocusCounts(assignmentId, !!a.data?.lockdown);
-  if (!a.data) return <div className="page"><Err msg={a.error} /></div>;
+  if (!a.data) return <Loading page error={a.error} />;
   const x = a.data;
   const done = (subs.data ?? []).filter((s) => s.grade);
   const avg = done.length ? done.reduce((t, s) => t + s.grade!.finalPercent, 0) / done.length : null;
@@ -119,5 +119,5 @@ export function SubmissionPage({ submissionId }: { submissionId: string }) {
   useEffect(() => {
     if (data) go(`work/${data.assignment.id}/${data.studentId}`);
   }, [data]);
-  return <div className="page"><Err msg={error} /></div>;
+  return <Loading page error={error} />;
 }

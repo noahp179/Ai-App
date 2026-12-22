@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReadingLevel, ReadingVersions, ResubmitPolicy, Scenario, ShowMeView, SourceFile, SourceKind, StudentAssignment, TutorCharacter, WorkVersion } from '../../shared';
 import { api, fmtDate, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Md, pct, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, pct, useAction, sure } from '../ui';
 import { TutorPanel } from './Chat';
 import { TutorStyleCard } from './Tutoring';
 
@@ -84,7 +84,7 @@ function FileRow({ f, canEdit, onChange }: { f: SourceFile; canEdit: boolean; on
         </button>
       )}
       {canEdit && (
-        <button className="link small danger" disabled={a.busy} onClick={() => a.run(async () => (await api('DELETE', `/sources/${f.id}`), onChange()))}>
+        <button className="link small danger" disabled={a.busy} onClick={() => sure('Remove this file? The tutor stops using it.', 'Remove file', () => a.run(async () => (await api('DELETE', `/sources/${f.id}`), onChange())))}>
           Remove
         </button>
       )}
@@ -96,7 +96,7 @@ const DOCS = '.pdf,.docx,.pptx,.txt,.md';
 export function ClassSourcesCard({ classId, canEdit }: { classId: string; canEdit: boolean }) {
   const { data, error, reload } = useLoad<{ sourcesOnly: boolean; files: SourceFile[]; school: SourceFile[] }>(`/classes/${classId}/sources`);
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const add = (body: { name?: string; url: string }) => void a.run(async () => (await api('POST', `/classes/${classId}/sources`, body), reload()));
   return (
     <section className="card">
@@ -139,7 +139,7 @@ export function SchoolLibraryTab() {
   const { data, error, reload } = useLoad<SourceFile[]>('/school/library-files');
   const [subject, setSubject] = useState('');
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   return (
     <div className="stack">
       <p className="muted no-margin">Upload the school’s documents once, and every AI feature in every class follows them.</p>
@@ -175,7 +175,7 @@ export function SchoolLibraryTab() {
 export function SourcePage({ id, page }: { id: string; page: number }) {
   const { data, error } = useLoad<SourceFile & { classId: string | null; hasFile: boolean; text: { page: number; text: string }[] }>(`/sources/${id}`);
   const a = useAction();
-  if (!data) return <div className="page"><Err msg={error} /></div>;
+  if (!data) return <Loading page error={error} />;
   const cur = data.text.find((p) => p.page === page) ?? data.text[0];
   const unit = data.unit.charAt(0).toUpperCase() + data.unit.slice(1);
   const open = () =>
@@ -236,7 +236,7 @@ function CharactersCard({ classId }: { classId: string }) {
   const { data, error, reload } = useLoad<{ characters: TutorCharacter[]; presets: Omit<TutorCharacter, 'id' | 'unit'>[]; units: string[] }>(`/classes/${classId}/characters`);
   const [edit, setEdit] = useState<{ unit: string; name: string; voice: string } | null>(null);
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const save = (characters: Partial<TutorCharacter>[]) => a.run(async () => (await api('PUT', `/classes/${classId}/characters`, { characters }), setEdit(null), reload()));
   const rows = [...data.units, ''];
   return (
@@ -300,7 +300,7 @@ function ScenariosCard({ classId }: { classId: string }) {
   const { data, error, reload } = useLoad<{ scenarios: Scenario[]; starters: Omit<Scenario, 'id'>[] }>(`/classes/${classId}/scenarios`);
   const [f, setF] = useState<{ kind: Scenario['kind']; title: string; character: string; brief: string; points: string } | null>(null);
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const unused = data.starters.filter((s) => !data.scenarios.some((x) => x.title === s.title));
   return (
     <section className="card">
@@ -313,7 +313,7 @@ function ScenariosCard({ classId }: { classId: string }) {
               <span>
                 <Badge>{KIND[s.kind]}</Badge> <strong>{s.title}</strong> <span className="muted small">with {who(s)}</span>
               </span>
-              <button className="link small danger" onClick={() => a.run(async () => (await api('DELETE', `/scenarios/${s.id}`), reload()))}>
+              <button className="link small danger" onClick={() => sure('Remove this activity? Students can’t open it any more.', 'Remove activity', () => a.run(async () => (await api('DELETE', `/scenarios/${s.id}`), reload())))}>
                 Remove
               </button>
             </li>
@@ -378,7 +378,7 @@ const LEVEL: Record<ReadingLevel, string> = { easier: 'Easier to read', on: 'On 
 function ReadingLevelsCard({ classId }: { classId: string }) {
   const { data, error, reload } = useLoad<{ id: string; name: string; set: string; auto: ReadingLevel }[]>(`/classes/${classId}/reading-levels`);
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   return (
     <section className="card">
       <h3>Reading levels</h3>
@@ -410,7 +410,7 @@ export function ReadingVersionsCard({ assignmentId }: { assignmentId: string }) 
   const [tab, setTab] = useState<ReadingLevel>('easier');
   const a = useAction();
   useEffect(() => setV(data ? { on: data.on, easier: data.easier, stretch: data.stretch } : null), [data]);
-  if (!data || !v) return <Err msg={error} />;
+  if (!data || !v) return <Loading error={error} />;
   if (!data.original.trim()) return null;
   const made = !!(v.easier || v.stretch);
   const save = (next: ReadingVersions) => a.run(async () => (await api('PUT', `/assignments/${assignmentId}/reading`, next), reload()));
@@ -505,7 +505,7 @@ function ShowMeCard({ classId }: { classId: string }) {
   const [run, setRun] = useState<ShowMeView | null>(null);
   const [own, setOwn] = useState('');
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   if (run) return <ShowMeRun key={run.id} first={run} onClose={() => setRun(null)} />;
   const start = (topic: string) => a.run(async () => setRun(await api<ShowMeView>('POST', `/classes/${classId}/show-me`, { topic })));
   if (!data.topics.length && !data.anyTopic) return null;
@@ -612,7 +612,7 @@ function ShowMeRun({ first, onClose }: { first: ShowMeView; onClose: () => void 
 
 function PartnersCard({ classId }: { classId: string }) {
   const { data, error } = useLoad<{ scenarios: Scenario[] }>(`/classes/${classId}/scenarios`);
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   if (!data.scenarios.length) return null;
   return (
     <section className="card">
@@ -635,7 +635,7 @@ export function PartnerPage({ classId, scenarioId }: { classId: string; scenario
   const [n, setN] = useState(0);
   const a = useAction();
   const s = data?.scenarios.find((x) => x.id === scenarioId);
-  if (!s) return <div className="page"><Err msg={error ?? (data ? 'Your teacher removed this activity.' : null)} /></div>;
+  if (!s) return <Loading page error={error ?? (data ? 'Your teacher removed this activity.' : null)} />;
   return (
     <div className="page">
       <div className="row between wrap">

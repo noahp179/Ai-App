@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { LITERACY } from '../../literacy';
 import type { FeedbackRequest, ReminderGroup, ReminderHow, ReminderPrefs, VolunteerEntry, WorkStep } from '../../shared';
 import { api, fmtDate, useLoad } from '../api';
-import { Badge, Err, Md, Tabs, useAction } from '../ui';
+import { Badge, copyText, Err, Loading, Md, Tabs, useAction, sure } from '../ui';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const today = () => {
@@ -33,7 +33,7 @@ const PARENT_GROUPS: typeof GROUPS = [
 export function RemindersCard({ parent }: { parent?: boolean }) {
   const { data, error, reload } = useLoad<{ prefs: ReminderPrefs; leads: number[] }>('/me/reminders');
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const p = data.prefs;
   const save = (next: Partial<ReminderPrefs>) =>
     void a.run(async () => {
@@ -382,8 +382,8 @@ export function VolunteerPage({ name }: { name: string }) {
               <a className="button primary" href={mail(v)}>
                 Email {v.supervisor}
               </a>
-              <button onClick={() => void navigator.clipboard?.writeText(link(v)).then(() => setCopied(v.id))}>{copied === v.id ? 'Copied' : 'Copy the link'}</button>
-              <button className="link" onClick={() => void a.run(async () => (await api('DELETE', `/me/volunteer/${v.id}`), reload()))}>
+              <button onClick={() => void copyText(link(v)).then((ok) => ok && setCopied(v.id))}>{copied === v.id ? 'Copied' : 'Copy the link'}</button>
+              <button className="link" onClick={() => sure('Remove these hours? You would have to log them again.', 'Remove hours', () => a.run(async () => (await api('DELETE', `/me/volunteer/${v.id}`), reload())))}>
                 Remove
               </button>
             </div>
@@ -455,7 +455,7 @@ export function SchoolVolunteerTab({ isAdmin }: { isAdmin: boolean }) {
   const { data, error, reload } = useLoad<{ goal: number; students: { id: string; name: string; confirmed: number; waiting: number; entries: VolunteerEntry[] }[] }>('/school/volunteer');
   const [open, setOpen] = useState('');
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const met = data.students.filter((s) => s.confirmed >= data.goal).length;
   return (
     <section className="card">
@@ -525,7 +525,7 @@ export function AiCoursePage() {
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [result, setResult] = useState<{ right: boolean[]; passed: boolean } | null>(null);
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const id = active ?? LITERACY.find((l) => !data.passed.includes(l.id))?.id ?? LITERACY[0]!.id;
   const i = LITERACY.findIndex((l) => l.id === id);
   const l = LITERACY[i]!;

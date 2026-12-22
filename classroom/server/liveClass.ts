@@ -232,7 +232,7 @@ export function registerLiveClass(ctx: AppCtx) {
     className: ctx.classFor(f.class_id).name,
     teacherName: ctx.nameOf(f.host_id),
     assignmentId: f.assignment_id,
-    assignmentTitle: f.assignment_id ? ctx.assignmentRow(f.assignment_id).title : 'Self-study tutor',
+    assignmentTitle: f.assignment_id ? ctx.assignmentRow(f.assignment_id).title : 'AI tutor',
     endsAt: f.ends_at,
     msLeft: Math.max(0, Date.parse(f.ends_at) - ms()),
   });

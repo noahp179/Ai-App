@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ChatAttachment, OralCheckView, StudentTool } from '../../shared';
 import { evalFormula } from '../../variants';
 import { api, useLoad } from '../api';
-import { Badge, Empty, Err, Tabs } from '../ui';
+import { Badge, Empty, Err, Loading, Tabs } from '../ui';
 
 // ---------- speech (browser built-in: Chrome and Edge) ----------
 
@@ -612,7 +612,7 @@ export function OralCheckTeacherCard({ assignmentId, studentId }: { assignmentId
 
 export function OralChecksCard({ assignmentId }: { assignmentId: string }) {
   const d = useLoad<OralCheckView[]>(`/assignments/${assignmentId}/oral-checks`);
-  if (!d.data) return <Err msg={d.error} />;
+  if (!d.data) return <Loading error={d.error} />;
   const done = d.data.filter((x) => x.status === 'done');
   const by = (r: string) => done.filter((x) => x.rating === r);
   return (

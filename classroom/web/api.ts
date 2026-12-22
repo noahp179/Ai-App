@@ -19,6 +19,8 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
     method,
     headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
+  }).catch(() => {
+    throw new ApiError(0, 'TeachAID can’t be reached. Check your internet connection, then try again.');
   });
   const data = (await res.json().catch(() => ({}))) as { error?: string };
   if (!res.ok) {
@@ -27,7 +29,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
       location.hash = '#/';
       location.reload();
     }
-    throw new ApiError(res.status, data.error ?? `Request failed (${res.status}).`);
+    throw new ApiError(res.status, data.error ?? 'Something went wrong on our side. Please try again.');
   }
   return data as T;
 }

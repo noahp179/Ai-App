@@ -2,7 +2,7 @@ import { ReportedAbsences } from './Family';
 import { useEffect, useState } from 'react';
 import type { CurriculumView, TodayPeriod } from '../../shared';
 import { api, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Md, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, useAction, sure } from '../ui';
 import { AddFile } from './AiLearning';
 import { SkillTags } from './Learning';
 
@@ -143,14 +143,14 @@ export function AttendanceTab({ classId }: { classId: string }) {
     if (data) setMarks(Object.fromEntries(data.students.map((s) => [s.id, s.status ?? (s.reported ? 'excused' : 'present')])));
   }, [data]);
   useEffect(() => setSaved(''), [date]);
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const count = (s: Status) => Object.values(marks).filter((x) => x === s).length;
   return (
     <div>
       <div className="row between wrap toolbar">
         <div className="row">
           <button onClick={() => setDate(addDays(data.date, -1))}>←</button>
-          <input type="date" value={data.date} onChange={(e) => setDate(e.target.value)} />
+          <input type="date" aria-label="Attendance day" value={data.date} onChange={(e) => setDate(e.target.value)} />
           <button onClick={() => setDate(addDays(data.date, 1))}>→</button>
           <span className="muted small">
             {fmtLong(data.date)}
@@ -210,7 +210,7 @@ export function LessonsTab({ classId }: { classId: string }) {
   const [edit, setEdit] = useState<(Omit<Lesson, 'id' | 'files'> & { id?: string; files: Lesson['files'] }) | null>(null);
   const [showTimes, setShowTimes] = useState(false);
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const classDays = data.days.length ? [...new Set(data.days)] : [1, 2, 3, 4, 5];
   const dates: string[] = [];
   for (let d = data.from; d <= data.to; d = addDays(d, 1)) if (classDays.includes(weekday(d))) dates.push(d);
@@ -379,7 +379,7 @@ export function TeachersCard({ classId, canManage }: { classId: string; canManag
               {t.role === 'owner' ? <Badge>Owner</Badge> : t.role === 'co' ? <Badge tone="info">Co-teacher</Badge> : <Badge tone="warn">Substitute on {fmtShort(t.until!)}</Badge>}
             </span>
             {canManage && t.role !== 'owner' && (
-              <button className="link danger small" onClick={() => a.run(async () => (await api('DELETE', `/classes/${classId}/teachers/${t.id}`), reload()))}>
+              <button className="link danger small" onClick={() => sure('Remove this teacher from the class? They lose access right away.', 'Remove teacher', () => a.run(async () => (await api('DELETE', `/classes/${classId}/teachers/${t.id}`), reload())))}>
                 Remove
               </button>
             )}
@@ -447,12 +447,12 @@ export function SchoolAttendanceTab() {
   const { data, error } = useLoad<{ date: string; classes: { id: string; name: string; teacherName: string; taken: boolean; absent: { id: string; name: string; note: string }[]; late: string[] }[] }>(
     `/school/attendance${date ? `?date=${date}` : ''}`,
   );
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const absent = data.classes.reduce((t, k) => t + k.absent.length, 0);
   return (
     <div>
       <div className="row toolbar">
-        <input type="date" value={data.date} onChange={(e) => setDate(e.target.value)} />
+        <input type="date" aria-label="Attendance day" value={data.date} onChange={(e) => setDate(e.target.value)} />
         <span className="muted small">
           {fmtLong(data.date)} · {absent} absences · {data.classes.filter((k) => !k.taken).length} classes not taken yet
         </span>

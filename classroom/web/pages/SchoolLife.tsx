@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { BellPeriod, Bookable, EmergencyBoard, EmergencyNow, SurveyGroup, SurveyQuestion, SurveyResults, SurveyView, TimetableSlot, TrainingLesson } from '../../shared';
 import { ago, api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Md, Tabs, useAction } from '../ui';
+import { Badge, Empty, Err, Loading, Md, Tabs, useAction, sure } from '../ui';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -106,7 +106,7 @@ export function EmergencyTab() {
   const [up, setUp] = useState({ inside: '', families: '' });
   const [clear, setClear] = useState('');
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const b = data.live;
   if (b) {
     const count = (s: string | null) => b.staff.filter((x) => x.status === s).length;
@@ -494,7 +494,7 @@ const hours = (m: number) => (m < 60 ? `${m} minutes` : `${(m / 60).toFixed(1).r
 
 export function TrainingPage({ id }: { id?: string }) {
   const { data, error, reload } = useLoad<Training>('/training');
-  if (!data) return <div className="page"><Err msg={error} /></div>;
+  if (!data) return <Loading page error={error} />;
   const l = data.lessons.find((x) => x.id === id);
   if (l) return <LessonPage key={l.id} l={l} onDone={reload} />;
   const total = data.record.reduce((t, r) => t + r.minutes, 0);
@@ -594,7 +594,7 @@ export function SchoolTrainingTab() {
   const { data, error, reload } = useLoad<{ lessons: { id: string; title: string; minutes: number; own: boolean; required: boolean; dueOn: string | null }[]; staff: { id: string; name: string; done: string[]; minutes: number }[] }>('/school/training');
   const [f, setF] = useState({ title: '', body: '', minutes: 10 });
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const need = data.lessons.filter((l) => l.required);
   const put = (id: string, body: unknown) => void a.run(async () => (await api('PUT', `/school/training/${id}`, body), reload()));
   return (
@@ -617,7 +617,7 @@ export function SchoolTrainingTab() {
                 <td>
                   {l.title} <span className="muted small">{l.minutes} min</span>{' '}
                   {l.own && (
-                    <button className="link small" onClick={() => confirm(`Remove “${l.title}”? Staff who finished it keep the credit.`) && void a.run(async () => (await api('DELETE', `/school/training/${l.id}`), reload()))}>
+                    <button className="link small" onClick={() => sure(`Remove “${l.title}”? Staff who finished it keep the credit.`, 'Remove', () => a.run(async () => (await api('DELETE', `/school/training/${l.id}`), reload())))}>
                       Remove
                     </button>
                   )}
@@ -742,7 +742,7 @@ export function SchoolTimetableTab() {
   const [bells, setBells] = useState<BellPeriod[] | null>(null);
   const [f, setF] = useState({ classId: '', period: 0, days: [1, 2, 3, 4, 5], room: '' });
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const names = [...new Set(data.slots.map((s) => (by === 'teacher' ? s.teacherName : s.room)).filter(Boolean))].sort();
   const pick = names.includes(who) ? who : (names[0] ?? '');
   const shown = by === 'all' ? data.slots : data.slots.filter((s) => (by === 'teacher' ? s.teacherName : s.room) === pick);
@@ -878,7 +878,7 @@ export function BookingsPage({ isAdmin }: { isAdmin: boolean }) {
         <button aria-label="Day before" onClick={() => choose(addDays(date, -1))}>
           ←
         </button>
-        <input type="date" className="auto-width" value={date} onChange={(e) => e.target.value && choose(e.target.value)} />
+        <input type="date" aria-label="Day" className="auto-width" value={date} onChange={(e) => e.target.value && choose(e.target.value)} />
         <button aria-label="Day after" onClick={() => choose(addDays(date, 1))}>
           →
         </button>
@@ -998,7 +998,7 @@ export function BookingsPage({ isAdmin }: { isAdmin: boolean }) {
           </form>
           <p className="muted small">Use the same room name as the timetable, and a class that meets there blocks it.</p>
           {data.items.map((it) => (
-            <button key={it.id} className="link small" onClick={() => confirm(`Remove ${it.name} and all its bookings?`) && void a.run(async () => (await api('DELETE', `/school/bookables/${it.id}`), reload()))}>
+            <button key={it.id} className="link small" onClick={() => sure(`Remove ${it.name} and all its bookings?`, 'Remove', () => a.run(async () => (await api('DELETE', `/school/bookables/${it.id}`), reload())))}>
               Remove {it.name}
             </button>
           ))}

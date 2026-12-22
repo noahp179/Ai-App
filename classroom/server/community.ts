@@ -213,7 +213,7 @@ export function policyText(p: AiPolicyDefaults, schoolName: string): string {
     '## Always',
     '- Teachers can read every tutor chat, live. Parents see a weekly summary, not the chats.',
     '- Students who try to get answers are told no, and the teacher sees it.',
-    p.selfStudy ? '- Students can use a self-study tutor any time. It refuses to help with work that is still open.' : '- The self-study tutor is turned off.',
+    p.selfStudy ? '- Students can use the AI tutor to study any time. It refuses to help with work that is still open.' : '- The AI tutor is turned off outside assignments.',
     p.notes.trim() ? '' : '',
     p.notes.trim() ? '## From the school' : '',
     p.notes.trim() ? p.notes.trim() : '',
@@ -294,10 +294,10 @@ export const GUIDES: Guide[] = [
     title: 'School setup checklist for admins',
     minutes: 5,
     for: 'admins',
-    body: `1. **Settings and AI**: add the school's AI key (Claude or OpenAI) and set a monthly budget and a daily message limit per student.
+    body: `1. **School, then Settings**: add the school's AI key (Claude or OpenAI) and set a monthly budget and a daily message limit per student.
 2. **AI policy**: choose the default tutor level, message limit and AI-use weight. The written policy is shared with students and parents.
 3. **Sign-in**: turn on Google or Microsoft sign-in and limit it to your school's email domain.
-4. **Class list sync**: connect your student information system's export so classes stay up to date every night.
+4. **School, then Settings, then Class lists**: connect your student information system's export so classes stay up to date every night.
 5. **Check-ins**: choose the counsellor who reads student check-ins, or leave them off.`,
   },
   {

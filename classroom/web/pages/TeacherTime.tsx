@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { thinkingKey, type AssistantAction, type AssistantMessage, type Assignment, type BankComment, type CourseCopyPreview, type GradeView, type LatePolicy, type QuietHours, type StudentAssignment } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Md, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, useAction, sure } from '../ui';
 
 // ---------- class assistant ----------
 const STARTERS = ["Who hasn't handed in work?", 'Draft a review for Thursday from this week’s mistakes', 'Who is struggling?', 'What do I need to grade?', 'What’s due this week?', 'Who asked the tutor for answers?'];
@@ -186,7 +186,7 @@ function EditComment({ c, onDone }: { c: BankComment; onDone: () => void }) {
         <button className="small primary" disabled={a.busy} onClick={() => a.run(async () => (await api('PUT', `/comment-bank/${c.id}`, { body, shortcut }), onDone()))}>
           Save
         </button>
-        <button className="small danger" onClick={() => a.run(async () => (await api('DELETE', `/comment-bank/${c.id}`), onDone()))}>
+        <button className="small danger" onClick={() => sure('Delete this saved comment?', 'Delete comment', () => a.run(async () => (await api('DELETE', `/comment-bank/${c.id}`), onDone())))}>
           Delete
         </button>
         <button className="small" onClick={onDone}>
@@ -359,7 +359,7 @@ function LateRulesCard({ classId }: { classId: string }) {
   useEffect(() => {
     if (data) setP(data.policy);
   }, [data]);
-  if (!p) return <Err msg={error} />;
+  if (!p) return <Loading error={error} />;
   const set = (k: 'graceDays' | 'perDay' | 'max') => (e: React.ChangeEvent<HTMLInputElement>) => (setSaved(''), setP({ ...p, [k]: Number(e.target.value) }));
   const example = Math.min(p.max, Math.max(0, 3 - p.graceDays) * p.perDay);
   return (
@@ -488,7 +488,7 @@ export function PrintPage({ assignmentId, staff }: { assignmentId: string; staff
   const [key, setKey] = useState(false);
   const [notes, setNotes] = useState(false);
   const [space, setSpace] = useState(true);
-  if (!data) return <div className="page"><Err msg={error} /></div>;
+  if (!data) return <Loading page error={error} />;
   const answers = 'submission' in data ? (data.submission?.answers ?? {}) : {};
   return (
     <div className="page print-page">

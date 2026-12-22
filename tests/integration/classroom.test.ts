@@ -427,7 +427,7 @@ describe('answer review lock, curriculum, learning map, practice, co-pilot and i
     const map = (await call('GET', `/classes/${classId}/my-map`, s1)) as { skills: { code: string; mastery: number }[]; summary: string[]; practice: { id: string; status: string }[] };
     expect(map.skills.find((s) => s.code === 'B1.2')!.mastery).toBe(0);
     expect(map.skills.find((s) => s.code === 'A2.3')!.mastery).toBe(100);
-    expect(map.summary.join(' ')).toMatch(/Needs work: B1\.2/);
+    expect(map.summary.join(' ')).toMatch(/Needs work: solve quadratic equations by factoring/);
     expect(map.practice).toHaveLength(1);
     expect(((await call('GET', `/classes/${classId}/my-map`, s2)) as { practice: unknown[] }).practice).toHaveLength(0);
 
@@ -930,7 +930,7 @@ describe('parents and schools', () => {
 
   it('signs in with a school Google account and follows the school domain rule', async () => {
     const { t } = await setup();
-    expect(await call('GET', '/auth/providers', null)).toEqual({ google: true, microsoft: true });
+    expect(await call('GET', '/auth/providers', null)).toEqual({ google: true, microsoft: true, demo: true });
     const start = await fetch(`${base}/api/auth/google/start`, { redirect: 'manual' });
     expect(start.status).toBe(302);
     const picker = new URL(start.headers.get('location')!, base);

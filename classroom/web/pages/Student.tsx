@@ -5,7 +5,7 @@ import { LateMark, LateNote } from './TeacherTime';
 import { useEffect, useRef, useState } from 'react';
 import { AI_MODE_LABELS, thinkingKey, type GradeView, type StudentAssignment, type WorkPhoto } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Md, Tabs, pct, tone, useAction } from '../ui';
+import { Badge, Empty, Err, Loading, Md, Tabs, pct, sure, tone, useAction } from '../ui';
 import { TutorPanel } from './Chat';
 import { StudentMap } from './Learning';
 import { Stream } from './Stream';
@@ -30,14 +30,17 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
   const k = useLoad<{ name: string; subject: string; teacherName: string }>(`/classes/${classId}`);
   const work = useLoad<WorkItem[]>(`/classes/${classId}/assignments`);
   useEvents((ev) => (ev === 'assigned' || ev === 'graded' || ev === 'reopened') && work.reload());
+  // Soonest due first, with undated work after it. Finished work keeps the server's order, newest first.
+  const when = (w: WorkItem) => (w.dueAt ? Date.parse(w.dueAt) : Infinity);
+  const todo = (work.data ?? []).filter((w) => w.state !== 'submitted').sort((x, y) => (when(x) === when(y) ? 0 : when(x) - when(y)));
+  const done = (work.data ?? []).filter((w) => w.state === 'submitted');
   return (
     <div className="page">
-      <div className="row between wrap">
+      <div className="page-head">
         <div>
-          <h1>{k.data?.name}</h1>
-          <div className="muted">
-            {k.data?.subject} · {k.data?.teacherName}
-          </div>
+          <h1>{k.data?.name ?? 'Class'}</h1>
+          <div className="muted">{[k.data?.subject, k.data?.teacherName].filter(Boolean).join(' · ')}</div>
+          <Err msg={k.error} />
         </div>
         <AskForPass classId={classId} />
       </div>
@@ -50,7 +53,7 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
           { id: 'skills', label: 'My skills' },
           { id: 'projects', label: 'Group projects' },
           { id: 'groups', label: 'Study groups' },
-          { id: 'stream', label: 'Stream' },
+          { id: 'stream', label: 'Posts' },
         ]}
       />
       {tab === 'stream' ? (
@@ -65,32 +68,50 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
         <GroupsTab classId={classId} staff={false} />
       ) : (
         <div>
+          {!work.data && <Loading error={work.error} />}
+          {work.data && work.data.length === 0 && <Empty>No work assigned yet. New work shows up here and in your notifications.</Empty>}
+          {todo.length > 0 && <h2 className="section-title">To do</h2>}
+          {todo.map((w) => (
+            <WorkRow key={w.id} w={w} />
+          ))}
+          {work.data && work.data.length > 0 && todo.length === 0 && <Empty>You’re all caught up in this class.</Empty>}
           <FeedbackAsk classId={classId} />
           <ChallengesCard classId={classId} staff={false} />
-          <Err msg={work.error} />
-          {work.data && work.data.length === 0 && <Empty>No work assigned yet.</Empty>}
-          {(work.data ?? []).map((w) => (
-            <a key={w.id} className="card work-item row between" href={`#/assignment/${w.id}`}>
-              <div>
-                <strong>{w.title}</strong>
-                <div className="muted small">
-                  <span className="cap">{w.kind}</span> · AI: {AI_MODE_LABELS[w.aiMode]} {w.dueAt ? `· due ${fmtDate(w.dueAt)}` : ''}
-                </div>
-              </div>
-              {w.state === 'submitted' ? (
-                w.finalPercent !== null ? <Badge tone={tone(w.finalPercent)}>{pct(w.finalPercent)}</Badge> : <Badge tone="info">Turned in</Badge>
-              ) : w.state === 'started' ? (
-                <Badge tone="warn">In progress</Badge>
-              ) : w.dueAt && Date.parse(w.dueAt) < Date.now() ? (
-                <Badge tone="bad">Missing</Badge>
-              ) : (
-                <Badge>To do</Badge>
-              )}
-            </a>
+          {done.length > 0 && <h2 className="section-title">Turned in</h2>}
+          {done.map((w) => (
+            <WorkRow key={w.id} w={w} />
           ))}
         </div>
       )}
     </div>
+  );
+}
+
+function WorkRow({ w }: { w: WorkItem }) {
+  const late = !!w.dueAt && Date.parse(w.dueAt) < Date.now();
+  return (
+    <a className="card work-item" href={`#/assignment/${w.id}`}>
+      <div>
+        <strong>{w.title}</strong>
+        <div className="muted small">
+          <span className="cap">{w.kind}</span>
+          {w.dueAt ? ` · ${late ? 'Was due' : 'Due'} ${fmtDate(w.dueAt)}` : ''} · AI tutor: {AI_MODE_LABELS[w.aiMode]}
+        </div>
+      </div>
+      {w.state === 'submitted' ? (
+        w.finalPercent !== null ? (
+          <Badge tone={tone(w.finalPercent)}>{pct(w.finalPercent)}</Badge>
+        ) : (
+          <Badge tone="info">Turned in</Badge>
+        )
+      ) : late ? (
+        <Badge tone="bad">{w.state === 'started' ? 'Late, not finished' : 'Missing'}</Badge>
+      ) : w.state === 'started' ? (
+        <Badge tone="warn">In progress</Badge>
+      ) : (
+        <Badge>Not started</Badge>
+      )}
+    </a>
   );
 }
 
@@ -155,11 +176,12 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   const activityOut = () => Object.fromEntries(Object.entries(activity.current).map(([k, { last: _l, ...v }]) => [k, v]));
   const dirty = useRef(false);
   const [saved, setSaved] = useState<string>('');
-  const [confirming, setConfirming] = useState(false);
   const [nowMs, setNowMs] = useState(Date.now());
   const a = useAction();
   const answersRef = useRef(answers);
   answersRef.current = answers;
+  const reflectionRef = useRef(reflection);
+  reflectionRef.current = reflection;
   const [photos, setPhotos] = useState<WorkPhoto[]>([]);
   // The answer box the student was last in, so the math keys type into it.
   const [focus, setFocus] = useState<{ key: string; qid: string } | null>(null);
@@ -184,25 +206,35 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
 
   const started = !!data?.submission;
   const submitted = !!data?.submission?.submittedAt;
-  // Autosave every few seconds while working.
+  // Save every few seconds while working, and straight away when the student leaves the page or the tab.
   useEffect(() => {
     if (!started || submitted) return;
-    const t = setInterval(() => {
+    const save = () => {
       if (!dirty.current) return;
       dirty.current = false;
-      api('PUT', `/assignments/${assignmentId}/draft`, { answers: answersRef.current, reflection, activity: activityOut() })
-        .then(() => setSaved(`Saved ${new Date().toLocaleTimeString()}`))
-        .catch(() => (dirty.current = true));
-    }, 4000);
-    return () => clearInterval(t);
-  }, [started, submitted, assignmentId, reflection]);
+      api('PUT', `/assignments/${assignmentId}/draft`, { answers: answersRef.current, reflection: reflectionRef.current, activity: activityOut() })
+        .then(() => setSaved(`Saved ${new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`))
+        .catch(() => {
+          dirty.current = true;
+          setSaved('Not saved yet. Check your internet; it keeps trying.');
+        });
+    };
+    const t = setInterval(save, 4000);
+    const hide = () => document.hidden && save();
+    document.addEventListener('visibilitychange', hide);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', hide);
+      save();
+    };
+  }, [started, submitted, assignmentId]);
   useEffect(() => {
     if (!data?.timeLimitMin || !started || submitted) return;
     const t = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(t);
   }, [data?.timeLimitMin, started, submitted]);
 
-  if (!data) return <div className="page"><Err msg={error} /></div>;
+  if (!data) return <Loading page error={error} />;
   const deadline = data.timeLimitMin && data.submission ? Date.parse(data.submission.startedAt) + data.timeLimitMin * 60_000 : null;
   const left = deadline ? Math.max(0, deadline - nowMs) : null;
   const edit = (id: string, v: string) => {
@@ -233,10 +265,16 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   };
   const submit = () =>
     a.run(async () => {
-      await api('POST', `/assignments/${assignmentId}/submit`, { answers, reflection, activity: activityOut() });
-      setConfirming(false);
+      dirty.current = false;
+      await api('POST', `/assignments/${assignmentId}/submit`, { answers: answersRef.current, reflection: reflectionRef.current, activity: activityOut() });
       reload();
+      window.scrollTo(0, 0);
     });
+  const askSubmit = () => {
+    const blank = data.questions.map((q, i) => ((answers[q.id] ?? '').trim() || photos.some((p) => p.questionId === q.id) ? 0 : i + 1)).filter(Boolean);
+    const left = blank.length ? (blank.length === 1 ? `Question ${blank[0]} is blank. ` : `Questions ${blank.slice(0, -1).join(', ')} and ${blank.at(-1)} are blank. `) : '';
+    sure(`${left}Turn in your work now? You can’t change your answers after.`, 'Turn it in', submit);
+  };
   const graded = submitted && !!data.grade && (!data.grade.needsReview || data.grade.status === 'reviewed');
   const released = graded && (!data.reviewOpensAt || Date.parse(data.reviewOpensAt) <= Date.now());
   const showTutor = (data.aiMode !== 'off' && started) || graded;
@@ -245,11 +283,14 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
 
   return (
     <div className={showTutor ? 'page work-layout' : 'page'}>
+      {showTutor && !graded && !submitted && (
+        <JumpToTutor />
+      )}
       {locked && <LockdownCover assignmentId={assignmentId} />}
       <div className="work-main">
         <h1>{data.title}</h1>
         <div className="muted">
-          <span className="cap">{data.kind}</span> {data.dueAt ? `· due ${fmtDate(data.dueAt)}` : ''} · AI: {AI_MODE_LABELS[data.aiMode]}
+          <span className="cap">{data.kind}</span> {data.dueAt ? `· due ${fmtDate(data.dueAt)}` : ''} · AI tutor: {AI_MODE_LABELS[data.aiMode]}
           {data.timeLimitMin ? ` · ${data.timeLimitMin} minute limit` : ''}
           {data.extraTimePct ? ` (includes your ${data.extraTimePct}% extra time)` : ''}
           {data.lockdown ? ' · full-screen mode' : ''}
@@ -262,7 +303,6 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
           </p>
         )}
         {data.materials && <ReadingNotes assignmentId={assignmentId} text={data.materials} level={data.readingLevel} />}
-        {!submitted && !locked && <StepsCard assignmentId={assignmentId} dueAt={data.dueAt} />}
         {!started ? (
           <div className="card">
             <p>{data.timeLimitMin ? `The ${data.timeLimitMin} minute timer starts when you click Start.` : 'Your answers save automatically as you work.'}</p>
@@ -280,17 +320,32 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
           </div>
         ) : (
           <>
-            {left !== null && !submitted && <div className={left < 120_000 ? 'alert bad' : 'alert'}>Time left: {Math.floor(left / 60000)}:{String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}</div>}
+            {left !== null && !submitted && (
+              <div className={left < 120_000 ? 'alert time-left bad' : 'alert time-left'} role="timer">
+                {left === 0 ? (
+                  <>
+                    <span>Time is up. Turn in what you have now.</span>
+                    <button className="small" disabled={a.busy} onClick={submit}>
+                      Turn in
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    Time left: {Math.floor(left / 60000)}:{String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}
+                  </>
+                )}
+              </div>
+            )}
             {submitted && data.oralCheck && <OralCheckCard assignmentId={assignmentId} />}
             {data.revise && <ReviseCard assignmentId={assignmentId} revise={data.revise} percent={data.grade?.finalPercent ?? null} onChange={reload} />}
-            {submitted && <GradeCard grade={data.grade} questions={data.questions} />}
+            {submitted && <GradeCard grade={data.grade} />}
             {data.questions.map((q, i) => {
               const result = data.grade?.workDetail.find((r) => r.questionId === q.id);
               return (
                 <div key={q.id} className="card question">
                   <div className="row between">
                     <strong>Question {i + 1}</strong>
-                    <span className="muted small">{result && data.grade && (!data.grade.needsReview || data.grade.status === 'reviewed') ? `${result.earned} / ${result.max}` : `${q.points} pts`}</span>
+                    <span className="muted small">{result && data.grade && (!data.grade.needsReview || data.grade.status === 'reviewed') ? `${result.earned} / ${result.max}` : `${q.points} ${q.points === 1 ? 'point' : 'points'}`}</span>
                   </div>
                   <Md text={q.prompt} />
                   {q.type === 'mc' ? (
@@ -303,11 +358,11 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
                     </div>
                   ) : q.type === 'long' ? (
                     <>
-                      <textarea rows={6} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste(q.id)} onKeyDown={onKey(q.id)} onChange={(e) => edit(q.id, e.target.value)} />
+                      <textarea rows={6} aria-label={`Answer to question ${i + 1}`} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste(q.id)} onKeyDown={onKey(q.id)} onChange={(e) => edit(q.id, e.target.value)} />
                       {!submitted && data.aiMode !== 'off' && <EssayCoach assignmentId={assignmentId} questionId={q.id} text={answers[q.id] ?? ''} disabled={!started} />}
                     </>
                   ) : (
-                    <input inputMode={q.type === 'numeric' ? 'decimal' : 'text'} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste(q.id)} onKeyDown={onKey(q.id)} onChange={(e) => edit(q.id, e.target.value)} {...track(q.id, q.id)} />
+                    <input aria-label={`Answer to question ${i + 1}`} placeholder={submitted ? '' : q.type === 'numeric' ? 'Type a number' : 'Type your answer'} inputMode={q.type === 'numeric' ? 'decimal' : 'text'} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste(q.id)} onKeyDown={onKey(q.id)} onChange={(e) => edit(q.id, e.target.value)} {...track(q.id, q.id)} />
                   )}
                   {data.showThinking && q.type !== 'long' && (
                     <div className="thinking">
@@ -340,30 +395,21 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
               <div className="card">
                 <strong>Reflection</strong>
                 <p className="muted small">In a sentence or two: how did the AI tutor help you, and what did you figure out yourself? This counts toward your AI-use score.</p>
-                <textarea rows={3} disabled={submitted} value={reflection} onChange={(e) => ((dirty.current = true), setReflection(e.target.value))} />
+                <textarea rows={3} aria-label="Reflection" disabled={submitted} value={reflection} onChange={(e) => ((dirty.current = true), setReflection(e.target.value))} />
               </div>
             )}
             {!submitted && (
               <div className="row">
-                {confirming ? (
-                  <>
-                    <span>Submit now? You can't change answers after.</span>
-                    <button className="primary" disabled={a.busy} onClick={submit}>
-                      Yes, submit
-                    </button>
-                    <button onClick={() => setConfirming(false)}>Not yet</button>
-                  </>
-                ) : (
-                  <button className="primary" onClick={() => setConfirming(true)}>
-                    Submit
-                  </button>
-                )}
+                <button className="primary" disabled={a.busy} onClick={askSubmit}>
+                  Turn in
+                </button>
                 <span className="muted small">{saved}</span>
               </div>
             )}
             <Err msg={a.error} />
           </>
         )}
+        {data.kind === 'homework' && !data.timeLimitMin && !submitted && !locked && <StepsCard assignmentId={assignmentId} dueAt={data.dueAt} />}
       </div>
       {showTutor && (
         <div className="work-side">
@@ -383,10 +429,27 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   );
 }
 
-function GradeCard({ grade, questions }: { grade: GradeView | null; questions: { id: string }[] }) {
+/** On a phone the tutor sits under the questions. This jumps to it, and hides once it is on screen. */
+function JumpToTutor() {
+  const [there, setThere] = useState(false);
+  useEffect(() => {
+    const side = document.querySelector('.work-side');
+    if (!side) return;
+    const seen = new IntersectionObserver(([e]) => setThere(!!e?.isIntersecting), { rootMargin: '0px 0px -160px 0px' });
+    seen.observe(side);
+    return () => seen.disconnect();
+  }, []);
+  if (there) return null;
+  return (
+    <button className="primary jump-tutor" onClick={() => document.querySelector('.work-side')?.scrollIntoView({ behavior: 'smooth' })}>
+      Ask the tutor
+    </button>
+  );
+}
+
+function GradeCard({ grade }: { grade: GradeView | null }) {
   if (!grade) return <div className="card">Turned in. Your grade will appear here.</div>;
   if (grade.needsReview && grade.status !== 'reviewed') return <div className="card">Turned in. Some answers need your teacher to grade them, so your grade will appear soon.</div>;
-  void questions;
   return (
     <div className="card grade-card">
       <div className="row between">

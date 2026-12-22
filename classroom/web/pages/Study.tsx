@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReviewDue, ReviewQuizView, StudyGroupSummary, StudyGroupView, StudyPlan, StudyPlanItem } from '../../shared';
 import { ago, api, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Md, Tabs, useAction } from '../ui';
+import { Badge, Empty, Err, Loading, Md, Tabs, useAction, sure } from '../ui';
 import { TutorPanel } from './Chat';
 
 const PLAN_LABEL: Record<StudyPlanItem['kind'], { text: string; tone: 'bad' | 'warn' | 'info' | 'good' | 'plain' }> = {
@@ -10,14 +10,14 @@ const PLAN_LABEL: Record<StudyPlanItem['kind'], { text: string; tone: 'bad' | 'w
   test_prep: { text: 'Test prep', tone: 'info' },
   review: { text: 'Review', tone: 'good' },
   practice: { text: 'Practice', tone: 'plain' },
-  study: { text: 'Self-study', tone: 'plain' },
+  study: { text: 'Study', tone: 'plain' },
 };
 
 /** Today's plan on the student home page: what to do first, and roughly how long it takes. */
 export function TodayPlan() {
   const { data, error, reload } = useLoad<StudyPlan>('/me/plan');
   useEvents((ev) => (ev === 'assigned' || ev === 'graded' || ev === 'reopened') && reload());
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const left = data.items.filter((i) => !i.done);
   return (
     <section className="card plan">
@@ -62,24 +62,24 @@ export function ReviewsCard() {
   const when = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
   return (
     <section className="card">
-      <h3>Spaced review</h3>
-      <p className="muted small">Skills you've been graded on come back for 3 quick questions. Get them right and the next review waits longer; miss them and they come back tomorrow.</p>
+      <h3>Quick reviews</h3>
+      <p className="muted small">Three questions each, so you don’t forget what you’ve learned. Get them right and the next one waits longer.</p>
       {data.due.length > 0 && (
         <div className="stack">
           {data.due.map((r) => (
             <a key={r.classId + r.code} className="review-row" href={`#/review/${r.classId}/${r.code}`}>
               <span>
-                <strong>{r.code}</strong> {r.description.replace(/\.$/, '')}
-                <div className="muted small">{r.className} · mastery {r.mastery}%</div>
+                <strong>{r.description.replace(/\.$/, '')}</strong>
+                <div className="muted small">{r.className} · {r.code} · you know this {r.mastery}%</div>
               </span>
-              <Badge tone={r.overdueDays ? 'warn' : 'good'}>{r.overdueDays ? `${r.overdueDays}d overdue` : 'Due today'}</Badge>
+              <Badge tone={r.overdueDays ? 'warn' : 'good'}>{r.overdueDays ? r.overdueDays === 1 ? '1 day late' : `${r.overdueDays} days late` : 'Due today'}</Badge>
             </a>
           ))}
         </div>
       )}
       {data.upcoming.length > 0 && (
         <div className="muted small upcoming">
-          Coming up: {data.upcoming.map((r) => `${r.code} on ${when(r.dueOn)}`).join(' · ')}
+          Next one: {when(data.upcoming[0]!.dueOn)}
         </div>
       )}
     </section>
@@ -95,7 +95,7 @@ export function ReviewQuizPage({ classId, code }: { classId: string; code: strin
     void a.run(async () => setQuiz(await api<ReviewQuizView>('POST', '/me/reviews/start', { classId, code })));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [classId, code]);
-  if (!quiz) return <div className="page"><Err msg={a.error} /></div>;
+  if (!quiz) return <Loading page error={a.error} />;
   const done = !!quiz.results;
   const right = quiz.results?.filter((r) => r.correct).length ?? 0;
   return (
@@ -104,7 +104,7 @@ export function ReviewQuizPage({ classId, code }: { classId: string; code: strin
         ← Back to today's plan
       </a>
       <h1>
-        Review {quiz.code}
+        Quick review
       </h1>
       <p className="muted">{quiz.description} New numbers each time, and it doesn't count toward your grade.</p>
       {done && (
@@ -131,7 +131,7 @@ export function ReviewQuizPage({ classId, code }: { classId: string; code: strin
                 ))}
               </div>
             ) : (
-              <input disabled={done} value={r?.given ?? answers[q.id] ?? ''} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })} />
+              <input aria-label={`Answer to question ${i + 1}`} placeholder={done ? '' : 'Your answer'} disabled={done} value={r?.given ?? answers[q.id] ?? ''} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })} />
             )}
             {r && (
               <div className="small">
@@ -168,7 +168,7 @@ export function SelfStudyPage({ classId }: { classId?: string }) {
   const k = classes.data?.find((x) => x.classId === classId) ?? null;
   return (
     <div className="page">
-      <h1>Self-study tutor</h1>
+      <h1>AI tutor</h1>
       <p className="muted">Learn at your own pace. Pick a class to study from your teacher's notes, or ask about anything in General. It won't help with homework or tests that are still open.</p>
       <Tabs
         active={classId ?? 'general'}
@@ -208,7 +208,7 @@ export function GroupsTab({ classId, staff }: { classId: string; staff: boolean 
   const [picked, setPicked] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
   const a = useAction();
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   return (
     <div>
       {!staff && (
@@ -293,7 +293,7 @@ export function GroupPage({ groupId, meId, staff }: { groupId: string; meId: str
     // Newer browsers return a promise from scrollIntoView; an effect must not return it.
     end.current?.scrollIntoView({ block: 'nearest' });
   }, [data?.messages.length]);
-  if (!data) return <div className="page"><Err msg={error} /></div>;
+  if (!data) return <Loading page error={error} />;
   const send = (askFacilitator: boolean) =>
     a.run(async () => {
       const content = text.trim();
@@ -374,7 +374,7 @@ export function GroupPage({ groupId, meId, staff }: { groupId: string; meId: str
                 </button>
               </div>
             )}
-            <button className="link danger small" onClick={() => a.run(async () => (await api('POST', `/groups/${groupId}/leave`), go(`class/${data.classId}/groups`)))}>
+            <button className="link danger small" onClick={() => sure('Leave this study group? You won’t see its chat any more.', 'Leave group', () => a.run(async () => (await api('POST', `/groups/${groupId}/leave`), go(`class/${data.classId}/groups`))))}>
               Leave group
             </button>
           </aside>

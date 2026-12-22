@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { MessageThreadSummary, MessageThreadView } from '../../shared';
 import { ago, api, fmtDate, go, useEvents, useLoad } from '../api';
 import { QuietHoursCard, QuietNotice, useQuiet } from './TeacherTime';
-import { Badge, Empty, Err, Field, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, useAction } from '../ui';
 
 /** Inbox on the left, the open conversation on the right. `base` is the route prefix ('messages' or 'school/messages'). */
 export function MessagesPage({ threadId, me, admin = false }: { threadId?: string; me: { id: string; role?: string }; admin?: boolean }) {
@@ -11,11 +11,11 @@ export function MessagesPage({ threadId, me, admin = false }: { threadId?: strin
   const list = useLoad<MessageThreadSummary[]>(admin ? `/school/messages${q ? `?q=${encodeURIComponent(q)}` : ''}` : '/messages');
   useEvents((ev) => ev === 'message' && list.reload());
   const composing = threadId === 'new';
-  return (
-    <div className="messages-layout">
+  const inbox = (
+    <div className={threadId ? 'messages-layout open' : 'messages-layout'}>
       <div className="card thread-list">
         <div className="row between">
-          <h3 className="no-margin">{admin ? 'All school messages' : 'Messages'}</h3>
+          <h3 className="no-margin">{admin ? 'All school messages' : 'Conversations'}</h3>
           {!admin && (
             <button className="primary small" onClick={() => go('messages/new')}>
               New message
@@ -53,6 +53,9 @@ export function MessagesPage({ threadId, me, admin = false }: { threadId?: strin
         {!admin && (me.role === 'teacher' || me.role === 'admin') && <QuietHoursCard />}
       </div>
       <div className="thread-pane">
+        <a className="button small back-to-list" href={`#/${base}`}>
+          All messages
+        </a>
         {composing ? (
           <Compose onSent={(id) => (list.reload(), go(`messages/${id}`))} />
         ) : threadId ? (
@@ -63,6 +66,13 @@ export function MessagesPage({ threadId, me, admin = false }: { threadId?: strin
           </div>
         )}
       </div>
+    </div>
+  );
+  if (admin) return inbox;
+  return (
+    <div className="page messages-page">
+      <h1>Messages</h1>
+      {inbox}
     </div>
   );
 }
@@ -79,7 +89,7 @@ function Thread({ id, me, admin, onChange }: { id: string; me: { id: string }; a
     end.current?.scrollIntoView({ block: 'nearest' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const send = () =>
     a.run(async () => {
       await api('POST', `/messages/${id}`, { body: text, urgent });

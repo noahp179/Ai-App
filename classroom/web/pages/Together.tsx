@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import type { ClubDetail, ClubView, OfficeSlot, ProjectGroupView, ProjectSummary } from '../../shared';
 import { ago, api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Md, Tabs, useAction } from '../ui';
+import { Badge, Empty, Err, Loading, Md, Tabs, useAction, sure } from '../ui';
 import { AddFile } from './AiLearning';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -45,7 +45,7 @@ export function ProjectsTab({ classId, staff }: { classId: string; staff: boolea
             ))}
           </div>
           {staff && (
-            <button className="link small" onClick={() => confirm(`Delete “${p.title}” and every group’s work in it?`) && void a.run(async () => (await api('DELETE', `/projects/${p.id}`), reload()))}>
+            <button className="link small" onClick={() => sure(`Delete “${p.title}” and every group’s work in it?`, 'Delete project', () => a.run(async () => (await api('DELETE', `/projects/${p.id}`), reload())))}>
               Delete project
             </button>
           )}
@@ -133,7 +133,7 @@ export function ProjectPage({ groupId, meId, staff }: { groupId: string; meId: s
   const [due, setDue] = useState('');
   const [msg, setMsg] = useState('');
   const a = useAction();
-  if (!data) return <div className="page"><Err msg={error} /></div>;
+  if (!data) return <Loading page error={error} />;
   const act = (method: string, path: string, body?: unknown) => a.run(async () => setData(await api<ProjectGroupView>(method, path, body)));
   return (
     <div className="page wide-page">
@@ -182,7 +182,7 @@ export function ProjectPage({ groupId, meId, staff }: { groupId: string; meId: s
                         {COLS[i + 1]!.label} →
                       </button>
                     )}
-                    <button className="link small" aria-label={`Remove ${t.title}`} onClick={() => void act('DELETE', `/project-tasks/${t.id}`)}>
+                    <button className="link small" aria-label={`Remove ${t.title}`} onClick={() => sure('Remove this task from the project?', 'Remove task', () => act('DELETE', `/project-tasks/${t.id}`))}>
                       Remove
                     </button>
                   </div>
@@ -251,7 +251,7 @@ export function ProjectPage({ groupId, meId, staff }: { groupId: string; meId: s
                 <span className="muted small">
                   {f.addedBy}, {ago(f.at)}
                 </span>{' '}
-                <button className="link small" aria-label={`Remove ${f.name}`} onClick={() => void act('DELETE', `/project-files/${f.id}`)}>
+                <button className="link small" aria-label={`Remove ${f.name}`} onClick={() => sure('Remove this file from the project?', 'Remove file', () => act('DELETE', `/project-files/${f.id}`))}>
                   Remove
                 </button>
               </li>
@@ -509,7 +509,7 @@ function NewClub() {
       <label className="check">
         <input type="checkbox" checked={f.askFirst} onChange={(e) => setF({ ...f, askFirst: e.target.checked })} /> I approve each student who asks to join
       </label>
-      <button className="primary" disabled={a.busy || !f.name.trim()} onClick={() => void a.run(async () => go(`clubs/${(await api<{ id: string }>('POST', '/clubs', f)).id}`))}>
+      <button className="primary block-btn" disabled={a.busy || !f.name.trim()} onClick={() => void a.run(async () => go(`clubs/${(await api<{ id: string }>('POST', '/clubs', f)).id}`))}>
         Create
       </button>
       <Err msg={a.error} />
@@ -522,7 +522,7 @@ export function ClubPage({ id, staff }: { id: string; staff: boolean }) {
   const [post, setPost] = useState('');
   const [f, setF] = useState({ title: '', date: inDays(2), time: '15:30', place: '', weeks: 1 });
   const a = useAction();
-  if (!k) return <div className="page"><Err msg={error} /></div>;
+  if (!k) return <Loading page error={error} />;
   const act = (method: string, path: string, body?: unknown) => a.run(async () => setData(await api<ClubDetail>(method, `/clubs/${id}${path}`, body)));
   const asked = k.roster.filter((m) => m.status === 'asked');
   return (
@@ -583,7 +583,7 @@ export function ClubPage({ id, staff }: { id: string; staff: boolean }) {
                 </div>
               </div>
               {k.canEdit && (
-                <button className="link" aria-label={`Cancel ${e.title}`} onClick={() => void act('DELETE', `/events/${e.id}`)}>
+                <button className="link" aria-label={`Cancel ${e.title}`} onClick={() => sure('Cancel this meeting? Members are told.', 'Cancel meeting', () => act('DELETE', `/events/${e.id}`))}>
                   Cancel
                 </button>
               )}

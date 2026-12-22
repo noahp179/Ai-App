@@ -1,10 +1,13 @@
 import { AiPolicyPage, AnnouncementsBar, InterviewsParentPage, LanguagePicker, ParentFormsPage, PayPage } from './Community';
-import { GettingStartedCard, HelpMenu, OnboardingLayer, onboardingChanged } from './Onboarding';
+import { GettingStartedCard, OnboardingLayer, onboardingChanged } from './Onboarding';
 import { StudentPortfolioCard } from './Growth';
 import { useState } from 'react';
+import { Bell, BellRing, Bus, CalendarDays, CalendarX2, FileSignature, GraduationCap, House, MessageCircle, Newspaper, ShieldCheck, Ticket, Users, Vote } from 'lucide-react';
+import { AppFrame, type NavGroup } from '../Nav';
+import { AccountPage } from './Account';
 import type { ChildSummary, DigestView, Me } from '../../shared';
-import { api, getToken, greetName, setToken, useLoad, useRoute } from '../api';
-import { Badge, Empty, Err, Field, pct, tone, useAction } from '../ui';
+import { api, greetName, useLoad, useRoute } from '../api';
+import { Badge, Empty, Err, Field, Loading, pct, tone, useAction } from '../ui';
 import { ReportCardLinks, ReportCardPage } from './Marks';
 import { MessagesPage, useUnreadMessages } from './Messages';
 import { AbsencesPage, AlertsPage, LunchBusPage, NewsPage, ParentEventsPage } from './Family';
@@ -21,13 +24,6 @@ export function ParentShell({ me }: { me: Me }) {
   const notes = useNotifications();
   const unreadMsgs = useUnreadMessages();
   const [section, id, sub] = route;
-  const signOut = async () => {
-    await api('POST', `/logout?token=${encodeURIComponent(getToken() ?? '')}`).catch(() => {});
-    setToken(null);
-    // No hashchange: that would make open pages reload their data without a token.
-    history.replaceState(null, '', '#/');
-    location.reload();
-  };
   let page;
   if (section === 'notifications') page = <NotificationsPage parent />;
   else if (section === 'news') page = <NewsPage />;
@@ -37,97 +33,70 @@ export function ParentShell({ me }: { me: Me }) {
   else if (section === 'alerts') page = <AlertsPage />;
   else if (section === 'events') page = <ParentEventsPage />;
   else if (section === 'lunch-bus') page = <LunchBusPage key={id ?? ''} topupId={id} />;
-  else if (section === 'messages') page = <div className="page"><MessagesPage threadId={id} me={me} /></div>;
+  else if (section === 'messages') page = <MessagesPage threadId={id} me={me} />;
   else if (section === 'interviews') page = <InterviewsParentPage />;
   else if (section === 'forms') page = <ParentFormsPage />;
   else if (section === 'pay' && id) page = <PayPage paymentId={id} />;
   else if (section === 'ai-policy') page = <AiPolicyPage />;
   else if (section === 'report-card' && id && sub) page = <ReportCardPage termId={id} studentId={sub} />;
   else if (section === 'parent' && id && sub === 'digest') page = <DigestPage studentId={id} name={kids.data?.find((k) => k.id === id)?.name ?? ''} />;
-  else if (section === 'parent' && id) page = <ChildPage child={kids.data?.find((k) => k.id === id) ?? null} error={kids.error} />;
+  else if (section === 'parent' && id) page = <ChildPage child={kids.data?.find((k) => k.id === id) ?? null} error={kids.error ?? (kids.data ? 'That child isn’t linked to your account.' : null)} />;
+  else if (section === 'account') page = <AccountPage me={me} role="Parent" />;
   else page = <ParentHome me={me} kids={kids.data} error={kids.error} reload={kids.reload} />;
+  const at = (...names: string[]) => names.includes(section ?? '');
+  const groups: NavGroup[] = [
+    {
+      id: 'main',
+      items: [
+        { href: '#/', label: 'Home', icon: House, active: !section, tour: 'home' },
+        { href: '#/calendar', label: 'Family calendar', short: 'Calendar', icon: CalendarDays, active: at('calendar') },
+        { href: '#/messages', label: 'Messages', icon: MessageCircle, active: at('messages'), count: unreadMsgs, tour: 'messages' },
+        { href: '#/notifications', label: 'Notifications', short: 'Alerts', icon: Bell, active: at('notifications'), count: notes.data?.unread },
+        { href: '#/news', label: 'News', icon: Newspaper, active: at('news') },
+      ],
+    },
+    {
+      id: 'children',
+      label: 'Your children',
+      tour: 'children',
+      items: (kids.data ?? []).map((k) => ({ href: `#/parent/${k.id}`, label: k.name, icon: GraduationCap, active: at('parent') && id === k.id })),
+    },
+    {
+      id: 'do',
+      label: 'Things to do',
+      tour: 'forms',
+      items: [
+        { href: '#/absences', label: 'Report an absence', icon: CalendarX2, active: at('absences') },
+        { href: '#/forms', label: 'Forms and fees', icon: FileSignature, active: at('forms', 'pay') },
+        { href: '#/interviews', label: 'Book an interview', icon: Users, active: at('interviews') },
+        { href: '#/lunch-bus', label: 'Lunch and bus', icon: Bus, active: at('lunch-bus') },
+      ],
+    },
+    {
+      id: 'more',
+      label: 'More',
+      folded: true,
+      items: [
+        { href: '#/events', label: 'Events', icon: Ticket, active: at('events') },
+        { href: '#/surveys', label: 'Surveys', icon: Vote, active: at('surveys') },
+        { href: '#/alerts', label: 'What to tell me about', icon: BellRing, active: at('alerts') },
+        { href: '#/ai-policy', label: 'AI rules', icon: ShieldCheck, active: at('ai-policy') },
+      ],
+    },
+  ];
   return (
-    <div className="app">
+    <>
       <EmergencyBar />
-      <aside className="sidebar">
-        <a className="brand" href="#/">
-          <span className="logo">T</span> TeachAID
-        </a>
-        <div className="school">{me.schoolName}</div>
-        <nav>
-          <a href="#/" className={!section ? 'nav active' : 'nav'} data-tour="home">
-            Home
-          </a>
-          <a href="#/news" className={section === 'news' ? 'nav active' : 'nav'}>
-            News
-          </a>
-          <a href="#/calendar" className={section === 'calendar' ? 'nav active' : 'nav'}>
-            Family calendar
-          </a>
-          <a href="#/notifications" className={section === 'notifications' ? 'nav active' : 'nav'}>
-            Notifications
-            {!!notes.data?.unread && <span className="nav-count">{notes.data.unread > 99 ? '99+' : notes.data.unread}</span>}
-          </a>
-          <a href="#/messages" className={section === 'messages' ? 'nav active' : 'nav'} data-tour="messages">
-            Messages
-            {unreadMsgs > 0 && <span className="nav-count">{unreadMsgs}</span>}
-          </a>
-          <a href="#/absences" className={section === 'absences' ? 'nav active' : 'nav'}>
-            Report an absence
-          </a>
-          <a href="#/events" className={section === 'events' ? 'nav active' : 'nav'}>
-            Events
-          </a>
-          <a href="#/lunch-bus" className={section === 'lunch-bus' ? 'nav active' : 'nav'}>
-            Lunch and bus
-          </a>
-          <a href="#/alerts" className={section === 'alerts' ? 'nav active' : 'nav'}>
-            Alerts
-          </a>
-          <a href="#/surveys" className={section === 'surveys' ? 'nav active' : 'nav'}>
-            Surveys
-          </a>
-          <a href="#/interviews" className={section === 'interviews' ? 'nav active' : 'nav'}>
-            Interviews
-          </a>
-          <a href="#/forms" className={section === 'forms' || section === 'pay' ? 'nav active' : 'nav'} data-tour="forms">
-            Forms and fees
-          </a>
-          <a href="#/ai-policy" className={section === 'ai-policy' ? 'nav active' : 'nav'}>
-            AI rules
-          </a>
-          <div className="nav-head" data-tour="children">Your children</div>
-          {(kids.data ?? []).map((k) => (
-            <a key={k.id} href={`#/parent/${k.id}`} className={section === 'parent' && id === k.id && !sub ? 'nav active' : 'nav'}>
-              {k.name}
-            </a>
-          ))}
-          {(kids.data ?? []).map((k) => (
-            <a key={`d${k.id}`} href={`#/parent/${k.id}/digest`} className={section === 'parent' && id === k.id && sub === 'digest' ? 'nav active' : 'nav'}>
-              {k.name.split(' ')[0]}'s weekly summary
-            </a>
-          ))}
-        </nav>
-        <HelpMenu staff={false} />
-        <div className="me">
-          <div>
-            <strong>{me.name}</strong>
-            <div className="muted small">Parent</div>
-          </div>
-          <button className="link" onClick={signOut}>
-            Sign out
-          </button>
-        </div>
-      </aside>
-      <main className="main">{page}</main>
+      <AppFrame me={me} staff={false} role="Parent" groups={groups} pageKey={[section, section === 'messages' ? '' : id, sub].join('/')}>
+        {page}
+      </AppFrame>
       <NotificationToast items={notes.data?.items} />
       <OnboardingLayer me={me} />
-    </div>
+    </>
   );
 }
 
 function ParentHome({ me, kids, error, reload }: { me: Me; kids: ChildSummary[] | null; error: string | null; reload: () => void }) {
-  const settings = useLoad<{ digestEmail: boolean }>('/parent/settings');
   const [code, setCode] = useState('');
   const a = useAction();
   return (
@@ -166,17 +135,7 @@ function ParentHome({ me, kids, error, reload }: { me: Me; kids: ChildSummary[] 
         </div>
         <div className="card">
           <h3>Weekly summary</h3>
-          <p className="muted small">Every Friday afternoon you get a short summary of each child's week: grades, what's missing and what's due next week.</p>
-          {settings.data && (
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={settings.data.digestEmail}
-                onChange={(e) => void api('PUT', '/parent/settings', { digestEmail: e.target.checked }).then(settings.reload)}
-              />{' '}
-              Also email it to {me.email}
-            </label>
-          )}
+          <p className="muted small">Every Friday afternoon you get a short summary of each child’s week in your notifications: grades, what’s missing and what’s due next.</p>
         </div>
       </div>
     </div>
@@ -189,7 +148,9 @@ function ChildCard({ child }: { child: ChildSummary }) {
   return (
     <div className="card child-card">
       <div className="row between">
-        <h2 className="no-margin">{child.name}</h2>
+        <h2 className="no-margin">
+          <a href={`#/parent/${child.id}`}>{child.name}</a>
+        </h2>
         <div className="row">
           {child.level !== null && <Badge tone="info">Level {child.level}</Badge>}
           {child.streak > 1 && <Badge tone="good">{child.streak}-day streak</Badge>}
@@ -251,11 +212,18 @@ function ChildCard({ child }: { child: ChildSummary }) {
 }
 
 function ChildPage({ child, error }: { child: ChildSummary | null; error: string | null }) {
-  if (!child) return <div className="page"><Err msg={error} /></div>;
+  if (!child) return <Loading page error={error} />;
   return (
     <div className="page">
-      <h1>{child.name}</h1>
-      <p className="muted">Grades and work for each class. Comments are from the teacher.</p>
+      <div className="page-head">
+        <div>
+          <h1>{child.name}</h1>
+          <p className="muted">Grades and work for each class. Comments are from the teacher.</p>
+        </div>
+        <a className="button primary" href={`#/parent/${child.id}/digest`}>
+          This week’s summary
+        </a>
+      </div>
       <ReportCardLinks studentId={child.id} parent />
       {child.classes.map((k) => (
         <div key={k.id} className="card">
@@ -339,7 +307,7 @@ function DigestPage({ studentId, name }: { studentId: string; name: string }) {
         )}
       </div>
       <div className="row between">
-        <p className="muted no-margin">This is the summary that arrives every Friday afternoon, as it would look in your email.</p>
+        <p className="muted no-margin">This is the summary you get here every Friday afternoon.</p>
         <LanguagePicker onChange={() => setN((x) => x + 1)} />
       </div>
       {data?.translatedBy === 'built-in' && <p className="muted small">Translated automatically. Teacher comments stay as the teacher wrote them unless the school has an AI key.</p>}

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { Assignment, CalendarItem, ClassSummary, Me } from '../../shared';
 import { api, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Tabs, useAction } from '../ui';
+import { Badge, copyText, Empty, Err, Tabs, useAction } from '../ui';
 
 const COLORS = ['#3b5bdb', '#2f9e44', '#c2255c', '#e8590c', '#7048e8', '#0c8599', '#5c940d'];
 const TZ = () => new Date().getTimezoneOffset();
@@ -24,7 +24,7 @@ export function CalendarPage({ me }: { me: Me }) {
   const staff = me.role !== 'student' && !parent;
   // A parent's calendar is coloured and filtered by child, everyone else's by class.
   const classes = useLoad<ClassSummary[]>(parent ? '/parent/kids' : '/classes');
-  const [view, setView] = useState<'month' | 'agenda'>('month');
+  const [view, setView] = useState<'month' | 'agenda'>(() => (window.innerWidth < 760 ? 'agenda' : 'month'));
   const [cursor, setCursor] = useState(() => {
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1);
@@ -69,7 +69,7 @@ export function CalendarPage({ me }: { me: Me }) {
           <p className="muted">{parent ? 'Every child’s due dates, tests, events and interviews in one place.' : staff ? 'Due dates, scheduled posts and class events across your classes.' : 'Everything due across your classes, plus tests and events.'}</p>
         </div>
         <div className="row tight">
-          <select className="auto" value={only} onChange={(e) => setOnly(e.target.value)}>
+          <select className="auto" aria-label="Which class to show" value={only} onChange={(e) => setOnly(e.target.value)}>
             <option value="">{parent ? 'Everyone' : 'All classes'}</option>
             {(classes.data ?? []).map((k) => (
               <option key={k.id} value={k.id}>
@@ -365,7 +365,7 @@ function SyncCard() {
         <>
           <div className="row">
             <input readOnly value={url} onFocus={(e) => e.target.select()} />
-            <button onClick={() => void navigator.clipboard?.writeText(url).then(() => setCopied(true))}>{copied ? 'Copied' : 'Copy'}</button>
+            <button onClick={() => void copyText(url).then(setCopied)}>{copied ? 'Copied' : 'Copy'}</button>
           </div>
           <div className="row wrap sync-links">
             <a className="button" href={`https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`} target="_blank" rel="noreferrer">

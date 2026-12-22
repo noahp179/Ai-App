@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -29,6 +30,31 @@ export function Tabs({ tabs, active, onChange }: { tabs: { id: string; label: Re
   );
 }
 
+export interface TabGroup {
+  id: string;
+  label: string;
+  tabs: { id: string; label: string }[];
+}
+
+/** Tabs in two short rows for pages with many sections: pick an area, then a page inside it. */
+export function GroupedTabs({ groups, active, onChange }: { groups: TabGroup[]; active: string; onChange: (id: string) => void }) {
+  const group = groups.find((g) => g.tabs.some((t) => t.id === active)) ?? groups[0]!;
+  return (
+    <>
+      <Tabs tabs={groups} active={group.id} onChange={(id) => onChange(groups.find((g) => g.id === id)!.tabs[0]!.id)} />
+      {group.tabs.length > 1 && (
+        <div className="subtabs" role="tablist" aria-label={group.label}>
+          {group.tabs.map((t) => (
+            <button key={t.id} role="tab" aria-selected={t.id === active} className={t.id === active ? 'subtab active' : 'subtab'} onClick={() => onChange(t.id)}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function Badge({ tone = 'plain', children }: { tone?: 'plain' | 'good' | 'warn' | 'bad' | 'info'; children: ReactNode }) {
   return <span className={`badge ${tone}`}>{children}</span>;
 }
@@ -41,6 +67,100 @@ export function Err({ msg }: { msg: string | null | undefined }) {
   ) : null;
 }
 
+/** What a page or section shows until its data arrives: a quiet placeholder, or what went wrong and a way to retry. */
+export function Loading({ error, page }: { error?: string | null; page?: boolean }) {
+  const body = error ? (
+    <div className="load-error" role="alert">
+      <p>{error}</p>
+      <div className="row">
+        <button onClick={() => location.reload()}>Try again</button>
+        {page && (
+          <a className="button" href="#/">
+            Home
+          </a>
+        )}
+      </div>
+    </div>
+  ) : (
+    <div className="loading" role="status" aria-label="Loading">
+      <span />
+      <span />
+      <span />
+    </div>
+  );
+  return page ? <div className="page">{body}</div> : body;
+}
+
+interface Question {
+  text: string;
+  yes: string;
+  /** Left out when there is nothing to decide and the box only tells people something. */
+  run?: () => unknown;
+  more?: ReactNode;
+}
+let show: ((q: Question) => void) | null = null;
+
+/** Asks before something that is hard to take back. `yes` names the action, so the button says what it does. */
+export function sure(text: string, yes: string, run: () => unknown) {
+  if (show) show({ text, yes, run });
+  else run();
+}
+
+/** Shows something people must read before they carry on, such as a new password. */
+export function tell(text: string, more?: ReactNode) {
+  show?.({ text, yes: 'Done', more });
+}
+
+/** Shows the question `sure` asks. One of these sits at the top of the app. */
+export function SureDialog() {
+  const [q, setQ] = useState<Question | null>(null);
+  const first = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    show = setQ;
+    return () => {
+      show = null;
+    };
+  }, []);
+  useEffect(() => {
+    if (!q) return;
+    const before = document.activeElement as HTMLElement | null;
+    first.current?.focus();
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setQ(null);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('keydown', esc);
+      before?.focus?.();
+    };
+  }, [q]);
+  if (!q) return null;
+  return createPortal(
+    <div className="ob-backdrop sure" onClick={(e) => q.run && e.target === e.currentTarget && setQ(null)}>
+      <div className="ob-modal sure-box" role="alertdialog" aria-modal="true" aria-label={q.text}>
+        <p>{q.text}</p>
+        {q.more}
+        <div className="row">
+          {q.run && (
+            <button ref={first} onClick={() => setQ(null)}>
+              Go back
+            </button>
+          )}
+          <button
+            ref={q.run ? undefined : first}
+            className="primary"
+            onClick={() => {
+              setQ(null);
+              q.run?.();
+            }}
+          >
+            {q.yes}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <label className="field">
@@ -49,6 +169,33 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
       {hint ? <span className="hint">{hint}</span> : null}
     </label>
   );
+}
+
+/** A password box with a button to check what was typed. */
+export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const [shown, setShown] = useState(false);
+  return (
+    <span className="password">
+      <input {...props} type={shown ? 'text' : 'password'} />
+      <button type="button" className="link" aria-label={shown ? 'Hide password' : 'Show password'} onClick={() => setShown(!shown)}>
+        {shown ? 'Hide' : 'Show'}
+      </button>
+    </span>
+  );
+}
+
+/** Copies text, and shows it to copy by hand where the browser won't allow that. True if it was copied. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    tell(
+      'Your browser didn’t let TeachAID copy this. Select it and copy it yourself.',
+      <input readOnly aria-label="Text to copy" value={text} onFocus={(e) => e.target.select()} />,
+    );
+    return false;
+  }
 }
 
 /** Runs an async action with a busy flag and an error message. */

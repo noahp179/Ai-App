@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ClassSummary, CurriculumView } from '../../shared';
 import { api, fmtDate, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, useAction } from '../ui';
+import { Badge, Empty, Err, Field, useAction, sure } from '../ui';
 
 // ---------- grading assistant ----------
 interface Suggestion {
@@ -146,7 +146,7 @@ export function LibraryPage({ meId, isAdmin }: { meId: string; isAdmin: boolean 
                   Used {x.uses} time{x.uses === 1 ? '' : 's'}
                 </span>
                 {(x.authorId === meId || isAdmin) && (
-                  <button className="link danger small" onClick={() => a.run(async () => (await api('DELETE', `/library/${x.id}`), lib.reload()))}>
+                  <button className="link danger small" onClick={() => sure('Remove this from the shared library? Copies teachers already made stay.', 'Remove it', () => a.run(async () => (await api('DELETE', `/library/${x.id}`), lib.reload())))}>
                     Remove
                   </button>
                 )}

@@ -21,16 +21,23 @@ npm run classroom:demo     # builds, seeds a demo school, serves http://127.0.0.
 
 The demo school has one teacher with three full classes (Biology 10 and Math 10 with the same 24 students, Chemistry 11 with 18) and a simulated term: graded and ungraded work, missing and late work, auto-assigned review sets, and AI tutor chats from students who use AI well and badly. Logins (password `teachaid-demo`): teacher `teacher@demo.teachaid`; any student by first name, for example `ava@demo.teachaid`, `liam@demo.teachaid` or `maya@demo.teachaid`. The demo uses the built-in scripted tutor, so no AI key is needed.
 
-Without demo data: `npm run classroom`, then choose **New school** on the sign-in page.
+Without demo data: `npm run classroom`, then choose **I’m setting up a school** on the sign-in page.
 
 Options: `node dist/classroom/main.js --port 8080 --host 0.0.0.0 --db ./classroom.db` (or `PORT`, `HOST`, `TEACHAID_DB`). For UI work, run the server and `npm run classroom:web-dev` (hot reload on port 5174, proxying `/api`).
 
 ## How a school gets started
 
-1. An admin creates the school on the sign-in page (**New school**). They are also a teacher.
-2. Under **Settings and AI**, the admin picks the AI provider (Anthropic Claude, OpenAI, Gemini, an OpenAI-compatible server or Ollama) and pastes the school's key. Students never see it. **Test the AI** checks it.
+1. An admin creates the school on the sign-in page (**I’m setting up a school**). They are also a teacher.
+2. Under **Manage school**, then **Settings**, the admin picks the AI provider (Anthropic Claude, OpenAI, Gemini, an OpenAI-compatible server or Ollama) and pastes the school's key. Students never see it. **Test the AI** checks it.
 3. Other teachers sign up with the school code shown on that page.
 4. Each teacher creates classes. Students join with the class code and confirm they are 13 or older.
+
+## Finding your way around
+
+- Everyone gets the same frame (`web/Nav.tsx`): a menu on the left on a computer, and on a phone a bar along the bottom with the full menu behind **Menu**. Less-used pages sit in folded groups.
+- Class and school pages have two short rows of tabs (`GroupedTabs`): pick an area, then a page in it.
+- Anything hard to take back asks first (`sure` in `web/ui.tsx`), and a page that breaks says so without taking the menu down.
+- **My account** (your name in the menu) changes your password. TeachAID sends no email, so a forgotten password is reset by staff: teachers under **Students** for their own classes, school admins for anyone at the school.
 
 ## What is in the MVP
 
@@ -88,7 +95,7 @@ Each group lives in its own server module (`classroom/server/*.ts`, wired up thr
 
 ## Not done yet
 
-- Security hardening was deferred on purpose for the MVP: there is no rate limiting, password reset, email verification or SSO; school AI keys are stored unencrypted in the database. Fix these before real student data goes in.
+- Security hardening was deferred on purpose for the MVP: there is no rate limiting or email verification; school AI keys are stored unencrypted in the database. Fix these before real student data goes in.
 - Accessibility work (read-aloud, speech input) is planned for after the MVP.
 - One server process with SQLite. Fine for a pilot school; move to Postgres before many schools.
 - The answer-leak and cheating checks are pattern based. They catch the common ways students ask, but not every paraphrase; the prompt rules are the second line of defence.

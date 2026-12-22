@@ -1,9 +1,10 @@
+import { ResetPassword } from './Account';
 import { AiPolicyBuilder, PaymentSettings, SyncTab } from './Community';
 import { CounsellorSetting } from './Growth';
 import { useEffect, useState } from 'react';
 import type { AiUsageView, SchoolOverview } from '../../shared';
 import { api, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Tabs, pct, tone, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, pct, tone, useAction, GroupedTabs, type TabGroup } from '../ui';
 import { MarksSettings } from './Marks';
 import { SchoolAttendanceTab } from './Daily';
 import { SchoolLibraryTab } from './AiLearning';
@@ -23,36 +24,64 @@ interface School {
   teachers: { id: string; name: string; email: string; role: string }[];
 }
 
+const SCHOOL_TABS: TabGroup[] = [
+  { id: 'overview-area', label: 'Overview', tabs: [{ id: 'overview', label: 'Overview' }] },
+  {
+    id: 'safety',
+    label: 'Safety',
+    tabs: [
+      { id: 'attendance', label: 'Attendance' },
+      { id: 'emergency', label: 'Emergency alerts' },
+      { id: 'passes', label: 'Hall passes' },
+      { id: 'messages', label: 'Message log' },
+    ],
+  },
+  {
+    id: 'families-area',
+    label: 'Families',
+    tabs: [
+      { id: 'families', label: 'Parents and guardians' },
+      { id: 'lunch-bus', label: 'Cafeteria and buses' },
+      { id: 'volunteer', label: 'Volunteer hours' },
+      { id: 'surveys', label: 'Surveys' },
+    ],
+  },
+  {
+    id: 'staff-area',
+    label: 'Staff and timetable',
+    tabs: [
+      { id: 'timetable', label: 'Timetable' },
+      { id: 'training', label: 'Staff training' },
+    ],
+  },
+  {
+    id: 'ai-area',
+    label: 'AI',
+    tabs: [
+      { id: 'ai-policy', label: 'AI rules' },
+      { id: 'ai-usage', label: 'Use and budget' },
+      { id: 'quality', label: 'Tutor quality' },
+      { id: 'ai-library', label: 'School documents' },
+    ],
+  },
+  {
+    id: 'setup',
+    label: 'Settings',
+    tabs: [
+      { id: 'settings', label: 'School settings' },
+      { id: 'sync', label: 'Class lists' },
+      { id: 'sign-in', label: 'Sign-in' },
+    ],
+  },
+];
+
 export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; tab: string; extra?: string; meId: string }) {
-  if (!isAdmin) return <SettingsPage />;
-  const t = ['overview', 'emergency', 'timetable', 'surveys', 'training', 'attendance', 'families', 'lunch-bus', 'passes', 'volunteer', 'messages', 'ai-usage', 'ai-policy', 'ai-library', 'quality', 'sync', 'sign-in', 'settings'].includes(tab) ? tab : 'overview';
+  if (!isAdmin) return <SettingsPage meId={meId} />;
+  const t = SCHOOL_TABS.some((g) => g.tabs.some((x) => x.id === tab)) ? tab : 'overview';
   return (
     <div className="page">
       <h1>School</h1>
-      <Tabs
-        active={t}
-        onChange={(x) => go(`school/${x}`)}
-        tabs={[
-          { id: 'overview', label: 'Overview' },
-          { id: 'emergency', label: 'Emergency' },
-          { id: 'attendance', label: 'Attendance' },
-          { id: 'timetable', label: 'Timetable' },
-          { id: 'surveys', label: 'Surveys' },
-          { id: 'training', label: 'Staff training' },
-          { id: 'families', label: 'Families' },
-          { id: 'lunch-bus', label: 'Cafeteria and buses' },
-          { id: 'passes', label: 'Hall passes' },
-          { id: 'volunteer', label: 'Volunteer hours' },
-          { id: 'messages', label: 'Message log' },
-          { id: 'ai-usage', label: 'AI usage and budget' },
-          { id: 'ai-policy', label: 'AI policy' },
-          { id: 'ai-library', label: 'AI library' },
-          { id: 'quality', label: 'Tutor quality' },
-          { id: 'sync', label: 'Class list sync' },
-          { id: 'sign-in', label: 'Sign-in' },
-          { id: 'settings', label: 'Settings and AI' },
-        ]}
-      />
+      <GroupedTabs active={t} onChange={(x) => go(`school/${x}`)} groups={SCHOOL_TABS} />
       {t === 'overview' && <OverviewTab />}
       {t === 'attendance' && <SchoolAttendanceTab />}
       {t === 'emergency' && <EmergencyTab />}
@@ -72,7 +101,7 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
       {t === 'sign-in' && <SignInTab />}
       {t === 'settings' && (
         <>
-          <SettingsPage embedded />
+          <SettingsPage embedded meId={meId} />
           <MarksSettings />
           <CounsellorSetting />
           <PaymentSettings />
@@ -93,7 +122,7 @@ const shortDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(un
 
 function OverviewTab() {
   const { data, error } = useLoad<SchoolOverview>('/school/overview');
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const t = data.totals;
   const peak = Math.max(1, ...data.ai.days.map((d) => d.messages));
   return (
@@ -238,7 +267,7 @@ function OverviewTab() {
 
 const FEATURE_LABEL: Record<string, string> = {
   tutor: 'Assignment tutor',
-  'self-study': 'Self-study tutor',
+  'self-study': 'AI tutor outside assignments',
   'answer review': 'Answer review',
   grading: 'Grading assistant',
   'co-pilot': 'Assignment co-pilot',
@@ -259,7 +288,7 @@ function AiUsageTab() {
         priceOut: data.priceOut === null ? '' : String(data.priceOut),
       });
   }, [data]);
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   const used = data.budgetCents ? Math.min(100, (data.spentCents / data.budgetCents) * 100) : 0;
   const peak = Math.max(1, ...data.byDay.map((d) => d.cents));
   const monthName = new Date(`${data.month}-15T12:00:00Z`).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -384,7 +413,7 @@ function SignInTab() {
   useEffect(() => {
     if (data) setF({ google: data.google, microsoft: data.microsoft, domain: data.domain });
   }, [data]);
-  if (!data) return <Err msg={error} />;
+  if (!data) return <Loading error={error} />;
   return (
     <div className="card narrow">
       <h3>Sign in with school accounts</h3>
@@ -422,7 +451,7 @@ function SignInTab() {
   );
 }
 
-function SettingsPage({ embedded }: { embedded?: boolean }) {
+function SettingsPage({ embedded, meId }: { embedded?: boolean; meId: string }) {
   const { data, error, reload } = useLoad<School>('/school');
   const [ai, setAi] = useState({ provider: 'demo', model: '', baseUrl: '', key: '' });
   const [name, setName] = useState('');
@@ -461,7 +490,7 @@ function SettingsPage({ embedded }: { embedded?: boolean }) {
         <ul className="plain">
           {data.teachers.map((t) => (
             <li key={t.id}>
-              {t.name} <span className="muted">· {t.email} · {t.role}</span>
+              {t.name} <span className="muted">· {t.email} · {t.role === 'admin' ? 'school admin' : 'teacher'}</span> {data.isAdmin && t.id !== meId && <ResetPassword id={t.id} name={t.name} />}
             </li>
           ))}
         </ul>
