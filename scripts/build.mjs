@@ -50,6 +50,18 @@ export const targets = {
       target: 'node22',
       minify: false,
     }),
+  classroom: () =>
+    esbuild({
+      ...common,
+      entryPoints: [resolve(root, 'classroom/server/main.ts')],
+      outfile: resolve(root, 'dist/classroom/main.js'),
+      target: 'node22',
+      minify: false,
+    }),
+  'classroom-web': async () => {
+    const { build } = await import('vite');
+    await build({ configFile: resolve(root, 'vite.classroom.config.ts'), mode: dev ? 'development' : 'production', logLevel: 'warn' });
+  },
   renderer: async () => {
     const { build } = await import('vite');
     await build({ configFile: resolve(root, 'vite.config.ts'), mode: dev ? 'development' : 'production', logLevel: 'warn' });

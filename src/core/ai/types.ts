@@ -9,6 +9,8 @@ export interface ChatTurn {
   payloadKind?: ProviderKind | null;
   /** The model that produced this assistant turn. */
   model?: string | null;
+  /** Images on a user turn, as data URLs (PNG or JPEG). Sent to providers that accept images; others get the text only. */
+  images?: string[];
 }
 
 export interface ChatRequest {

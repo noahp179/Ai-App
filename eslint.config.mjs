@@ -18,7 +18,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/renderer/**/*.{ts,tsx}', 'extension/**/*.js'],
+    files: ['src/renderer/**/*.{ts,tsx}', 'classroom/web/**/*.{ts,tsx}', 'extension/**/*.js'],
     languageOptions: { globals: { ...globals.browser } },
     plugins: { 'react-hooks': reactHooks },
     rules: {

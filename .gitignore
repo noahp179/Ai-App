@@ -11,3 +11,6 @@ playwright-report/
 .DS_Store
 *.log
 .flowcompanion-dev/
+
+# TeachAID classroom databases
+classroom.db*

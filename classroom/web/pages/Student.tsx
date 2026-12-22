@@ -1,0 +1,426 @@
+import { ChallengesCard } from './Growth';
+import { useEffect, useRef, useState } from 'react';
+import { AI_MODE_LABELS, thinkingKey, type GradeView, type StudentAssignment, type WorkPhoto } from '../../shared';
+import { api, fmtDate, go, useEvents, useLoad } from '../api';
+import { Badge, Empty, Err, Md, Tabs, pct, tone, useAction } from '../ui';
+import { TutorPanel } from './Chat';
+import { StudentMap } from './Learning';
+import { Stream } from './Stream';
+import { insertAt, MathKeys, PhotoWork } from './StudyTools';
+import { EssayCoach } from './Tutoring';
+import { MathPreview, OralCheckCard, StudentToolsCard } from './Tools';
+import { GroupsTab } from './Study';
+
+interface WorkItem {
+  id: string;
+  title: string;
+  kind: string;
+  dueAt: string | null;
+  aiMode: keyof typeof AI_MODE_LABELS;
+  state: 'not_started' | 'started' | 'submitted';
+  finalPercent: number | null;
+}
+
+export function StudentClassPage({ classId, tab }: { classId: string; tab: string }) {
+  const k = useLoad<{ name: string; subject: string; teacherName: string }>(`/classes/${classId}`);
+  const work = useLoad<WorkItem[]>(`/classes/${classId}/assignments`);
+  useEvents((ev) => (ev === 'assigned' || ev === 'graded' || ev === 'reopened') && work.reload());
+  return (
+    <div className="page">
+      <h1>{k.data?.name}</h1>
+      <div className="muted">
+        {k.data?.subject} · {k.data?.teacherName}
+      </div>
+      <Tabs
+        active={tab}
+        onChange={(t) => go(`class/${classId}/${t}`)}
+        tabs={[
+          { id: 'work', label: 'My work' },
+          { id: 'skills', label: 'My skills' },
+          { id: 'groups', label: 'Study groups' },
+          { id: 'stream', label: 'Stream' },
+        ]}
+      />
+      {tab === 'stream' ? (
+        <Stream classId={classId} canPost={false} />
+      ) : tab === 'skills' ? (
+        <StudentMap classId={classId} />
+      ) : tab === 'groups' ? (
+        <GroupsTab classId={classId} staff={false} />
+      ) : (
+        <div>
+          <ChallengesCard classId={classId} staff={false} />
+          <Err msg={work.error} />
+          {work.data && work.data.length === 0 && <Empty>No work assigned yet.</Empty>}
+          {(work.data ?? []).map((w) => (
+            <a key={w.id} className="card work-item row between" href={`#/assignment/${w.id}`}>
+              <div>
+                <strong>{w.title}</strong>
+                <div className="muted small">
+                  <span className="cap">{w.kind}</span> · AI: {AI_MODE_LABELS[w.aiMode]} {w.dueAt ? `· due ${fmtDate(w.dueAt)}` : ''}
+                </div>
+              </div>
+              {w.state === 'submitted' ? (
+                w.finalPercent !== null ? <Badge tone={tone(w.finalPercent)}>{pct(w.finalPercent)}</Badge> : <Badge tone="info">Turned in</Badge>
+              ) : w.state === 'started' ? (
+                <Badge tone="warn">In progress</Badge>
+              ) : w.dueAt && Date.parse(w.dueAt) < Date.now() ? (
+                <Badge tone="bad">Missing</Badge>
+              ) : (
+                <Badge>To do</Badge>
+              )}
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Full-screen test mode. Leaving the page, the window or full screen is sent to the teacher, and a
+ * cover asks the student to come back. It records; it can't stop a determined student, and says so to no one.
+ */
+function useLockdown(on: boolean, assignmentId: string) {
+  const [away, setAway] = useState(false);
+  const [outOfFull, setOutOfFull] = useState(false);
+  const [count, setCount] = useState(0);
+  const since = useRef<number | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    const send = (kind: string, awayMs = 0) => void api('POST', `/assignments/${assignmentId}/focus`, { kind, awayMs }).catch(() => {});
+    const leave = () => {
+      if (since.current !== null) return;
+      since.current = Date.now();
+      setAway(true);
+      setCount((n) => n + 1);
+      send('left');
+    };
+    const back = () => {
+      if (since.current === null) return;
+      send('returned', Date.now() - since.current);
+      since.current = null;
+      setAway(false);
+    };
+    const vis = () => (document.hidden ? leave() : back());
+    const fs = () => {
+      const out = !document.fullscreenElement;
+      setOutOfFull(out);
+      if (out) {
+        setCount((n) => n + 1);
+        send('exit_fullscreen');
+      }
+    };
+    document.addEventListener('visibilitychange', vis);
+    window.addEventListener('blur', leave);
+    window.addEventListener('focus', back);
+    document.addEventListener('fullscreenchange', fs);
+    return () => {
+      document.removeEventListener('visibilitychange', vis);
+      window.removeEventListener('blur', leave);
+      window.removeEventListener('focus', back);
+      document.removeEventListener('fullscreenchange', fs);
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    };
+  }, [on, assignmentId]);
+  const enter = () => document.documentElement.requestFullscreen?.().catch(() => {});
+  return { away, outOfFull, count, enter };
+}
+
+export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }) {
+  const { data, error, reload } = useLoad<StudentAssignment>(`/assignments/${assignmentId}`);
+  useEvents((ev, d) => d.assignmentId === assignmentId && (ev === 'graded' || ev === 'reopened') && reload());
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [reflection, setReflection] = useState('');
+  // Writing activity per question, so the teacher can see what was typed and what was pasted (and from where).
+  const activity = useRef<Record<string, { typed: number; pastes: { chars: number; text: string; at: string }[]; ms: number; last?: number }>>({});
+  const act = (qid: string) => (activity.current[qid] ??= { typed: 0, pastes: [], ms: 0 });
+  const activityOut = () => Object.fromEntries(Object.entries(activity.current).map(([k, { last: _l, ...v }]) => [k, v]));
+  const dirty = useRef(false);
+  const [saved, setSaved] = useState<string>('');
+  const [confirming, setConfirming] = useState(false);
+  const [nowMs, setNowMs] = useState(Date.now());
+  const a = useAction();
+  const answersRef = useRef(answers);
+  answersRef.current = answers;
+  const [photos, setPhotos] = useState<WorkPhoto[]>([]);
+  // The answer box the student was last in, so the math keys type into it.
+  const [focus, setFocus] = useState<{ key: string; qid: string } | null>(null);
+  const focusEl = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const track = (key: string, qid: string) => ({
+    onFocus: (e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      focusEl.current = e.currentTarget;
+      setFocus({ key, qid });
+    },
+  });
+
+  useEffect(() => {
+    setPhotos(data?.photos ?? []);
+  }, [data?.photos]);
+  useEffect(() => {
+    if (data?.submission) {
+      setAnswers(data.submission.answers);
+      setReflection(data.submission.reflection);
+      if (data.submission.activity) activity.current = { ...data.submission.activity, ...activity.current };
+    }
+  }, [data?.submission?.startedAt, data?.submission?.submittedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const started = !!data?.submission;
+  const submitted = !!data?.submission?.submittedAt;
+  // Autosave every few seconds while working.
+  useEffect(() => {
+    if (!started || submitted) return;
+    const t = setInterval(() => {
+      if (!dirty.current) return;
+      dirty.current = false;
+      api('PUT', `/assignments/${assignmentId}/draft`, { answers: answersRef.current, reflection, activity: activityOut() })
+        .then(() => setSaved(`Saved ${new Date().toLocaleTimeString()}`))
+        .catch(() => (dirty.current = true));
+    }, 4000);
+    return () => clearInterval(t);
+  }, [started, submitted, assignmentId, reflection]);
+  useEffect(() => {
+    if (!data?.timeLimitMin || !started || submitted) return;
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [data?.timeLimitMin, started, submitted]);
+
+  if (!data) return <div className="page"><Err msg={error} /></div>;
+  const deadline = data.timeLimitMin && data.submission ? Date.parse(data.submission.startedAt) + data.timeLimitMin * 60_000 : null;
+  const left = deadline ? Math.max(0, deadline - nowMs) : null;
+  const edit = (id: string, v: string) => {
+    dirty.current = true;
+    setAnswers({ ...answers, [id]: v });
+  };
+  const typeSymbol = (sym: string) => {
+    const el = focusEl.current;
+    if (!el || !focus) return;
+    const { value, cursor } = insertAt(el, sym);
+    edit(focus.key, value);
+    act(focus.key).typed += 1;
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(cursor, cursor);
+    });
+  };
+  const onPaste = (qid: string) => (e: React.ClipboardEvent) => {
+    const text = e.clipboardData.getData('text');
+    act(qid).pastes.push({ chars: text.length, text: text.slice(0, 400), at: new Date().toISOString() });
+  };
+  const onKey = (qid: string) => (e: React.KeyboardEvent) => {
+    const x = act(qid);
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) x.typed += 1;
+    const t = Date.now();
+    if (x.last && t - x.last < 60_000) x.ms += t - x.last;
+    x.last = t;
+  };
+  const submit = () =>
+    a.run(async () => {
+      await api('POST', `/assignments/${assignmentId}/submit`, { answers, reflection, activity: activityOut() });
+      setConfirming(false);
+      reload();
+    });
+  const graded = submitted && !!data.grade && (!data.grade.needsReview || data.grade.status === 'reviewed');
+  const released = graded && (!data.reviewOpensAt || Date.parse(data.reviewOpensAt) <= Date.now());
+  const showTutor = (data.aiMode !== 'off' && started) || graded;
+  const locked = data.lockdown && started && !submitted;
+  const hasEq = (data.tools ?? []).includes('equation');
+
+  return (
+    <div className={showTutor ? 'page work-layout' : 'page'}>
+      {locked && <LockdownCover assignmentId={assignmentId} />}
+      <div className="work-main">
+        <h1>{data.title}</h1>
+        <div className="muted">
+          <span className="cap">{data.kind}</span> {data.dueAt ? `· due ${fmtDate(data.dueAt)}` : ''} · AI: {AI_MODE_LABELS[data.aiMode]}
+          {data.timeLimitMin ? ` · ${data.timeLimitMin} minute limit` : ''}
+          {data.extraTimePct ? ` (includes your ${data.extraTimePct}% extra time)` : ''}
+          {data.lockdown ? ' · full-screen mode' : ''}
+        </div>
+        {data.instructions && <Md text={data.instructions} />}
+        {data.materials && (
+          <details className="card">
+            <summary>Class notes for this assignment</summary>
+            <Md text={data.materials} />
+          </details>
+        )}
+        {!started ? (
+          <div className="card">
+            <p>{data.timeLimitMin ? `The ${data.timeLimitMin} minute timer starts when you click Start.` : 'Your answers save automatically as you work.'}</p>
+            {data.lockdown && <p className="notice">This opens full screen. If you switch tabs, leave the window or exit full screen, your teacher sees when and for how long.</p>}
+            <button
+              className="primary"
+              onClick={() => {
+                if (data.lockdown) void document.documentElement.requestFullscreen?.().catch(() => {});
+                void a.run(async () => (await api('POST', `/assignments/${assignmentId}/start`), reload()));
+              }}
+            >
+              Start
+            </button>
+            <Err msg={a.error} />
+          </div>
+        ) : (
+          <>
+            {left !== null && !submitted && <div className={left < 120_000 ? 'alert bad' : 'alert'}>Time left: {Math.floor(left / 60000)}:{String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}</div>}
+            {submitted && data.oralCheck && <OralCheckCard assignmentId={assignmentId} />}
+            {submitted && <GradeCard grade={data.grade} questions={data.questions} />}
+            {data.questions.map((q, i) => {
+              const result = data.grade?.workDetail.find((r) => r.questionId === q.id);
+              return (
+                <div key={q.id} className="card question">
+                  <div className="row between">
+                    <strong>Question {i + 1}</strong>
+                    <span className="muted small">{result && data.grade && (!data.grade.needsReview || data.grade.status === 'reviewed') ? `${result.earned} / ${result.max}` : `${q.points} pts`}</span>
+                  </div>
+                  <Md text={q.prompt} />
+                  {q.type === 'mc' ? (
+                    <div className="choices">
+                      {(q.choices ?? []).map((c) => (
+                        <label key={c} className="check">
+                          <input type="radio" name={q.id} disabled={submitted} checked={answers[q.id] === c} onChange={() => edit(q.id, c)} /> {c}
+                        </label>
+                      ))}
+                    </div>
+                  ) : q.type === 'long' ? (
+                    <>
+                      <textarea rows={6} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste(q.id)} onKeyDown={onKey(q.id)} onChange={(e) => edit(q.id, e.target.value)} />
+                      {!submitted && data.aiMode !== 'off' && <EssayCoach assignmentId={assignmentId} questionId={q.id} text={answers[q.id] ?? ''} disabled={!started} />}
+                    </>
+                  ) : (
+                    <input inputMode={q.type === 'numeric' ? 'decimal' : 'text'} disabled={submitted} value={answers[q.id] ?? ''} onPaste={onPaste(q.id)} onKeyDown={onKey(q.id)} onChange={(e) => edit(q.id, e.target.value)} {...track(q.id, q.id)} />
+                  )}
+                  {data.showThinking && q.type !== 'long' && (
+                    <div className="thinking">
+                      <label className="field-label" htmlFor={`think-${q.id}`}>
+                        Show your thinking
+                      </label>
+                      <textarea
+                        id={`think-${q.id}`}
+                        rows={3}
+                        disabled={submitted}
+                        placeholder="Write your steps: what you did first, and why."
+                        value={answers[thinkingKey(q.id)] ?? ''}
+                        onPaste={onPaste(thinkingKey(q.id))}
+                        onKeyDown={onKey(thinkingKey(q.id))}
+                        onChange={(e) => edit(thinkingKey(q.id), e.target.value)}
+                        {...track(thinkingKey(q.id), q.id)}
+                      />
+                    </div>
+                  )}
+                  {!submitted && hasEq && q.type !== 'mc' && q.type !== 'long' && <MathPreview text={answers[q.id] ?? ''} />}
+                  {!submitted && hasEq && focus?.qid === q.id && q.type !== 'mc' && <MathKeys onKey={typeSymbol} />}
+                  {q.type !== 'mc' && <PhotoWork assignmentId={assignmentId} questionId={q.id} photos={photos} editable={!submitted} onChange={setPhotos} />}
+                  {result && submitted && <div className="muted small">{result.note}</div>}
+                </div>
+              );
+            })}
+            {!submitted && <StudentToolsCard tools={data.tools} tutorOn={showTutor && !released && !graded} />}
+            {data.aiMode !== 'off' && (
+              <div className="card">
+                <strong>Reflection</strong>
+                <p className="muted small">In a sentence or two: how did the AI tutor help you, and what did you figure out yourself? This counts toward your AI-use score.</p>
+                <textarea rows={3} disabled={submitted} value={reflection} onChange={(e) => ((dirty.current = true), setReflection(e.target.value))} />
+              </div>
+            )}
+            {!submitted && (
+              <div className="row">
+                {confirming ? (
+                  <>
+                    <span>Submit now? You can't change answers after.</span>
+                    <button className="primary" disabled={a.busy} onClick={submit}>
+                      Yes, submit
+                    </button>
+                    <button onClick={() => setConfirming(false)}>Not yet</button>
+                  </>
+                ) : (
+                  <button className="primary" onClick={() => setConfirming(true)}>
+                    Submit
+                  </button>
+                )}
+                <span className="muted small">{saved}</span>
+              </div>
+            )}
+            <Err msg={a.error} />
+          </>
+        )}
+      </div>
+      {showTutor && (
+        <div className="work-side">
+          {released ? (
+            <TutorPanel key="review" assignmentId={assignmentId} review />
+          ) : graded ? (
+            <div className="card">
+              <strong>Answer review</strong>
+              <p className="muted small">Your work is graded. The tutor can walk you through every answer after {fmtDate(data.reviewOpensAt)}, once everyone in the class has handed in.</p>
+            </div>
+          ) : (
+            <TutorPanel key="work" assignmentId={assignmentId} getDraft={() => answersRef.current} closed={submitted} />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function GradeCard({ grade, questions }: { grade: GradeView | null; questions: { id: string }[] }) {
+  if (!grade) return <div className="card">Turned in. Your grade will appear here.</div>;
+  if (grade.needsReview && grade.status !== 'reviewed') return <div className="card">Turned in. Some answers need your teacher to grade them, so your grade will appear soon.</div>;
+  void questions;
+  return (
+    <div className="card grade-card">
+      <div className="row between">
+        <div>
+          <div className="muted small">Final grade</div>
+          <div className="big-num">{pct(grade.finalPercent)}</div>
+        </div>
+        <div>
+          <div className="muted small">Work</div>
+          <div className="mid-num">
+            {grade.workScore} / {grade.workMax}
+          </div>
+        </div>
+        <div>
+          <div className="muted small">AI use</div>
+          <div className="mid-num">{grade.aiScore === null ? 'No AI used' : `${Math.round(grade.aiScore)} / 100`}</div>
+        </div>
+      </div>
+      {grade.aiDetail.length > 0 && (
+        <div className="criteria">
+          {grade.aiDetail.map((c) => (
+            <div key={c.key} className="criterion">
+              <div className="row between">
+                <span>{c.label}</span>
+                <span className="muted small">{Math.round(c.score * 100)}%</span>
+              </div>
+              <div className="bar">
+                <span style={{ width: `${c.score * 100}%` }} />
+              </div>
+              <div className="muted small">{c.note}</div>
+            </div>
+          ))}
+        </div>
+      )}
+      {grade.teacherComment && (
+        <div className="notice">
+          <strong>Teacher:</strong> {grade.teacherComment}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LockdownCover({ assignmentId }: { assignmentId: string }) {
+  const lock = useLockdown(true, assignmentId);
+  if (!lock.away && !lock.outOfFull) return lock.count ? <div className="lock-count">Left the test {lock.count} time{lock.count === 1 ? '' : 's'}</div> : null;
+  return (
+    <div className="lock-cover" role="alertdialog" aria-label="You left the test">
+      <div className="card">
+        <h2>You left the test</h2>
+        <p>Your teacher can see each time you leave and for how long. Come back to keep working; your answers are saved.</p>
+        <button className="primary" onClick={() => void lock.enter()}>
+          Return to the test
+        </button>
+      </div>
+    </div>
+  );
+}

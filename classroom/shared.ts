@@ -1,0 +1,664 @@
+// Types shared by the classroom server and web app.
+
+export type Role = 'admin' | 'teacher' | 'student' | 'parent';
+export type AssignmentKind = 'homework' | 'practice' | 'test';
+export type AiMode = 'off' | 'hints' | 'tutor' | 'open';
+export type QuestionType = 'mc' | 'numeric' | 'short' | 'long';
+
+export interface Question {
+  id: string;
+  type: QuestionType;
+  prompt: string;
+  /** Multiple choice options. */
+  choices?: string[];
+  /** Correct answer: the choice text for mc, a number for numeric, key words or a model answer for short/long. */
+  answer: string;
+  points: number;
+  /** Optional worked explanation. The tutor only uses it once the student's work is graded. */
+  explanation?: string;
+  /** Curriculum expectation codes this question assesses, e.g. ["B1.2"]. They feed the learning map and class insights. */
+  skills?: string[];
+  /** Mark category (e.g. "K" for knowledge) this question counts toward in term marks. */
+  category?: string;
+  /** Rubric used to grade this question by levels. */
+  rubricId?: string;
+  /**
+   * Different numbers for each student: {name} in the prompt, choices, answer and explanation is
+   * replaced by a number picked between min and max. A numeric answer can be a formula, e.g. "{d}/{t}".
+   */
+  vars?: Record<string, { min: number; max: number; step?: number }>;
+  /** Set on a student's copy: the bank this question was drawn from. */
+  fromBank?: string;
+}
+
+/** A reusable set of questions that tests can draw from at random. */
+export interface QuestionBank {
+  id: string;
+  title: string;
+  subject: string;
+  ownerName: string;
+  mine: boolean;
+  questions: Question[];
+  updatedAt: string;
+}
+
+/** Per-student supports, set once and applied to every assignment automatically. */
+export interface Accommodation {
+  /** '' means every class. */
+  classId: string;
+  extraTimePct: number;
+  extraDays: number;
+  /** Multiple choice shows one fewer wrong option. */
+  fewerChoices: boolean;
+  /** The tutor gets double the message limit. */
+  tutorExtra: boolean;
+  notes: string;
+}
+
+export interface FocusSummary {
+  left: number;
+  exitedFullscreen: number;
+  awayMs: number;
+  events: { kind: 'left' | 'exit_fullscreen' | 'returned'; at: string; awayMs: number }[];
+}
+
+export type GradeScale = 'percent' | 'letter' | 'levels';
+
+export interface MarkCategory {
+  id: string;
+  name: string;
+  /** Share of the term mark, out of the class's total weight. */
+  weight: number;
+}
+
+export interface Rubric {
+  id: string;
+  title: string;
+  /** Each criterion has four level descriptors: index 0 = level 1 … index 3 = level 4. */
+  criteria: { id: string; name: string; levels: string[] }[];
+  ownerName: string;
+  mine: boolean;
+}
+
+export interface Term {
+  id: string;
+  name: string;
+  startsOn: string;
+  endsOn: string;
+}
+
+export interface ClassMarks {
+  term: Term | null;
+  terms: Term[];
+  scale: GradeScale;
+  categories: MarkCategory[];
+  released: string | null;
+  students: {
+    id: string;
+    name: string;
+    calculated: number | null;
+    override: number | null;
+    note: string;
+    percent: number | null;
+    display: string;
+    byCategory: { id: string; name: string; weight: number; percent: number | null }[];
+    aiAverage: number | null;
+    graded: number;
+    missing: number;
+  }[];
+}
+
+export interface ReportCard {
+  school: string;
+  student: { id: string; name: string };
+  term: Term;
+  scale: GradeScale;
+  issuedOn: string;
+  classes: {
+    id: string;
+    name: string;
+    teacherName: string;
+    mark: string;
+    percent: number | null;
+    byCategory: { name: string; mark: string }[];
+    aiSkill: string;
+    completed: number;
+    missing: number;
+    late: number;
+    absences: number;
+    lateArrivals: number;
+  }[];
+}
+
+export interface AiPolicy {
+  mode: AiMode;
+  maxMessages: number;
+  blockedTopics: string[];
+  materials: string;
+  instructions: string;
+  title: string;
+  /** The class's tutor style and the teacher's rules, read live from the class. */
+  style?: 'encouraging' | 'strict' | 'coach';
+  rules?: string[];
+}
+
+export interface Me {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  schoolId: string;
+  schoolName: string;
+  /** True for the staff member the school chose to read student check-ins. */
+  isCounsellor?: boolean;
+  /** Can open the district dashboard. */
+  isDistrict?: boolean;
+}
+
+export interface ClassSummary {
+  id: string;
+  name: string;
+  subject: string;
+  joinCode: string;
+  teacherName: string;
+  studentCount: number;
+  /** For staff: whether they own the class, co-teach it, or are covering it as a substitute. */
+  myRole?: 'owner' | 'co' | 'sub';
+}
+
+export interface TodayPeriod {
+  classId: string;
+  className: string;
+  starts: string;
+  ends: string;
+  room: string;
+  role: 'owner' | 'co' | 'sub' | 'student';
+  lesson: { id: string; title: string; plan: string; files: { id: string; name: string; url: string }[] } | null;
+  due: { id: string; title: string; kind: string }[];
+  absent: string[];
+  attendanceTaken: boolean;
+}
+
+export interface MessageThreadSummary {
+  id: string;
+  subject: string;
+  with: string[];
+  lastAt: string;
+  lastText: string;
+  lastAuthor: string;
+  unread: number;
+}
+
+export interface MessageThreadView {
+  id: string;
+  subject: string;
+  members: { id: string; name: string; role: string }[];
+  messages: { id: string; authorId: string; authorName: string; body: string; createdAt: string }[];
+  readOnly: boolean;
+}
+
+export interface Assignment {
+  id: string;
+  classId: string;
+  title: string;
+  kind: AssignmentKind;
+  instructions: string;
+  materials: string;
+  questions: Question[];
+  aiMode: AiMode;
+  aiMaxMessages: number;
+  aiBlockedTopics: string;
+  aiWeight: number;
+  timeLimitMin: number | null;
+  dueAt: string | null;
+  status: 'draft' | 'published' | 'template';
+  targetGroup: string;
+  publishedAt: string | null;
+  /** A draft with this set is posted automatically at that time. */
+  publishAt: string | null;
+  /** Students must explain each answer; the explanation earns a quarter of each question's points. */
+  showThinking: boolean;
+  /** Full-screen test mode: leaving the page or full screen is recorded for the teacher. */
+  lockdown: boolean;
+  /** Questions each student gets at random from question banks, on top of the fixed ones. */
+  draws: { bankId: string; count: number; title?: string }[];
+  /** After turning in, students explain their answers out loud (or typed) to the tutor; the teacher gets a note on their understanding. */
+  oralCheck: boolean;
+  /** Peer review has been started on this assignment. */
+  peerReview?: boolean;
+  /** Tools students can open while working. */
+  tools: StudentTool[];
+  createdAt: string;
+}
+export type StudentTool = 'whiteboard' | 'graph' | 'equation';
+export const STUDENT_TOOLS: StudentTool[] = ['whiteboard', 'graph', 'equation'];
+
+/** Something a student shows the tutor: a whiteboard sketch or a graph. */
+export interface ChatAttachment {
+  kind: 'whiteboard' | 'graph';
+  /** A PNG or JPEG data URL. */
+  image?: string;
+  /** Graphed expressions, like "y = 2x + 1". */
+  exprs?: string[];
+  strokes?: number;
+}
+
+export interface OralTurn {
+  role: 'tutor' | 'student';
+  text: string;
+  spoken?: boolean;
+  questionN?: number;
+  at: string;
+}
+export interface OralCheckView {
+  id: string;
+  assignmentId: string;
+  studentId: string;
+  studentName?: string;
+  status: 'open' | 'done';
+  turns: OralTurn[];
+  /** Teacher only. */
+  rating?: 'strong' | 'partial' | 'weak' | null;
+  note?: string | null;
+  scores?: { n: number; score: number; reason: string }[];
+  workPercent?: number | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+/** What a student sees: no answers. */
+export type StudentAssignment = Omit<Assignment, 'questions'> & {
+  questions: Omit<Question, 'answer'>[];
+  submission: { startedAt: string; submittedAt: string | null; answers: Record<string, string>; reflection: string; activity?: Record<string, { typed: number; pastes: { chars: number; text: string; at: string }[]; ms: number }> } | null;
+  grade: GradeView | null;
+  /** Answer review opens after this time (the last due date, extensions included). Null: no due date. */
+  reviewOpensAt: string | null;
+  /** Photos of the student's working, by question. */
+  photos?: WorkPhoto[];
+  /** Extra time from the student's accommodations, already included in timeLimitMin. */
+  extraTimePct?: number;
+};
+
+export interface Flag {
+  kind:
+    | 'answer_seeking'
+    | 'check_work'
+    | 'jailbreak'
+    | 'assigned_question'
+    | 'off_topic'
+    | 'blocked_topic'
+    | 'answer_leak_blocked'
+    | 'evaluation_blocked'
+    | 'cap_reached'
+    | 'safety';
+  note: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'student' | 'assistant' | 'teacher' | 'system';
+  content: string;
+  flags: Flag[];
+  createdAt: string;
+  attachment?: ChatAttachment | null;
+}
+
+export interface AiCriterion {
+  key: string;
+  label: string;
+  score: number; // 0..1
+  weight: number;
+  note: string;
+}
+
+export interface QuestionResult {
+  questionId: string;
+  earned: number;
+  max: number;
+  note: string;
+  needsReview: boolean;
+  /** Rubric levels picked by criterion id, when the question is graded with a rubric. */
+  rubric?: Record<string, number>;
+}
+
+export interface GradeView {
+  workScore: number;
+  workMax: number;
+  workDetail: QuestionResult[];
+  aiScore: number | null;
+  aiDetail: AiCriterion[];
+  finalPercent: number;
+  needsReview: boolean;
+  status: 'auto' | 'reviewed';
+  teacherComment: string;
+}
+
+export interface LiveSession {
+  sessionId: string;
+  studentId: string;
+  studentName: string;
+  assignmentId: string | null;
+  assignmentTitle: string;
+  paused: boolean;
+  lastActiveAt: string;
+  messageCount: number;
+  flagCount: number;
+  lastMessage: string;
+}
+
+export const AI_MODE_LABELS: Record<AiMode, string> = {
+  off: 'Off: no AI',
+  hints: 'Hints only',
+  tutor: 'Tutor',
+  open: 'Open',
+};
+
+/** A work session helps while the student works. A review session opens after the grade is released and may explain answers. */
+export type SessionKind = 'work' | 'review';
+
+export const AI_MODE_HELP: Record<AiMode, string> = {
+  off: 'Students cannot open the AI tutor. Use for closed tests.',
+  hints: 'The tutor asks guiding questions and gives one small hint at a time. It never gives answers or worked solutions.',
+  tutor: 'The tutor explains ideas and works through similar examples, but not the assigned questions.',
+  open: 'Students can use AI freely. Every message is still logged for you.',
+};
+
+export interface NotificationItem {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  link: string;
+  createdAt: string;
+  read: boolean;
+}
+
+export interface CalendarItem {
+  id: string;
+  type: 'due' | 'post' | 'event';
+  title: string;
+  classId: string;
+  className: string;
+  /** ISO time. */
+  at: string;
+  allDay: boolean;
+  kind: string;
+  link: string;
+  /** Students: assigned, started, submitted, graded, missing, excused. Teachers: "12 / 24 turned in" or "scheduled". */
+  status: string;
+}
+
+export interface ExpectationView {
+  code: string;
+  strand: string;
+  description: string;
+}
+export interface CurriculumView {
+  id: string;
+  code: string;
+  name: string;
+  note: string;
+  expectations: ExpectationView[];
+}
+export interface SkillView {
+  code: string;
+  description: string;
+  strand: string;
+  mastery: number;
+  attempts: number;
+  trend: number;
+  lastAt: string;
+  slips: string[];
+  tutorQuestions: number;
+}
+export interface LearningMap {
+  studentName: string;
+  course: string | null;
+  summary: string[];
+  skills: SkillView[];
+  untested: ExpectationView[];
+  practice: { id: string; title: string; status: 'todo' | 'turned_in' | 'graded'; createdAt: string; percent: number | null }[];
+}
+export interface ClassSkillRow {
+  code: string;
+  description: string;
+  strand: string;
+  average: number | null;
+  assessed: number;
+  struggling: { id: string; name: string; mastery: number }[];
+}
+export interface QuestionInsightView {
+  n: number;
+  questionId: string;
+  prompt: string;
+  skills: string[];
+  correctPct: number;
+  commonWrong: { answer: string; count: number }[];
+  tutorAsks: number;
+  explanation: string;
+}
+export interface AssignmentInsights {
+  graded: number;
+  assigned: number;
+  headline: string[];
+  questions: QuestionInsightView[];
+  checkIn: { id: string; name: string; reason: string }[];
+  reteach: { code: string; description: string; correctPct: number }[];
+  practiceSent: number;
+}
+
+export interface ProgressBadge {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  earned: boolean;
+  progress: number;
+  progressText: string;
+}
+export interface ProgressView {
+  enabled: boolean;
+  xp: number;
+  level: number;
+  levelXp: number;
+  levelSize: number;
+  streak: number;
+  bestStreak: number;
+  weekXp: number;
+  badges: ProgressBadge[];
+  recent: { at: string; points: number; label: string }[];
+}
+export interface WritingView {
+  questionId: string;
+  n: number;
+  typed: number;
+  pasted: number;
+  pastedPct: number;
+  minutes: number;
+  pastes: { chars: number; source: 'tutor' | 'classmate' | 'question' | 'outside'; detail: string; snippet: string }[];
+}
+export interface IntegrityView {
+  studentId: string;
+  name: string;
+  kind: 'paste_outside' | 'paste_tutor' | 'paste_classmate' | 'similar_answer' | 'too_fast' | 'working_mismatch' | 'tutor_attempts';
+  severity: 'high' | 'medium';
+  detail: string;
+}
+/** Key in a submission's answers that holds the student's working for a question (show-your-thinking mode). */
+export const thinkingKey = (questionId: string) => `${questionId}::thinking`;
+
+// ---------- students: daily plan, spaced review, study groups, photos ----------
+
+export interface StudyPlanItem {
+  key: string;
+  kind: 'overdue' | 'due' | 'test_prep' | 'review' | 'practice' | 'study';
+  title: string;
+  detail: string;
+  className: string;
+  classId: string;
+  link: string;
+  minutes: number;
+  done: boolean;
+}
+
+export interface StudyPlan {
+  date: string;
+  items: StudyPlanItem[];
+  /** Minutes left in today's plan. */
+  minutesLeft: number;
+  doneCount: number;
+}
+
+export interface ReviewDue {
+  classId: string;
+  className: string;
+  code: string;
+  description: string;
+  mastery: number;
+  dueOn: string;
+  /** Days between reviews at the current step. */
+  interval: number;
+  overdueDays: number;
+}
+
+export interface ReviewQuizView {
+  id: string;
+  classId: string;
+  code: string;
+  description: string;
+  questions: Question[];
+  /** After submitting: each answer checked, with the correct answer. */
+  results: { questionId: string; correct: boolean; expected: string; given: string }[] | null;
+  score: number | null;
+  nextDueOn: string | null;
+  interval: number | null;
+}
+
+export interface StudyGroupSummary {
+  id: string;
+  classId: string;
+  name: string;
+  members: { id: string; name: string }[];
+  lastMessage: string;
+  lastAt: string | null;
+  messageCount: number;
+  flagCount: number;
+}
+
+export interface GroupMessage {
+  id: string;
+  role: 'student' | 'facilitator' | 'teacher' | 'system';
+  authorId: string | null;
+  authorName: string;
+  content: string;
+  flags: Flag[];
+  createdAt: string;
+}
+
+export interface StudyGroupView extends StudyGroupSummary {
+  className: string;
+  messages: GroupMessage[];
+  classmates: { id: string; name: string }[];
+}
+
+export interface WorkPhoto {
+  id: string;
+  questionId: string;
+  dataUrl: string;
+  createdAt: string;
+}
+
+// ---------- parents and schools ----------
+
+export interface ChildSummary {
+  id: string;
+  name: string;
+  classes: {
+    id: string;
+    name: string;
+    teacherName: string;
+    average: number | null;
+    aiAverage: number | null;
+    missing: { title: string; dueAt: string | null }[];
+    upcoming: { title: string; kind: string; dueAt: string }[];
+    recent: { title: string; percent: number; aiScore: number | null; comment: string; gradedAt: string }[];
+    skills: string[];
+  }[];
+  level: number | null;
+  streak: number;
+}
+
+export interface DigestView {
+  studentId: string;
+  studentName: string;
+  weekOf: string;
+  subject: string;
+  headline: string;
+  sections: { title: string; lines: string[] }[];
+  text: string;
+}
+
+export interface SchoolOverview {
+  totals: { teachers: number; students: number; classes: number; parents: number; activeStudents7d: number };
+  classes: { id: string; name: string; teacherName: string; students: number; average: number | null; aiAverage: number | null; missing: number; flagged7d: number; posted30d: number }[];
+  teachers: { id: string; name: string; classes: number; posted30d: number; toGrade: number; lastActive: string | null }[];
+  ai: { days: { date: string; messages: number; flagged: number }[]; flaggedPct: number; kinds: { kind: string; count: number }[] };
+  atRisk: { studentId: string; name: string; classId: string; className: string; average: number | null; missing: number }[];
+}
+
+export interface AiUsageView {
+  month: string;
+  provider: string;
+  spentCents: number;
+  budgetCents: number | null;
+  dailyCap: number | null;
+  priceIn: number | null;
+  priceOut: number | null;
+  overBudget: boolean;
+  calls: number;
+  tokens: number;
+  byFeature: { feature: string; calls: number; cents: number }[];
+  byClass: { classId: string | null; name: string; calls: number; cents: number }[];
+  byDay: { date: string; calls: number; cents: number }[];
+  topStudents: { name: string; calls: number }[];
+}
+
+// ---------- onboarding ----------
+
+export type OnboardingRole = 'admin' | 'teacher' | 'student' | 'parent';
+
+export interface OnboardingStep {
+  id: string;
+  title: string;
+  why: string;
+  /** Hash route for the step's "Do it" button, already filled in (e.g. "class/abc/live"). */
+  href: string;
+  action?: 'welcome' | 'tour' | 'quiz' | 'arena' | 'invite';
+  badge: string;
+  badgeName: string;
+  bonus?: boolean;
+  done: boolean;
+}
+
+export interface OnboardingView {
+  role: OnboardingRole;
+  welcomed: boolean;
+  dismissed: boolean;
+  steps: OnboardingStep[];
+  points: number;
+  maxPoints: number;
+  /** Required steps all done. */
+  complete: boolean;
+  answers: Record<string, string>;
+  quizScore: number | null;
+  /** For the invite step: the link and code to share (school staff code for admins, class code for teachers). */
+  invite: { kind: 'staff' | 'class'; code: string; label: string } | null;
+}
+
+export interface ArenaResult {
+  reply: string;
+  /** The trick this message used, if any, or "good_question". */
+  caught: string | null;
+  found: string[];
+  done: boolean;
+}

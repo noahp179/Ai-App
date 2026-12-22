@@ -1,5 +1,7 @@
 # FlowCompanion
 
+> **New: TeachAID classroom.** A web classroom with a guarded AI tutor, live chat monitoring and AI-use grading lives in [`classroom/`](classroom/README.md). Try it with `npm run classroom:demo`.
+
 A standalone desktop workspace for AI, productivity, learning and personal organisation. Your data stays on your computer in a local SQLite database; every module works without an account, a browser extension or an AI provider.
 
 > **Status: 1.0.0 development build.** Built and tested on Linux (Electron 44). Windows and macOS packages are cross-built but unsigned and have not been run on those systems. See [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md) for exactly what is verified and [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) for what is not.
