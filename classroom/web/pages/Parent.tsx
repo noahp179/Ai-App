@@ -290,19 +290,17 @@ function DigestPage({ studentId, name }: { studentId: string; name: string }) {
   const { data, error } = useLoad<DigestView & { language?: string; translatedBy?: string }>(`/parent/digest/${studentId}${week ? `?week=${week}` : ''}`, [n]);
   return (
     <div className="page narrow-page">
-      <div className="row between">
-        <h1>{name ? `${name.split(' ')[0]}'s weekly summary` : 'Weekly summary'}</h1>
-        {data && (
-          <div className="row">
-            <button onClick={() => setWeek(shiftWeek(data.weekOf, -7))}>Previous week</button>
-            <button disabled={!week} onClick={() => setWeek(null)}>
-              This week
-            </button>
-          </div>
-        )}
-      </div>
-      <div className="row between">
-        <p className="muted no-margin">This is the summary you get here every Friday afternoon.</p>
+      <h1>{name ? `${name.split(' ')[0]}'s weekly summary` : 'Weekly summary'}</h1>
+      <p className="muted">This is the summary you get here every Friday afternoon.</p>
+      <div className="row between wrap toolbar">
+        <div className="row tight">
+          <button disabled={!data} onClick={() => setWeek(shiftWeek(data!.weekOf, -7))}>
+            Previous week
+          </button>
+          <button disabled={!week} onClick={() => setWeek(null)}>
+            This week
+          </button>
+        </div>
         <LanguagePicker onChange={() => setN((x) => x + 1)} />
       </div>
       {data?.translatedBy === 'built-in' && <p className="muted small">Translated automatically. Teacher comments stay as the teacher wrote them unless the school has an AI key.</p>}

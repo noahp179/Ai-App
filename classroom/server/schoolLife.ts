@@ -1,19 +1,18 @@
 // Round 18, for schools: emergency alerts, surveys, staff training, the timetable and booking rooms and equipment.
 import { randomUUID } from 'node:crypto';
-import type { BellPeriod, Bookable, EmergencyBoard, EmergencyNow, SurveyGroup, SurveyQuestion, SurveyResults, SurveyView, TimetableSlot, TrainingLesson } from '../shared';
+import type { Bookable, EmergencyBoard, EmergencyNow, SurveyGroup, SurveyQuestion, SurveyResults, SurveyView, TimetableSlot, TrainingLesson } from '../shared';
 import { TRAINING } from '../training';
 import type { AppCtx } from './context';
 import { HttpError, num, str, type Row, type UserRow } from './core';
 import { addDays, zonedToUtc } from './study';
+import { overlaps, sameRoom, type Timetable } from './timetable';
 
 const isDate = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
-const isTime = (s: unknown): s is string => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
 export const EMERGENCIES: Record<string, string> = { lockdown: 'Lockdown', hold: 'Hold and secure', evacuate: 'Evacuate', shelter: 'Shelter in place', weather: 'Severe weather', closed: 'School is closed', other: 'Urgent notice' };
 /** Below this many answers a group's results stay hidden. */
 export const SURVEY_MIN = 5;
-const overlaps = (a: { starts: string; ends: string }, b: { starts: string; ends: string }) => a.starts < b.ends && b.starts < a.ends;
 
-export function registerSchoolLife(ctx: AppCtx) {
+export function registerSchoolLife(ctx: AppCtx, { bells, allSlots }: Timetable) {
   const { db, route, now } = ctx;
   const groupOf = (u: { role: string }): SurveyGroup => (u.role === 'student' ? 'students' : u.role === 'parent' ? 'parents' : 'staff');
   const everyone = (schoolId: string) => db.all<{ id: string; name: string; role: string }>('SELECT id, name, role FROM users WHERE school_id = ? ORDER BY name', [schoolId]);
@@ -262,86 +261,20 @@ export function registerSchoolLife(ctx: AppCtx) {
     return { ok: true };
   });
 
-  // ---------- timetable ----------
-  const bells = (schoolId: string) => db.all<BellPeriod>('SELECT name, starts, ends FROM bell_periods WHERE school_id = ? ORDER BY ord', [schoolId]);
-  const allSlots = (schoolId: string) =>
-    db.all<TimetableSlot>('SELECT k.id AS classId, k.name AS className, k.teacher_id AS teacherId, t.name AS teacherName, p.weekday, p.starts, p.ends, p.room FROM class_periods p JOIN classes k ON k.id = p.class_id JOIN users t ON t.id = k.teacher_id WHERE k.school_id = ? ORDER BY p.weekday, p.starts, k.name', [schoolId]);
-  const sameRoom = (a: string, b: string) => {
-    const clean = (s: string) => s.toLowerCase().replace(/^room\s+/, '').trim();
-    return !!clean(a) && clean(a) === clean(b);
-  };
-  const DAYS = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-  /** Two classes in one room, or one teacher in two places, at the same time. Listed once, with the days. */
-  const clashes = (slots: TimetableSlot[]) => {
-    const found = new Map<string, number[]>();
-    slots.forEach((a, i) => {
-      for (const b of slots.slice(i + 1)) {
-        if (a.weekday !== b.weekday || a.classId === b.classId || !overlaps(a, b)) continue;
-        const [x, y] = [a.className, b.className].sort();
-        const add = (text: string) => found.set(text, [...(found.get(text) ?? []), a.weekday]);
-        if (sameRoom(a.room, b.room)) add(`${x} and ${y} are both in ${a.room}`);
-        if (a.teacherId === b.teacherId) add(`${a.teacherName} has ${x} and ${y} at the same time`);
-      }
-    });
-    return [...found].map(([text, days]) => `${text}, ${days.length === 5 ? 'every day' : days.map((d) => DAYS[d]).join(', ')}.`);
-  };
-  route('GET', '/timetable', (c) => {
-    const u = ctx.requireUser(c);
-    const slots = allSlots(u.school_id);
-    if (u.role === 'student') return { bells: bells(u.school_id), slots: slots.filter((s) => ctx.isEnrolled(s.classId, u.id)) };
-    const mine = new Set(ctx.staffClassIds(u));
-    return { bells: bells(u.school_id), slots: slots.filter((s) => (u.role === 'admin' ? s.teacherId === u.id : mine.has(s.classId))) };
-  });
-  route('GET', '/school/timetable', (c) => {
-    const u = ctx.requireAdmin(c);
-    const slots = allSlots(u.school_id);
-    return { bells: bells(u.school_id), slots, clashes: clashes(slots), classes: db.all<{ id: string; name: string; teacherName: string }>('SELECT k.id, k.name, t.name AS teacherName FROM classes k JOIN users t ON t.id = k.teacher_id WHERE k.school_id = ? ORDER BY k.name', [u.school_id]) };
-  });
-  route('PUT', '/school/bells', (c) => {
-    const u = ctx.requireAdmin(c);
-    const list = (Array.isArray(c.body.bells) ? (c.body.bells as Row[]) : []).slice(0, 15).map((b) => {
-      if (!isTime(b.starts) || !isTime(b.ends) || b.ends <= b.starts) throw new HttpError(400, 'Each period needs a start and a later end.');
-      return { name: str(b, 'name', { max: 40 }), starts: b.starts, ends: b.ends };
-    });
-    list.sort((a, b) => a.starts.localeCompare(b.starts));
-    if (list.some((b, i) => i > 0 && overlaps(list[i - 1]!, b))) throw new HttpError(400, 'Two periods overlap.');
-    db.tx(() => {
-      db.run('DELETE FROM bell_periods WHERE school_id = ?', [u.school_id]);
-      list.forEach((b, i) => db.run('INSERT INTO bell_periods (school_id, ord, name, starts, ends) VALUES (?, ?, ?, ?, ?)', [u.school_id, i, b.name, b.starts, b.ends]));
-    });
-    return list;
-  });
-  /** Puts a class in one bell period and room on the days picked, replacing where it was. */
-  route('PUT', '/school/timetable/:id', (c, [id]) => {
-    const u = ctx.requireAdmin(c);
-    const k = ctx.classFor(id!);
-    if (k.school_id !== u.school_id) throw new HttpError(404, 'Class not found.');
-    const bell = bells(u.school_id)[Number(c.body.period)];
-    if (!bell) throw new HttpError(400, 'Pick a period.');
-    const days = Array.isArray(c.body.days) ? [...new Set((c.body.days as unknown[]).map(Number))].filter((d) => d >= 1 && d <= 7) : [];
-    if (!days.length) throw new HttpError(400, 'Pick at least one day.');
-    const room = str(c.body, 'room', { optional: true, max: 30 });
-    db.tx(() => {
-      db.run('DELETE FROM class_periods WHERE class_id = ?', [k.id]);
-      for (const d of days) db.run('INSERT INTO class_periods (id, class_id, weekday, starts, ends, room) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), k.id, d, bell.starts, bell.ends, room]);
-    });
-    return { clashes: clashes(allSlots(u.school_id)) };
-  });
-
   // ---------- booking rooms and equipment ----------
   type Item = { id: string; school_id: string; kind: 'room' | 'equipment'; name: string; details: string; quantity: number };
   type Booking = { id: string; item_id: string; user_id: string; day: string; starts: string; ends: string; quantity: number; why: string };
   /** What is left of an item in a stretch of a day, and who has the rest. A class timetabled in a room holds it. */
   const freeIn = (it: Item, day: string, span: { starts: string; ends: string }, slots: TimetableSlot[]) => {
     const held = db.all<Booking>('SELECT * FROM bookings WHERE item_id = ? AND day = ?', [it.id, day]).filter((b) => overlaps(b, span));
-    const cls = it.kind === 'room' ? slots.find((s) => s.weekday === ctx.weekdayOf(day) && sameRoom(s.room, it.name) && overlaps(s, span)) : undefined;
+    const cls = it.kind === 'room' ? slots.find((s) => sameRoom(s.room, it.name) && ctx.days.meetingsOn(s.classId, day).some((m) => sameRoom(m.room, it.name) && overlaps(m, span))) : undefined;
     const free = cls ? 0 : Math.max(0, it.quantity - held.reduce((t, b) => t + b.quantity, 0));
     return { free, held, why: cls ? cls.className : held.map((b) => `${ctx.nameOf(b.user_id)}${it.quantity > 1 ? ` (${b.quantity})` : ''}`).join(', ') };
   };
   route('GET', '/bookings', (c) => {
     const u = ctx.requireStaff(c);
     const day = isDate(c.url.searchParams.get('date')) ? c.url.searchParams.get('date')! : ctx.todayOf(u.id);
-    const periods = bells(u.school_id);
+    const periods = bells(u.school_id).filter((b) => !b.isBreak);
     const slots = allSlots(u.school_id);
     return {
       day,
@@ -360,7 +293,7 @@ export function registerSchoolLife(ctx: AppCtx) {
     const u = ctx.requireStaff(c);
     const it = db.get<Item>('SELECT * FROM bookables WHERE id = ? AND school_id = ?', [str(c.body, 'itemId', { max: 64 }), u.school_id]);
     if (!it) throw new HttpError(404, 'That is no longer on the list.');
-    const span = bells(u.school_id)[Number(c.body.period)];
+    const span = bells(u.school_id).filter((b) => !b.isBreak)[Number(c.body.period)];
     if (!span) throw new HttpError(400, 'Pick a period.');
     if (!isDate(c.body.date) || c.body.date < ctx.todayOf(u.id)) throw new HttpError(400, 'Pick a day that is still to come.');
     const quantity = Math.round(num(c.body, 'quantity', 1, 1, it.quantity)!);

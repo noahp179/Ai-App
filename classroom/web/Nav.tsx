@@ -100,12 +100,14 @@ export function AppFrame({ me, role, avatar, groups, staff, bar, pageKey, childr
           {groups
             .filter((g) => g.items.length)
             .map((g) => {
-              const closed = !!g.folded && !g.items.some((i) => i.active) && (folds[g.id] ?? true);
+              const here = g.items.some((i) => i.active);
+              // The group with this page in it starts open, but a person's own choice always wins.
+              const closed = !!g.folded && (folds[g.id] ?? !here);
               return (
                 <div key={g.id} className="nav-group">
                   {g.label &&
                     (g.folded ? (
-                      <button className="nav-head" data-tour={g.tour} aria-expanded={!closed} onClick={() => fold(g.id, !closed)}>
+                      <button className={here ? 'nav-head here' : 'nav-head'} data-tour={g.tour} aria-expanded={!closed} onClick={() => fold(g.id, !closed)}>
                         {g.label} <ChevronDown size={16} aria-hidden />
                       </button>
                     ) : (

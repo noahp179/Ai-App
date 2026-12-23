@@ -1,5 +1,6 @@
 // Round 18: emergency alerts, school surveys, staff training, the timetable and booking.
-import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { BellPeriod, Bookable, EmergencyBoard, EmergencyNow, SurveyGroup, SurveyQuestion, SurveyResults, SurveyView, TimetableSlot, TrainingLesson } from '../../shared';
 import { ago, api, fmtDate, go, useEvents, useLoad } from '../api';
 import { Badge, Empty, Err, Loading, Md, Table, Tabs, sure, useAction, usePhone } from '../ui';
@@ -922,15 +923,15 @@ export function BookingsPage({ isAdmin }: { isAdmin: boolean }) {
       {data && !data.bells.length && <Empty>The office needs to set the bell times first, under Manage school, then Staff and timetable.</Empty>}
       {data && data.bells.length > 0 && data.items.length === 0 && <Empty>Nothing to book yet.</Empty>}
       {data && data.bells.length > 0 && data.items.length > 0 && (
-        <div className="card table-wrap">
-          <Table className="table booking">
+        <div className="table-wrap">
+          <Table className="table booking-table" style={{ '--periods': data.bells.length } as CSSProperties}>
             <thead>
               <tr>
-                <th />
+                <th>Room or equipment</th>
                 {data.bells.map((b) => (
                   <th key={b.starts} data-label={`${b.name}, ${clock(b.starts)}`}>
                     {b.name}
-                    <div className="muted small">{clock(b.starts)}</div>
+                    <span className="block normal">{clock(b.starts)}</span>
                   </th>
                 ))}
               </tr>
@@ -948,8 +949,8 @@ export function BookingsPage({ isAdmin }: { isAdmin: boolean }) {
                   {it.slots.map((s, i) => (
                     <td key={i}>
                       {s.mine ? (
-                        <button className="slot mine" title="Give it back" onClick={() => void a.run(async () => (await api('DELETE', `/bookings/${s.mine!.id}`), reload()))}>
-                          Yours{it.quantity > 1 ? ` (${s.mine.quantity})` : ''} ✕
+                        <button className="slot mine" title="Give it back" aria-label={`Yours. Give back ${it.name}, ${data.bells[i]!.name}`} onClick={() => void a.run(async () => (await api('DELETE', `/bookings/${s.mine!.id}`), reload()))}>
+                          Yours{it.quantity > 1 ? ` (${s.mine.quantity})` : ''} <X size={16} aria-hidden />
                         </button>
                       ) : s.free > 0 ? (
                         <button

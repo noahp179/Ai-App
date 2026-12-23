@@ -1,8 +1,8 @@
 // The office's list of everyone at the school. Only school admins can open it.
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import type { SchoolPerson } from '../../shared';
 import { api, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Loading, sure, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Table, sure, useAction } from '../ui';
 import { ResetPassword } from './Account';
 
 const KINDS = [
@@ -70,35 +70,60 @@ export function PeopleTab({ find }: { find?: string }) {
           <p className="muted small" role="status">
             {data.total > data.people.length ? `Showing ${data.people.length} of ${data.total}. Search to find someone.` : `${data.total} ${data.total === 1 ? 'person' : 'people'}`}
           </p>
-          <ul className="lines people-list">
-            {data.people.slice(0, all ? undefined : 20).map((p) => (
-              <li key={p.id}>
-                <div className="person-line">
-                  <div>
-                    <strong>{p.name}</strong> {p.role === 'admin' && <Badge tone="info">School admin</Badge>} {p.removed && <Badge>Access removed</Badge>}
-                    <div className="muted small">{p.email}</div>
-                  </div>
-                  <div>
-                    {p.links.length > 0 && (
-                      <div className="small people-links">
-                        {p.links.map((l, i) => (l.href ? <a key={l.href} href={`#/${l.href}`}>{l.text}</a> : <span key={i}>{l.text}</span>))}
-                      </div>
-                    )}
-                  </div>
-                  {p.me ? (
-                    <span className="muted small">You</span>
-                  ) : (
-                    <button aria-expanded={open === p.id} onClick={() => setOpen(open === p.id ? null : p.id)}>
-                      {open === p.id ? 'Close' : 'Manage'}
-                    </button>
+          <Table className={`people-table ${kind}`}>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Email</th>
+                {kind === 'staff' && <th>Role</th>}
+                <th>{kind === 'staff' ? 'Teaches' : kind === 'parents' ? 'Children' : 'Classes'}</th>
+                <th>
+                  <span className="sr-only">Manage</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.people.slice(0, all ? undefined : 20).map((p) => (
+                <Fragment key={p.id}>
+                  <tr>
+                    <td>
+                      <strong>{p.name}</strong>
+                    </td>
+                    <td>{p.email}</td>
+                    {kind === 'staff' && <td>{p.removed ? 'Access removed' : (p.title ?? (p.role === 'admin' ? 'School admin' : 'Teacher'))}</td>}
+                    <td>
+                      {p.links.length === 0
+                        ? 'None'
+                        : p.links.map((l, i) => (
+                            <span key={l.href || i}>
+                              {i > 0 && ', '}
+                              {l.href ? <a href={`#/${l.href}`}>{l.text}</a> : l.text}
+                            </span>
+                          ))}
+                    </td>
+                    <td>
+                      {p.me ? (
+                        <span className="muted">You</span>
+                      ) : (
+                        <button className="small" aria-expanded={open === p.id} aria-label={`${open === p.id ? 'Close' : 'Manage'} ${p.name}`} onClick={() => setOpen(open === p.id ? null : p.id)}>
+                          {open === p.id ? 'Close' : 'Manage'}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                  {open === p.id && (
+                    <tr className="manage-row">
+                      <td colSpan={kind === 'staff' ? 5 : 4}>
+                        <Manage p={p} onDone={() => (setOpen(null), reload())} />
+                      </td>
+                    </tr>
                   )}
-                </div>
-                {open === p.id && <Manage p={p} onDone={() => (setOpen(null), reload())} />}
-              </li>
-            ))}
-          </ul>
+                </Fragment>
+              ))}
+            </tbody>
+          </Table>
           {!all && data.people.length > 20 && (
-            <button className="link" onClick={() => setAll(true)}>
+            <button onClick={() => setAll(true)}>
               Show {data.people.length - 20} more
             </button>
           )}
