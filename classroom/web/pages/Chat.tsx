@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AI_MODE_HELP, AI_MODE_LABELS, type AiMode, type ChatAttachment, type ChatMessage, type Scenario } from '../../shared';
+import { AI_MODE_LABELS, type AiMode, type ChatAttachment, type ChatMessage, type Scenario } from '../../shared';
 import { api, useEvents } from '../api';
 import { canListen, canSpeak, speak, useDictation } from './Tools';
 import { Badge, Err, Md } from '../ui';
@@ -159,10 +159,10 @@ export function TutorPanel({ assignmentId, getDraft, closed, review, classId, sc
                 </label>
               )}
             </div>
-            <div className="muted small">{AI_MODE_HELP[s.mode]} It won't give answers or check your work until it is graded.</div>
+            <div className="muted small">It helps you think. It won’t give answers or check your work until it’s graded.</div>
           </>
         )}
-        {assignmentId && <div className="notice small">Your teacher can read this chat. {s.remaining} of {s.maxMessages} messages left.</div>}
+        {assignmentId && <div className="muted small">Your teacher can read this chat. {s.remaining} of {s.maxMessages} messages left.</div>}
       </div>
       <ChatLog messages={s.messages} viewer="student" tutorName={scenario ? scenario.character : s.character} />
       {s.paused ? (
@@ -175,7 +175,7 @@ export function TutorPanel({ assignmentId, getDraft, closed, review, classId, sc
           <button type="button" className={dict.on ? 'mic icon on' : 'mic icon'} onClick={dict.toggle} aria-pressed={dict.on} aria-label={dict.on ? 'Stop listening' : 'Speak your question'} title={canListen() ? 'Speak your question' : 'Speaking needs Chrome or Edge'} disabled={busy || s.remaining === 0}>
             <span className="mic-dot" aria-hidden />
           </button>
-          <button className="primary" disabled={busy || !text.trim() || s.remaining === 0}>
+          <button disabled={busy || !text.trim() || s.remaining === 0}>
             {busy ? '…' : scenario ? 'Send' : 'Ask'}
           </button>
         </form>

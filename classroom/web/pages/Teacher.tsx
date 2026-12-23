@@ -78,7 +78,8 @@ const CLASS_TABS: TabGroup[] = [
   { id: 'settings-area', label: 'Settings', tabs: [{ id: 'settings', label: 'Settings' }] },
 ];
 
-export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab: string; extra?: string }) {
+export function TeacherClassPage({ classId, tab: asked, extra }: { classId: string; tab: string; extra?: string }) {
+  const tab = CLASS_TABS.some((g) => g.tabs.some((t) => t.id === asked)) ? asked : 'stream';
   const k = useLoad<ClassDetail>(`/classes/${classId}`);
   const [safety, setSafety] = useState<string | null>(null);
   useEvents((ev, d) => {
@@ -115,7 +116,7 @@ export function TeacherClassPage({ classId, tab, extra }: { classId: string; tab
         </div>
         <div className="row">
           <ExportMenu classId={classId} />
-          <button className="primary" onClick={() => go(`new-assignment/${classId}`)}>
+          <button className={tab === 'assignments' ? 'primary' : ''} onClick={() => go(`new-assignment/${classId}`)}>
             New assignment
           </button>
         </div>
@@ -172,8 +173,8 @@ function AssignmentsTab({ classId }: { classId: string }) {
         <thead>
           <tr>
             <th>Title</th>
-            <th>Type</th>
-            <th>AI</th>
+            <th className="phone-hide">Type</th>
+            <th className="phone-hide">AI</th>
             <th>Due</th>
             <th>Status</th>
             <th>Turned in</th>
@@ -186,8 +187,8 @@ function AssignmentsTab({ classId }: { classId: string }) {
               <td>
                 <a href={`#/assignment/${x.id}`}>{x.title}</a>
               </td>
-              <td className="cap">{x.kind}</td>
-              <td>{AI_MODE_LABELS[x.aiMode]}</td>
+              <td className="cap phone-hide">{x.kind}</td>
+              <td className="phone-hide">{AI_MODE_LABELS[x.aiMode]}</td>
               <td>{fmtDate(x.dueAt) || '–'}</td>
               <td>
                 {x.status === 'published' ? <Badge tone="good">Posted</Badge> : x.status === 'template' ? <Badge tone="info">Template</Badge> : x.publishAt ? <Badge tone="info">Posts {fmtDate(x.publishAt)}</Badge> : <Badge>Draft</Badge>}
@@ -598,62 +599,64 @@ function StudentsTab({ k, reload }: { k: ClassDetail; reload: () => void }) {
       {k.students.length === 0 ? (
         <Empty>No students yet.</Empty>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Average</th>
-              <th>AI use</th>
-              <th>Turned in</th>
-              <th>Missing</th>
-              <th>Group</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {k.students.map((s) => {
-              const st = book.data?.studentStats[s.id];
-              return (
-                <tr key={s.id}>
-                  <td>
-                    <a href={`#/class/${k.id}/student/${s.id}`}>
-                      <strong>{s.name}</strong>
-                    </a>
-                    {accs.get(s.id) && (
-                      <span title={[describeAcc(accs.get(s.id)!), accs.get(s.id)!.notes].filter(Boolean).join('. ')}>
-                        {' '}
-                        <Badge tone="info">Accommodations</Badge>
-                      </span>
-                    )}
-                    <div className="muted small">{s.email}</div>
-                  </td>
-                  <td>{st ? <Badge tone={tone(st.average)}>{pct(st.average)}</Badge> : '–'}</td>
-                  <td>{st?.aiAverage === null || !st ? '–' : Math.round(st.aiAverage)}</td>
-                  <td>{st ? `${st.submitted} / ${st.assigned}` : '–'}</td>
-                  <td>{st?.missing ? <Badge tone="bad">{st.missing}</Badge> : '0'}</td>
-                  <td>
-                    <input className="small-input" aria-label={`Group for ${s.name}`} defaultValue={s.group} onBlur={(e) => e.target.value !== s.group && a.run(async () => (await api('PUT', `/classes/${k.id}/students/${s.id}`, { group: e.target.value }), reload()))} />
-                  </td>
-                  <td>
-                    <ResetPassword id={s.id} name={s.name} />{' '}
-                    {confirm === s.id ? (
-                      <span className="row">
-                        <button className="danger" onClick={() => a.run(async () => (await api('DELETE', `/classes/${k.id}/students/${s.id}`), setConfirm(null), reload()))}>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Average</th>
+                <th>AI use</th>
+                <th>Turned in</th>
+                <th>Missing</th>
+                <th>Group</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {k.students.map((s) => {
+                const st = book.data?.studentStats[s.id];
+                return (
+                  <tr key={s.id}>
+                    <td>
+                      <a href={`#/class/${k.id}/student/${s.id}`}>
+                        <strong>{s.name}</strong>
+                      </a>
+                      {accs.get(s.id) && (
+                        <span title={[describeAcc(accs.get(s.id)!), accs.get(s.id)!.notes].filter(Boolean).join('. ')}>
+                          {' '}
+                          <Badge tone="info">Accommodations</Badge>
+                        </span>
+                      )}
+                      <div className="muted small">{s.email}</div>
+                    </td>
+                    <td>{st ? <Badge tone={tone(st.average)}>{pct(st.average)}</Badge> : '–'}</td>
+                    <td>{st?.aiAverage === null || !st ? '–' : Math.round(st.aiAverage)}</td>
+                    <td>{st ? `${st.submitted} / ${st.assigned}` : '–'}</td>
+                    <td>{st?.missing ? <Badge tone="bad">{st.missing}</Badge> : '0'}</td>
+                    <td>
+                      <input className="small-input" aria-label={`Group for ${s.name}`} defaultValue={s.group} onBlur={(e) => e.target.value !== s.group && a.run(async () => (await api('PUT', `/classes/${k.id}/students/${s.id}`, { group: e.target.value }), reload()))} />
+                    </td>
+                    <td>
+                      <ResetPassword id={s.id} name={s.name} />{' '}
+                      {confirm === s.id ? (
+                        <span className="row">
+                          <button className="danger" onClick={() => a.run(async () => (await api('DELETE', `/classes/${k.id}/students/${s.id}`), setConfirm(null), reload()))}>
+                            Remove
+                          </button>
+                          <button onClick={() => setConfirm(null)}>Keep</button>
+                        </span>
+                      ) : (
+                        <button className="link danger" onClick={() => setConfirm(s.id)}>
                           Remove
                         </button>
-                        <button onClick={() => setConfirm(null)}>Keep</button>
-                      </span>
-                    ) : (
-                      <button className="link danger" onClick={() => setConfirm(s.id)}>
-                        Remove
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );

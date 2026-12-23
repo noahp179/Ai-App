@@ -149,7 +149,7 @@ export function ProjectPage({ groupId, meId, staff }: { groupId: string; meId: s
       </p>
       {data.project.brief && <Md text={data.project.brief} />}
       <Err msg={a.error} />
-      <div className="board">
+      <div className="task-board">
         {COLS.map((c, i) => (
           <section key={c.id} className="board-col" aria-label={c.label}>
             <h3>
@@ -208,7 +208,7 @@ export function ProjectPage({ groupId, meId, staff }: { groupId: string; meId: s
           ))}
         </select>
         <input aria-label="Task due" type="date" value={due} onChange={(e) => setDue(e.target.value)} />
-        <button className="primary" disabled={a.busy || !task.trim()}>
+        <button disabled={a.busy || !task.trim()}>
           Add
         </button>
       </form>
@@ -560,7 +560,7 @@ export function ClubPage({ id, staff }: { id: string; staff: boolean }) {
             {asked.map((m) => (
               <li key={m.id}>
                 <span className="grow">{m.name}</span>
-                <button className="primary small" onClick={() => void act('PUT', `/members/${m.id}`, { accept: true })}>
+                <button className="small" onClick={() => void act('PUT', `/members/${m.id}`, { accept: true })}>
                   Accept
                 </button>
                 <button className="small" onClick={() => void act('PUT', `/members/${m.id}`, { accept: false })}>

@@ -454,7 +454,7 @@ export function SchoolAttendanceTab() {
       <div className="row toolbar">
         <input type="date" aria-label="Attendance day" value={data.date} onChange={(e) => setDate(e.target.value)} />
         <span className="muted small">
-          {fmtLong(data.date)} · {absent} absences · {data.classes.filter((k) => !k.taken).length} classes not taken yet
+          {fmtLong(data.date)} · {absent} absence{absent === 1 ? '' : 's'} · {data.classes.filter((k) => !k.taken).length} classes not taken yet
         </span>
       </div>
       <ReportedAbsences date={data.date} />

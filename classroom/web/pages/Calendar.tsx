@@ -227,7 +227,7 @@ function AddEventCard({ classes, onDone }: { classes: ClassSummary[]; onDone: ()
       </div>
       <div className="row">
         <input placeholder="Title, e.g. Unit 3 test" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
-        <button className="primary" disabled={a.busy || !f.title.trim()} onClick={add}>
+        <button disabled={a.busy || !f.title.trim()} onClick={add}>
           Add
         </button>
       </div>
@@ -331,7 +331,7 @@ function PlannerCard({ classes, onDone }: { classes: ClassSummary[]; onDone: () 
         <button disabled={a.busy || !picked.length} onClick={preview}>
           Preview plan
         </button>
-        <button className="primary" disabled={a.busy || !plan} onClick={apply}>
+        <button disabled={a.busy || !plan} onClick={apply}>
           Schedule {picked.length || ''} {picked.length === 1 ? 'assignment' : 'assignments'}
         </button>
         {done && <span className="ok small">Scheduled. They will post on their own.</span>}
@@ -358,7 +358,7 @@ function SyncCard() {
       <h3>Sync with your calendar</h3>
       <p className="muted small">Subscribe once and due dates, tests and events appear in Google Calendar, Outlook or your phone, and stay up to date.</p>
       {!url ? (
-        <button className="primary" disabled={a.busy} onClick={() => get()}>
+        <button disabled={a.busy} onClick={() => get()}>
           Get my calendar link
         </button>
       ) : (

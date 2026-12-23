@@ -50,7 +50,7 @@ export function GradingAssistant({ assignmentId, waiting, onDone }: { assignment
           </div>
         </div>
         {!items && !waiting ? null : !items ? (
-          <button className="primary" disabled={a.busy} onClick={load}>
+          <button disabled={a.busy} onClick={load}>
             {a.busy ? 'Reading answers…' : 'Suggest grades'}
           </button>
         ) : (
@@ -181,7 +181,6 @@ export function LibraryPage({ meId, isAdmin }: { meId: string; isAdmin: boolean 
                 ))}
               </select>
               <button
-                className="primary"
                 disabled={!target[x.id] || a.busy}
                 onClick={() =>
                   a.run(async () => {

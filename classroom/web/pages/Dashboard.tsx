@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { ago, fmtDate, useEvents, useLoad } from '../api';
 import { Loading, pct } from '../ui';
-import { useNews } from './Community';
+import { NewsLine, useNews } from './Community';
 import { TodayCard } from './Daily';
 
 interface Dash {
@@ -99,15 +99,7 @@ export function TeacherDashboard({ title, myName }: { title: ReactNode; myName: 
         .filter((a) => a.pinned)
         .slice(0, 1)
         .map((a) => (
-          <div key={a.id} className="news-top">
-            <div>
-              <strong>{a.title}</strong>
-              <div>{a.body}</div>
-            </div>
-            <button className="link" aria-label={`Hide ${a.title}`} onClick={() => hide(a.id)}>
-              Hide
-            </button>
-          </div>
+          <NewsLine key={a.id} a={a} onHide={() => hide(a.id)} />
         ))}
       {worried.length > 0 && (
         <section className="card urgent">

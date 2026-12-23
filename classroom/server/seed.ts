@@ -1581,7 +1581,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   const atHour = (n: number, h: number, min = 0) => {
     // The next weekday n days out, at a Toronto afternoon hour.
     const d = new Date(NOW + n * D);
-    while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() + 1);
+    while (d.getUTCDay() === 0 || d.getUTCDay() === 6 || HOLIDAY.test(d.toISOString().slice(0, 10))) d.setUTCDate(d.getUTCDate() + 1);
     return zonedToUtc(`${d.toISOString().slice(0, 10)}T${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`, 'America/Toronto');
   };
   const avaId = bioStudents.find((s) => s.name === 'Ava Chen')!.id;

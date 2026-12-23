@@ -2775,6 +2775,14 @@ export function createClassroomServer(opts: ClassroomOptions) {
       }
     }
     for (const s of db.all<{ id: string }>("SELECT id FROM users WHERE role = 'student'")) checkBadges(s.id);
+    // The demo school has been running for weeks, so none of this is news today.
+    const early = db.all<{ id: string; user_id: string }>("SELECT id, user_id FROM notifications WHERE kind IN ('badge', 'practice') OR (kind = 'assigned' AND dedupe_key LIKE 'practice:%') ORDER BY rowid DESC");
+    const sofar: Record<string, number> = {};
+    early.forEach((n) => {
+      const i = (sofar[n.user_id] = (sofar[n.user_id] ?? 0) + 1);
+      const at = new Date(Date.parse(now(opts)) - (2 + i * 2) * 864e5).toISOString();
+      db.run('UPDATE notifications SET created_at = ?, read_at = ? WHERE id = ?', [at, at, n.id]);
+    });
     return made;
   };
 

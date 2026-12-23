@@ -82,7 +82,7 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
   const t = SCHOOL_TABS.some((g) => g.tabs.some((x) => x.id === tab)) ? tab : 'overview';
   return (
     <div className="page">
-      <h1>School</h1>
+      <h1>{SCHOOL_TABS.flatMap((g) => g.tabs).find((x) => x.id === t)!.label}</h1>
       <GroupedTabs active={t} onChange={(x) => go(`school/${x}`)} groups={SCHOOL_TABS} />
       {t === 'overview' && <OverviewTab />}
       {t === 'people' && <PeopleTab key={extra} find={extra} />}
@@ -103,12 +103,12 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
       {t === 'sync' && <SyncTab />}
       {t === 'sign-in' && <SignInTab />}
       {t === 'settings' && (
-        <>
+        <div className="settings">
           <SettingsPage embedded />
           <MarksSettings />
           <CounsellorSetting />
           <PaymentSettings />
-        </>
+        </div>
       )}
     </div>
   );
@@ -148,13 +148,20 @@ export function SchoolHome() {
           </div>
           <SupportList rows={data.atRisk} limit={8} />
           <p>
-            <a href="#/school/overview">See {data.atRisk.length > 8 ? `all ${data.atRisk.length} and ` : ''}every class and teacher</a>
+            <a href="#/school/overview">See {byStudent(data.atRisk).length > 8 ? `all ${byStudent(data.atRisk).length} and ` : ''}every class and teacher</a>
           </p>
         </>
       )}
     </>
   );
 }
+
+/** One row per student, even when they are struggling in more than one class. */
+const byStudent = (rows: SchoolOverview['atRisk']) => {
+  const all = new Map<string, SchoolOverview['atRisk']>();
+  for (const r of rows) all.set(r.studentId, [...(all.get(r.studentId) ?? []), r]);
+  return [...all.values()];
+};
 
 function SupportList({ rows, limit }: { rows: SchoolOverview['atRisk']; limit?: number }) {
   return (
@@ -164,17 +171,15 @@ function SupportList({ rows, limit }: { rows: SchoolOverview['atRisk']; limit?: 
         <Empty>No students are below 60% or missing 2 or more pieces of work.</Empty>
       ) : (
         <ul className="plain card support-list">
-          {rows.slice(0, limit).map((r) => (
-            <li key={`${r.studentId}${r.classId}`}>
-              <a href={`#/class/${r.classId}/student/${r.studentId}`}>
+          {byStudent(rows)
+            .slice(0, limit)
+            .map((all) => (
+            <li key={all[0]!.studentId}>
+              <a href={`#/class/${all[0]!.classId}/student/${all[0]!.studentId}`}>
                 <span>
-                  <strong>{r.name}</strong>
-                  <span className="muted small">
-                    {r.className}
-                    {r.missing > 0 && ` · ${r.missing} missing`}
-                  </span>
+                  <strong>{all[0]!.name}</strong>
+                  <span className="muted small">{all.map((r) => `${r.className} ${pct(r.average)}${r.missing > 0 ? `, ${r.missing} missing` : ''}`).join(' · ')}</span>
                 </span>
-                <Badge tone={tone(r.average)}>{pct(r.average)}</Badge>
               </a>
             </li>
           ))}
@@ -535,49 +540,49 @@ function SettingsPage({ embedded }: { embedded?: boolean }) {
           </>
         )}
       </div>
-      <div className="card narrow">
-        <h3>AI provider</h3>
-        {data.publicDemo && <p className="notice">In this demo the AI is already set up, so these choices aren’t saved. A real school picks its own provider and adds its key here.</p>}
-        <p className="muted">
-          Every student chat goes through TeachAID's server using the school's key. Students never see the key. The demo tutor gives scripted hints so you can try everything without a key.
-        </p>
-        <Field label="Provider">
-          <select disabled={!data.isAdmin || data.publicDemo} value={ai.provider} onChange={(e) => setAi({ ...ai, provider: e.target.value, model: data.providers.find((p) => p.id === e.target.value)?.defaultModel ?? '' })}>
-            {data.providers.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        {ai.provider !== 'demo' && (
-          <>
-            <Field label="Model" hint="For example claude-sonnet-5-5 or a model name from your OpenAI account.">
-              <input disabled={!data.isAdmin || data.publicDemo} value={ai.model} onChange={(e) => setAi({ ...ai, model: e.target.value })} />
-            </Field>
-            {(ai.provider === 'openai_compatible' || ai.provider === 'ollama') && (
-              <Field label="Server address">
-                <input disabled={!data.isAdmin || data.publicDemo} placeholder="http://127.0.0.1:11434" value={ai.baseUrl} onChange={(e) => setAi({ ...ai, baseUrl: e.target.value })} />
+      {data.isAdmin && (
+        <div className="card narrow">
+          <h3>AI provider</h3>
+          {data.publicDemo && <p className="notice">In this demo the AI is already set up, so these choices aren’t saved. A real school picks its own provider and adds its key here.</p>}
+          <p className="muted">
+            Every student chat goes through TeachAID's server using the school's key. Students never see the key. The demo tutor gives scripted hints so you can try everything without a key.
+          </p>
+          <Field label="Provider">
+            <select disabled={data.publicDemo} value={ai.provider} onChange={(e) => setAi({ ...ai, provider: e.target.value, model: data.providers.find((p) => p.id === e.target.value)?.defaultModel ?? '' })}>
+              {data.providers.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {ai.provider !== 'demo' && (
+            <>
+              <Field label="Model" hint="For example claude-sonnet-5-5 or a model name from your OpenAI account.">
+                <input disabled={data.publicDemo} value={ai.model} onChange={(e) => setAi({ ...ai, model: e.target.value })} />
               </Field>
-            )}
-            <Field label="API key" hint={data.ai.hasKey ? 'A key is saved. Leave blank to keep it.' : provider?.needsKey ? 'Required.' : 'Optional.'}>
-              <input disabled={!data.isAdmin || data.publicDemo} type="password" value={ai.key} onChange={(e) => setAi({ ...ai, key: e.target.value })} />
-            </Field>
-          </>
-        )}
-        <Err msg={a.error} />
-        <div className="row">
-          {data.isAdmin && (
-            <button className="primary" disabled={a.busy} onClick={save}>
-              Save
-            </button>
+              {(ai.provider === 'openai_compatible' || ai.provider === 'ollama') && (
+                <Field label="Server address">
+                  <input disabled={data.publicDemo} placeholder="http://127.0.0.1:11434" value={ai.baseUrl} onChange={(e) => setAi({ ...ai, baseUrl: e.target.value })} />
+                </Field>
+              )}
+              <Field label="API key" hint={data.ai.hasKey ? 'A key is saved. Leave blank to keep it.' : provider?.needsKey ? 'Required.' : 'Optional.'}>
+                <input disabled={data.publicDemo} type="password" value={ai.key} onChange={(e) => setAi({ ...ai, key: e.target.value })} />
+              </Field>
+            </>
           )}
-          <button disabled={a.busy} onClick={() => a.run(async () => setTest(await api('POST', '/school/test-ai')))}>
-            Test the AI
-          </button>
+          <Err msg={a.error} />
+          <div className="row">
+            <button className="primary" disabled={a.busy} onClick={save}>
+              Save school and AI
+            </button>
+            <button disabled={a.busy} onClick={() => a.run(async () => setTest(await api('POST', '/school/test-ai')))}>
+              Test the AI
+            </button>
+          </div>
+          {test && <p className={test.ok ? 'ok' : 'error'}>{test.reply}</p>}
         </div>
-        {test && <p className={test.ok ? 'ok' : 'error'}>{test.reply}</p>}
-      </div>
+      )}
     </div>
   );
 }

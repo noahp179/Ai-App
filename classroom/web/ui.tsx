@@ -237,3 +237,21 @@ export function tone(n: number | null | undefined): 'good' | 'warn' | 'bad' | 'p
   if (n === null || n === undefined) return 'plain';
   return n >= 80 ? 'good' : n >= 60 ? 'warn' : 'bad';
 }
+
+/** Lets people scroll wide tables and long chats with the arrow keys. Safari does not do this by itself. */
+export function keyboardScroll() {
+  const mark = () => {
+    for (const el of document.querySelectorAll<HTMLElement>('main table, .table-wrap, .week-grid, .chat-log')) {
+      const scrolls = /auto|scroll/.test(getComputedStyle(el).overflow) && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
+      if (scrolls) el.tabIndex = 0;
+      else if (el.hasAttribute('tabindex')) el.removeAttribute('tabindex');
+    }
+  };
+  let timer = 0;
+  const soon = () => {
+    clearTimeout(timer);
+    timer = window.setTimeout(mark, 200);
+  };
+  new MutationObserver(soon).observe(document.body, { childList: true, subtree: true });
+  window.addEventListener('resize', soon);
+}

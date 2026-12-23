@@ -484,25 +484,29 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
       </div>
       {!none && (
         <>
-          <h2 className="section-title">Your classes</h2>
-          <div className="grid cards">
-            {(classes ?? []).map((k) => (
-              <a key={k.id} className="card class-card" href={`#/class/${k.id}`}>
-                <div className="class-name">{k.name}</div>
-                <div className="muted small">
-                  {[k.subject, k.teacherName].filter(Boolean).join(' · ')}
-                </div>
-              </a>
-            ))}
-          </div>
-          <details className="card narrow more">
-            <summary>Join another class</summary>
-            <JoinClass onJoined={reload} />
-          </details>
+          <section className="card no-sidebar-only">
+            <h3>Your classes</h3>
+            <ul className="list plain-links">
+              {(classes ?? []).map((k) => (
+                <li key={k.id}>
+                  <a href={`#/class/${k.id}`}>
+                    <strong>{k.name}</strong>
+                    <span className="muted small block">{k.teacherName}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </section>
         </>
       )}
       <MoodCheckInCard />
       <GettingStartedCard me={me} />
+      {!none && (
+        <details className="fold narrow">
+          <summary>Join another class</summary>
+          <JoinClass onJoined={reload} />
+        </details>
+      )}
     </div>
   );
 }

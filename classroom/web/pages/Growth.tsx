@@ -105,8 +105,7 @@ export function StudyHubPage({ tab }: { tab: string }) {
   return (
     <div className="page">
       <h1>Study hub</h1>
-      <p className="muted">Get ready for tests, review flashcards, set goals for the week and keep your best work.</p>
-      <Tabs
+            <Tabs
         active={tab}
         onChange={(t) => go(`study/${t}`)}
         tabs={[
@@ -132,7 +131,7 @@ function PracticeTestButton({ classId, label = 'Start a practice test' }: { clas
   const act = useAction();
   return (
     <>
-      <button className="primary" disabled={act.busy} onClick={() => act.run(async () => go(`assignment/${(await api<{ id: string }>('POST', '/me/practice-test', { classId })).id}`))}>
+      <button disabled={act.busy} onClick={() => act.run(async () => go(`assignment/${(await api<{ id: string }>('POST', '/me/practice-test', { classId })).id}`))}>
         {act.busy ? 'Making your test…' : label}
       </button>
       <Err msg={act.error} />
@@ -222,7 +221,7 @@ function FlashcardsTab() {
           </div>
           <div className="row between top-gap">
             <span>{d.dueCount ? `${d.dueCount} to review` : 'All caught up'}</span>
-            <button className="primary" disabled={!d.dueCount} onClick={() => setOpen(d.classId)}>
+            <button disabled={!d.dueCount} onClick={() => setOpen(d.classId)}>
               Review
             </button>
           </div>
@@ -711,7 +710,7 @@ export function ChallengesCard({ classId, staff }: { classId: string; staff: boo
             <span>in</span>
             <input type="number" aria-label="Days" min={1} max={60} value={days} onChange={(e) => setDays(Number(e.target.value))} style={{ width: 70 }} />
             <span>days</span>
-            <button className="primary" disabled={act.busy} onClick={() => act.run(async () => (await api('POST', `/classes/${classId}/challenges`, { kind, target, days }), list.reload()))}>
+            <button disabled={act.busy} onClick={() => act.run(async () => (await api('POST', `/classes/${classId}/challenges`, { kind, target, days }), list.reload()))}>
               Start challenge
             </button>
           </div>

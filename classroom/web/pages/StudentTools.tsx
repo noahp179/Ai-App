@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { LITERACY } from '../../literacy';
 import type { FeedbackRequest, ReminderGroup, ReminderHow, ReminderPrefs, VolunteerEntry, WorkStep } from '../../shared';
-import { api, fmtDate, useLoad, noStop } from '../api';
+import { api, useLoad } from '../api';
 import { Badge, copyText, Err, Loading, Md, Tabs, useAction, sure } from '../ui';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -88,7 +88,7 @@ export function RemindersCard({ parent }: { parent?: boolean }) {
 }
 
 // ---------- break it down ----------
-export function StepsCard({ assignmentId, dueAt }: { assignmentId: string; dueAt: string | null }) {
+export function StepsCard({ assignmentId }: { assignmentId: string }) {
   const { data, setData } = useLoad<WorkStep[]>(`/assignments/${assignmentId}/steps`);
   const [draft, setDraft] = useState<{ title: string; dueOn: string; done?: boolean }[] | null>(null);
   const a = useAction();
@@ -126,16 +126,12 @@ export function StepsCard({ assignmentId, dueAt }: { assignmentId: string; dueAt
     );
   if (!data.length)
     return (
-      <section className="card row between wrap">
-        <div>
-          <strong>Big project?</strong>
-          <div className="muted small">Split it into small steps, each with its own day{dueAt ? `, before ${noStop(fmtDate(dueAt))}` : ''}.</div>
-          <Err msg={a.error} />
-        </div>
-        <button disabled={a.busy} onClick={() => void a.run(async () => setDraft(await api('POST', `/assignments/${assignmentId}/steps/suggest`)))}>
-          {a.busy ? 'Planning…' : 'Break it down'}
+      <p>
+        <button className="link" disabled={a.busy} onClick={() => void a.run(async () => setDraft(await api('POST', `/assignments/${assignmentId}/steps/suggest`)))}>
+          {a.busy ? 'Planning…' : 'Split this into smaller steps'}
         </button>
-      </section>
+        <Err msg={a.error} />
+      </p>
     );
   const done = data.filter((s) => s.done).length;
   return (

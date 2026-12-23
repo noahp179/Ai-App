@@ -192,19 +192,13 @@ export function OnboardingLayer({ me }: { me: Me }) {
           }}
         />
       )}
-      {earned && (
+      {earned && v.role === 'student' && (
         <div className="toast badge-toast" role="status">
-          {v.role === 'student' ? (
-            <>
-              <span className="badge-sticker big">{earned.badge}</span>
-              <div>
-                <strong>Badge earned: {earned.badgeName}</strong>
-                <div className="muted small">{earned.title} · +10 points</div>
-              </div>
-            </>
-          ) : (
-            <strong>Done: {earned.title}</strong>
-          )}
+          <span className="badge-sticker big">{earned.badge}</span>
+          <div>
+            <strong>Badge earned: {earned.badgeName}</strong>
+            <div className="muted small">{earned.title} · +10 points</div>
+          </div>
         </div>
       )}
     </>
@@ -962,7 +956,7 @@ function ParentLinkStep() {
     <div>
       <div className="ob-step-emoji">🔗</div>
       <h2>Connect to your child</h2>
-      <p className="muted">Ask your child to open TeachAID, go to My progress, then Invite a parent. They’ll get a code for you.</p>
+      <p className="muted">Ask your child to open TeachAID, go to My progress and make a parent code for you.</p>
       {ok ? (
         <p className="ob-ok">✓ Connected.</p>
       ) : (

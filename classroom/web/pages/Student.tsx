@@ -336,11 +336,6 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
         </div>
         <LateNote key={data.submission?.submittedAt ?? 'open'} assignmentId={assignmentId} />
         {data.instructions && <Md text={data.instructions} />}
-        {started && data.kind !== 'test' && !data.lockdown && (
-          <p>
-            <a href={`#/assignment/${assignmentId}/print`}>Print this</a>
-          </p>
-        )}
         {data.materials && <ReadingNotes assignmentId={assignmentId} text={data.materials} level={data.readingLevel} />}
         {!started ? (
           <div className="card">
@@ -454,7 +449,12 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
             <Err msg={a.error} />
           </>
         )}
-        {data.kind === 'homework' && !data.timeLimitMin && !submitted && !locked && <StepsCard assignmentId={assignmentId} dueAt={data.dueAt} />}
+        {started && data.kind !== 'test' && !data.lockdown && (
+          <p>
+            <a href={`#/assignment/${assignmentId}/print`}>Print this</a>
+          </p>
+        )}
+        {data.kind === 'homework' && !data.timeLimitMin && !submitted && !locked && <StepsCard assignmentId={assignmentId} />}
       </div>
       {showTutor && (
         <div className="work-side" ref={submitted ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}>

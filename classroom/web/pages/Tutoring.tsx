@@ -109,9 +109,9 @@ export function DraftReplay({ assignmentId, studentId, questionId }: { assignmen
   const jump = words(cur.text) - words(prev);
   const fbBefore = d.data.feedback.filter((f) => f.at <= cur.at).length;
   return (
-    <div className="replay">
+    <details className="replay fold">
+      <summary>Replay how it was written</summary>
       <div className="row between wrap">
-        <span className="field-label">Replay how it was written</span>
         <span className="muted small">
           Draft {at + 1} of {snaps.length} · {time(cur.at)} · {words(cur.text)} words {jump > 0 ? `(+${jump})` : jump < 0 ? `(${jump})` : ''}
           {jump >= 80 && <Badge tone="warn">Big jump</Badge>}
@@ -122,7 +122,7 @@ export function DraftReplay({ assignmentId, studentId, questionId }: { assignmen
       <div className="muted small">
         {fbBefore ? `Asked the essay coach ${fbBefore} time${fbBefore === 1 ? '' : 's'} by this point.` : 'No essay coach feedback yet at this point.'} {d.data.pastes.length ? `${d.data.pastes.length} paste${d.data.pastes.length === 1 ? '' : 's'} in this answer.` : ''}
       </div>
-    </div>
+    </details>
   );
 }
 

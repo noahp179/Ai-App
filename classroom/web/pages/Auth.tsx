@@ -101,7 +101,7 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
           </Field>
         )}
         {mode === 'parent' && (
-          <Field label="Parent code" hint="Your child makes this under My progress, then Invite a parent.">
+          <Field label="Parent code" hint="Your child makes this under My progress.">
             <input required value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} />
           </Field>
         )}

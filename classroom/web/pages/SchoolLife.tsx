@@ -694,7 +694,7 @@ function WeekGrid({ bells, slots, sub }: { bells: BellPeriod[]; slots: Timetable
   for (const s of slots) if (!rows.some((b) => b.starts < s.ends && s.starts < b.ends)) rows.push({ name: '', starts: s.starts, ends: s.ends });
   rows.sort((a, b) => a.starts.localeCompare(b.starts));
   return (
-    <div className="week-grid" role="table">
+    <div className="week-grid">
       <div />
       {WEEK.slice(1).map((d) => (
         <strong key={d}>{d}</strong>
@@ -820,7 +820,7 @@ export function SchoolTimetableTab() {
           ))}
         </div>
         <button className="primary" disabled={a.busy || !data.bells.length} onClick={() => void a.run(async () => (await api('PUT', `/school/timetable/${classId}`, f), reload()))}>
-          Save
+          Save bell times
         </button>
         <Err msg={a.error} />
       </section>
@@ -920,7 +920,7 @@ export function BookingsPage({ isAdmin }: { isAdmin: boolean }) {
                       ) : s.free > 0 ? (
                         <button
                           className={pick?.item.id === it.id && pick.period === i ? 'slot free active' : 'slot free'}
-                          aria-label={`Book ${it.name}, ${data.bells[i]!.name}`}
+                          aria-label={`${it.quantity > 1 ? `${s.free} free` : 'Free'}. Book ${it.name}, ${data.bells[i]!.name}`}
                           onClick={() => {
                             setPick({ item: it, period: i });
                             setF({ quantity: 1, weeks: 1, why: '' });

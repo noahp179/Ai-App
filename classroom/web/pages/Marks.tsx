@@ -238,49 +238,51 @@ function Card({ card }: { card: ReportCard }) {
       {card.classes.length === 0 ? (
         <p className="muted">No marks have been released for this term yet.</p>
       ) : (
-        <table className="compact">
-          <thead>
-            <tr>
-              <th>Class</th>
-              <th>Teacher</th>
-              <th>Mark</th>
-              {cats.map((c) => (
-                <th key={c} title={c}>
-                  {c.split(' ')[0]}
-                </th>
-              ))}
-              <th title="How well the student used AI to learn, out of 100">AI-use skill</th>
-              <th>Work done</th>
-              <th>Missing</th>
-              <th>Late</th>
-              <th>Absences</th>
-            </tr>
-          </thead>
-          <tbody>
-            {card.classes.map((k) => (
-              <tr key={k.id}>
-                <td>
-                  <strong>{k.name}</strong>
-                </td>
-                <td>{k.teacherName}</td>
-                <td>
-                  <strong className="report-mark">{k.mark}</strong>
-                </td>
+        <div className="table-wrap">
+          <table className="compact">
+            <thead>
+              <tr>
+                <th>Class</th>
+                <th>Teacher</th>
+                <th>Mark</th>
                 {cats.map((c) => (
-                  <td key={c}>{k.byCategory.find((b) => b.name === c)?.mark ?? '–'}</td>
+                  <th key={c} title={c}>
+                    {c.split(' ')[0]}
+                  </th>
                 ))}
-                <td>{k.aiSkill}</td>
-                <td>{k.completed}</td>
-                <td>{k.missing}</td>
-                <td>{k.late}</td>
-                <td>
-                  {k.absences}
-                  {k.lateArrivals ? <span className="muted small"> · {k.lateArrivals} late</span> : null}
-                </td>
+                <th title="How well the student used AI to learn, out of 100">AI-use skill</th>
+                <th>Work done</th>
+                <th>Missing</th>
+                <th>Late</th>
+                <th>Absences</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {card.classes.map((k) => (
+                <tr key={k.id}>
+                  <td>
+                    <strong>{k.name}</strong>
+                  </td>
+                  <td>{k.teacherName}</td>
+                  <td>
+                    <strong className="report-mark">{k.mark}</strong>
+                  </td>
+                  {cats.map((c) => (
+                    <td key={c}>{k.byCategory.find((b) => b.name === c)?.mark ?? '–'}</td>
+                  ))}
+                  <td>{k.aiSkill}</td>
+                  <td>{k.completed}</td>
+                  <td>{k.missing}</td>
+                  <td>{k.late}</td>
+                  <td>
+                    {k.absences}
+                    {k.lateArrivals ? <span className="muted small"> · {k.lateArrivals} late</span> : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       <p className="muted small report-key">
         {card.scale === 'levels'
@@ -629,7 +631,7 @@ export function MarksSettings() {
             })
           }
         >
-          Save
+          Save marks and terms
         </button>
         {saved && <span className="ok small">Saved.</span>}
       </div>

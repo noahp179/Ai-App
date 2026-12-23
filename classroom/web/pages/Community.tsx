@@ -134,27 +134,22 @@ export function useNews(myName?: string) {
   return { news: (list.data ?? []).filter((a) => !hidden.includes(a.id) && a.author !== myName), hide };
 }
 
+/** News at the top of a home page, one line each. */
 export function AnnouncementsBar() {
   const { news, hide } = useNews();
-  const shown = news.slice(0, 3);
-  if (!shown.length) return null;
+  return news.slice(0, 3).map((a) => <NewsLine key={a.id} a={a} onHide={() => hide(a.id)} />);
+}
+
+export function NewsLine({ a, onHide }: { a: Announcement; onHide: () => void }) {
   return (
-    <div className="ann-bar">
-      {shown.map((a) => (
-        <div key={a.id} className={a.pinned ? 'ann pinned' : 'ann'}>
-          <div className="ann-head">
-            <span className="ann-icon">📣</span>
-            <strong>{a.title}</strong>
-            <span className="muted small">
-              {a.author} · {fmtDate(a.createdAt)}
-            </span>
-            <button className="link ann-x" onClick={() => hide(a.id)} aria-label="Hide">
-              Hide
-            </button>
-          </div>
-          {a.body && <div className="ann-body">{a.body}</div>}
-        </div>
-      ))}
+    <div className={a.pinned ? 'news-line pinned' : 'news-line'}>
+      <div>
+        <strong>{a.title}</strong>
+        {a.body && <div className="small pre">{a.body}</div>}
+      </div>
+      <button className="link" aria-label={`Hide ${a.title}`} onClick={onHide}>
+        Hide
+      </button>
     </div>
   );
 }
@@ -227,7 +222,7 @@ export function AnnouncementsPage({ me }: { me: Me }) {
                 {AUDIENCE_LABELS[a.audience] ?? a.audience}
                 {a.grades.length ? ` · grade ${a.grades.join(', ')}` : ''}
                 {a.classes.length ? ` · ${a.classes.map((k) => k.name).join(', ')}` : ''} · {a.author} · {fmtDate(a.createdAt)} · reached {a.reach}
-                {a.expiresOn ? ` · until ${a.expiresOn}` : ''}
+                {a.expiresOn ? ` · until ${fmtDate(`${a.expiresOn}T12:00:00`).replace(/, [^,]*$/, '')}` : ''}
               </div>
             </div>
             <button className="link" onClick={() => sure('Remove this announcement for everyone who got it?', 'Remove it', () => act.run(async () => (await api('DELETE', `/announcements/${a.id}`), list.reload())))}>
@@ -275,7 +270,7 @@ export function InterviewsTeacherPage() {
             to <input type="time" value={to} onChange={(e) => setTo(e.target.value)} />
           </label>
           <label className="row">
-            <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
+            <select aria-label="Length of each interview" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
               {[5, 10, 15, 20, 30].map((m) => (
                 <option key={m} value={m}>
                   {m} minutes each
@@ -284,7 +279,7 @@ export function InterviewsTeacherPage() {
             </select>
           </label>
           <label className="row">
-            <select value={gap} onChange={(e) => setGap(Number(e.target.value))}>
+            <select aria-label="Break between interviews" value={gap} onChange={(e) => setGap(Number(e.target.value))}>
               {[0, 5, 10].map((m) => (
                 <option key={m} value={m}>
                   {m ? `${m} min break between` : 'No break'}
@@ -785,7 +780,7 @@ export function PaymentSettings() {
         </select>
         {cur === 'stripe' && <input type="password" placeholder={d.data.hasKey ? 'Secret key saved. Paste a new one to replace it.' : 'Stripe secret key (sk_live_… or sk_test_…)'} value={key} onChange={(e) => setKey(e.target.value)} style={{ minWidth: 340 }} />}
         <button className="primary" disabled={act.busy} onClick={() => act.run(async () => (await api('PUT', '/school/payments', { provider: cur, key }), setKey(''), setProvider(null), d.reload()))}>
-          Save
+          Save payments
         </button>
       </div>
       <Err msg={act.error} />
