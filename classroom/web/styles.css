@@ -152,7 +152,7 @@ table { width: 100%; border-collapse: collapse; background: var(--panel); border
 th, td { text-align: left; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--line); vertical-align: middle; }
 tbody tr:last-child td { border-bottom: none; }
 td .row { flex-wrap: nowrap; }
-th { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: var(--tint); }
+th { font-size: var(--text-xs); color: var(--muted); background: var(--tint); }
 .gradebook td, .gradebook th { white-space: nowrap; }
 
 /* stream */
@@ -1475,6 +1475,7 @@ body:has(.badge-toast) .toast:not(.badge-toast) { display: none; }
   .stack td.main { grid-column: 2; grid-row: 1; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
   .stack td[data-label]:not(.main)::before { content: attr(data-label); float: left; max-width: 60%; padding-right: var(--space-4); color: var(--muted); font-weight: 400; text-align: left; }
   .stack td:not([data-label]):not(.main) { text-align: left; }
+  .stack.gradebook td[data-label]:not(.main) { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0; }
   .stack td:empty { display: none; }
   .stack td:has(> :is(textarea, input, select, .field)) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
   .stack td:has(> :is(textarea, input, select, .field)) > * { flex: 1 1 160px; }
@@ -1599,6 +1600,7 @@ body:has(.badge-toast) .toast:not(.badge-toast) { display: none; }
 @media (max-width: 760px) { .mood-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--space-1); } .mood-btn { min-width: 0; padding: var(--space-2) 0; font-size: var(--text-xs); white-space: normal; } }
 .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: var(--space-4); align-items: start; }
 .settings .card { margin: 0; }
+.settings > div > * + .card { margin-top: var(--space-4); }
 .settings .row { flex-wrap: wrap; }
 .settings .narrow { max-width: none; }
 .section-fold > summary .badge { margin-left: var(--space-2); }
@@ -1792,8 +1794,7 @@ main :is(p, .hint) { max-width: 76ch; }
 /* Tables on tablets and small laptops: tighter cells, and labels that stay on one line. */
 @media (min-width: 761px) {
   td .badge { white-space: nowrap; }
-  :is(.report-table, .marks-table) :is(th, td) { padding-inline: var(--space-2); letter-spacing: 0; }
-  :is(.report-table, .marks-table) th { text-transform: none; }
+  :is(.report-table, .marks-table) :is(th, td) { padding-inline: var(--space-2); }
   .report-table td:first-child { min-width: 104px; }
 }
 @media (min-width: 761px) and (max-width: 1000px) {
