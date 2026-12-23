@@ -121,17 +121,23 @@ function TargetPicker({ isAdmin, classIds, setClassIds, grades, setGrades }: { i
 
 // ---------- announcements ----------
 
-export function AnnouncementsBar() {
+/** News this person hasn't hidden yet. Their own posts are left out, because they already know. */
+export function useNews(myName?: string) {
   const list = useLoad<Announcement[]>('/announcements');
   const [hidden, setHidden] = useState<string[]>(() => JSON.parse(localStorage.getItem('teachaid.hiddenAnn') ?? '[]') as string[]);
-  const shown = (list.data ?? []).filter((a) => !hidden.includes(a.id)).slice(0, 3);
-  if (!shown.length) return null;
   const hide = (id: string) => {
     void api('POST', `/announcements/${id}/read`).catch(() => {});
     const next = [...hidden, id];
     setHidden(next);
     localStorage.setItem('teachaid.hiddenAnn', JSON.stringify(next.slice(-100)));
   };
+  return { news: (list.data ?? []).filter((a) => !hidden.includes(a.id) && a.author !== myName), hide };
+}
+
+export function AnnouncementsBar() {
+  const { news, hide } = useNews();
+  const shown = news.slice(0, 3);
+  if (!shown.length) return null;
   return (
     <div className="ann-bar">
       {shown.map((a) => (

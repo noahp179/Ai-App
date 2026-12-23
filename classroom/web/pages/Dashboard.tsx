@@ -1,12 +1,14 @@
+import { useEffect, useRef, type ReactNode } from 'react';
 import { ago, fmtDate, useEvents, useLoad } from '../api';
-import { Badge, Loading, pct, tone } from '../ui';
+import { Loading, pct } from '../ui';
+import { useNews } from './Community';
+import { TodayCard } from './Daily';
 
 interface Dash {
   classes: { id: string; name: string; subject: string; joinCode: string; studentCount: number; average: number | null; aiAverage: number | null; missing: number; toReview: number; late: number }[];
   toReview: { assignmentId: string; title: string; classId: string; className: string; studentId: string; studentName: string; submittedAt: string }[];
   flagged: { sessionId: string; studentId: string; studentName: string; assignmentTitle: string | null; classId: string; className: string; kinds: string[]; count: number; lastAt: string }[];
   atRisk: { studentId: string; name: string; classId: string; className: string; average: number | null; missing: number }[];
-  recent: { assignmentId: string; title: string; className: string; studentId: string; studentName: string; submittedAt: string; percent: number | null; late: boolean }[];
 }
 
 const KIND: Record<string, string> = {
@@ -23,131 +25,210 @@ const KIND: Record<string, string> = {
   safety: 'safety concern',
 };
 
-export function TeacherDashboard() {
-  const { data, error, reload } = useLoad<Dash>('/dashboard');
-  useEvents((ev) => (ev === 'submitted' || ev === 'ai.message' || ev === 'safety') && reload());
-  if (!data) return <Loading error={error} />;
+/** The first few of a list, with the rest folded. */
+function Short({ rows, show = 5 }: { rows: ReactNode[]; show?: number }) {
   return (
     <>
-      <div className="grid cards">
-        {data.classes.map((k) => (
-          <a key={k.id} className="card class-card" href={`#/class/${k.id}/grades`}>
-            <div className="row between">
-              <div className="class-name">{k.name}</div>
-              <span className="muted small">code {k.joinCode}</span>
-            </div>
-            <div className="muted small">{k.studentCount} students</div>
-            <div className="mini-stats">
-              <div>
-                <div className="mid-num">{pct(k.average)}</div>
-                <div className="muted small">class average</div>
-              </div>
-              <div>
-                <div className="mid-num">{k.aiAverage === null ? '–' : Math.round(k.aiAverage)}</div>
-                <div className="muted small">AI-use score</div>
-              </div>
-            </div>
-            <div className="row wrap">
-              {k.toReview > 0 && <Badge tone="warn">{k.toReview} to grade</Badge>}
-              {k.missing > 0 && <Badge tone="bad">{k.missing} missing</Badge>}
-              {k.late > 0 && <Badge>{k.late} late</Badge>}
-            </div>
+      <ul className="list">{rows.slice(0, show)}</ul>
+      {rows.length > show && (
+        <details className="fold">
+          <summary>Show {rows.length - show} more</summary>
+          <ul className="list">{rows.slice(show)}</ul>
+        </details>
+      )}
+    </>
+  );
+}
+
+/** One button for a new assignment. With several classes it opens a list of them. */
+function NewAssignment({ classes }: { classes: Dash['classes'] }) {
+  const box = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const close = (e: Event) => {
+      if (!box.current?.open) return;
+      if (e instanceof KeyboardEvent ? e.key !== 'Escape' : box.current.contains(e.target as Node)) return;
+      box.current.open = false;
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, []);
+  if (classes.length === 1)
+    return (
+      <a className="button" href={`#/new-assignment/${classes[0]!.id}`}>
+        New assignment
+      </a>
+    );
+  return (
+    <details className="menu" ref={box}>
+      <summary className="button">New assignment</summary>
+      <div className="menu-list">
+        {classes.map((k) => (
+          <a key={k.id} href={`#/new-assignment/${k.id}`}>
+            {k.name}
           </a>
         ))}
       </div>
+    </details>
+  );
+}
 
-      <div className="dash-grid">
-        <section className="card">
-          <div className="row between">
-            <h3>Waiting for you to grade</h3>
-            <Badge tone="warn">{data.toReview.length}</Badge>
+/** What a teacher needs between two classes: today's periods, work to grade, who to check on, and the way into each class. */
+export function TeacherDashboard({ title, myName }: { title: ReactNode; myName: string }) {
+  const { data, error, reload } = useLoad<Dash>('/dashboard');
+  const { news, hide } = useNews(myName);
+  useEvents((ev) => (ev === 'submitted' || ev === 'ai.message' || ev === 'safety') && reload());
+  if (!data) return <Loading error={error} />;
+
+  const piles = new Map<string, Dash['toReview']>();
+  for (const r of data.toReview) piles.set(r.assignmentId, [...(piles.get(r.assignmentId) ?? []), r]);
+  const worried = data.flagged.filter((f) => f.kinds.includes('safety'));
+  const chats = data.flagged.filter((f) => !f.kinds.includes('safety'));
+  const words = (s: Dash['atRisk'][number]) => [s.average !== null && s.average < 60 && `${pct(s.average)} average`, s.missing > 0 && `${s.missing} missing`].filter(Boolean).join(', ');
+
+  return (
+    <>
+      <div className="page-head">
+        <h1>{title}</h1>
+        <NewAssignment classes={data.classes} />
+      </div>
+      {news
+        .filter((a) => a.pinned)
+        .slice(0, 1)
+        .map((a) => (
+          <div key={a.id} className="news-top">
+            <div>
+              <strong>{a.title}</strong>
+              <div>{a.body}</div>
+            </div>
+            <button className="link" aria-label={`Hide ${a.title}`} onClick={() => hide(a.id)}>
+              Hide
+            </button>
           </div>
-          {data.toReview.length === 0 ? (
-            <p className="muted">All caught up.</p>
-          ) : (
+        ))}
+      {worried.length > 0 && (
+        <section className="card urgent">
+          <h3>Check on these students first</h3>
+          <Short
+            rows={worried.map((f) => (
+              <li key={f.sessionId}>
+                <a href={`#/class/${f.classId}/live/${f.sessionId}`}>
+                  <strong>{f.studentName}</strong>
+                </a>
+                <div className="muted small">
+                  May be in danger, from a tutor chat · {f.className} · {ago(f.lastAt)}
+                </div>
+              </li>
+            ))}
+          />
+        </section>
+      )}
+      <div className="teacher-home">
+        <div>
+          <TodayCard staff />
+          <section className="card">
+            <h3>To grade</h3>
+            {piles.size === 0 ? (
+              <p className="muted">Nothing to grade.</p>
+            ) : (
+              <Short
+                rows={[...piles.values()].map((p) => (
+                  <li key={p[0]!.assignmentId}>
+                    <a className="row between" href={`#/work/${p[0]!.assignmentId}/${p[0]!.studentId}`}>
+                      <span>
+                        <strong>{p[0]!.title}</strong>
+                        <span className="muted small block">
+                          {p[0]!.className} · waiting since {fmtDate(p[0]!.submittedAt).replace(/, [^,]*$/, '')}
+                        </span>
+                      </span>
+                      <span className="count">{p.length}</span>
+                    </a>
+                  </li>
+                ))}
+              />
+            )}
+          </section>
+        </div>
+        <div>
+          <section className="card no-sidebar-only">
+            <h3>Your classes</h3>
             <ul className="list">
-              {data.toReview.slice(0, 8).map((r) => (
-                <li key={`${r.assignmentId}-${r.studentId}`}>
-                  <a href={`#/work/${r.assignmentId}/${r.studentId}`}>
-                    <strong>{r.studentName}</strong> · {r.title}
+              {data.classes.map((k) => (
+                <li key={k.id}>
+                  <a className="row between" href={`#/class/${k.id}`}>
+                    <span>
+                      <strong>{k.name}</strong>
+                      <span className="muted small block">{k.studentCount} students</span>
+                    </span>
+                    {k.average !== null && <span className="muted small">{pct(k.average)} average</span>}
                   </a>
-                  <div className="muted small">
-                    {r.className} · turned in {ago(r.submittedAt)}
-                  </div>
                 </li>
               ))}
             </ul>
+          </section>
+          <section className="card">
+            <h3>Students to check on</h3>
+            {data.atRisk.length === 0 ? (
+              <p className="muted">Everyone is on track.</p>
+            ) : (
+              <Short
+                rows={data.atRisk.map((s) => (
+                  <li key={`${s.classId}-${s.studentId}`}>
+                    <a href={`#/class/${s.classId}/student/${s.studentId}`}>
+                      <strong>{s.name}</strong>
+                      <span className="muted small block">
+                        {s.className} · {words(s)}
+                      </span>
+                    </a>
+                  </li>
+                ))}
+              />
+            )}
+            {chats.length > 0 && (
+              <details className="fold">
+                <summary>
+                  {chats.length} tutor {chats.length === 1 ? 'chat' : 'chats'} where a student pushed the rules this week
+                </summary>
+                <ul className="list">
+                  {chats.map((f) => (
+                    <li key={f.sessionId}>
+                      <a href={`#/class/${f.classId}/live/${f.sessionId}`}>
+                        <strong>{f.studentName}</strong>
+                        <span className="muted small block">
+                          {f.className} · {f.kinds.map((k) => KIND[k] ?? k).join(', ')} · {ago(f.lastAt)}
+                        </span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </section>
+          {news.some((a) => !a.pinned) && (
+            <section className="card">
+              <h3>News</h3>
+              <ul className="list">
+                {news
+                  .filter((a) => !a.pinned)
+                  .slice(0, 3)
+                  .map((a) => (
+                    <li key={a.id}>
+                      <div className="row between">
+                        <strong>{a.title}</strong>
+                        <button className="link" aria-label={`Hide ${a.title}`} onClick={() => hide(a.id)}>
+                          Hide
+                        </button>
+                      </div>
+                      <div className="small">{a.body}</div>
+                    </li>
+                  ))}
+              </ul>
+            </section>
           )}
-          {data.toReview.length > 8 && <a className="small" href={`#/work/${data.toReview[0]!.assignmentId}/${data.toReview[0]!.studentId}`}>Start grading, then use Next student →</a>}
-        </section>
-
-        <section className="card">
-          <div className="row between">
-            <h3>Flagged AI chats this week</h3>
-            <Badge tone="bad">{data.flagged.length}</Badge>
-          </div>
-          {data.flagged.length === 0 ? (
-            <p className="muted">No flags.</p>
-          ) : (
-            <ul className="list">
-              {data.flagged.slice(0, 8).map((f) => (
-                <li key={f.sessionId}>
-                  <a href={`#/class/${f.classId}/live/${f.sessionId}`}>
-                    <strong>{f.studentName}</strong> · {f.assignmentTitle ?? 'AI tutor, outside assignments'}
-                  </a>
-                  <div className="muted small">
-                    {f.className} · {f.kinds.map((k) => KIND[k] ?? k).join(', ')} · {ago(f.lastAt)}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className="card">
-          <div className="row between">
-            <h3>Students who may need help</h3>
-            <Badge>{data.atRisk.length}</Badge>
-          </div>
-          <p className="muted small">Average under 60%, or two or more missing assignments.</p>
-          {data.atRisk.length === 0 ? (
-            <p className="muted">Everyone is on track.</p>
-          ) : (
-            <ul className="list">
-              {data.atRisk.slice(0, 8).map((s) => (
-                <li key={`${s.classId}-${s.studentId}`} className="row between">
-                  <a href={`#/class/${s.classId}/student/${s.studentId}`}>
-                    <strong>{s.name}</strong> <span className="muted small">· {s.className}</span>
-                  </a>
-                  <span>
-                    <Badge tone={tone(s.average)}>{pct(s.average)}</Badge>
-                    {s.missing > 0 && <Badge tone="bad">{s.missing} missing</Badge>}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className="card">
-          <h3>Recently turned in</h3>
-          {data.recent.length === 0 ? (
-            <p className="muted">Nothing yet.</p>
-          ) : (
-            <ul className="list">
-              {data.recent.map((r) => (
-                <li key={`${r.assignmentId}-${r.studentId}`} className="row between">
-                  <a href={`#/work/${r.assignmentId}/${r.studentId}`}>
-                    <strong>{r.studentName}</strong> · {r.title}
-                  </a>
-                  <span className="muted small">
-                    {r.late && <Badge tone="warn">Late</Badge>} {r.percent === null ? <Badge tone="warn">To grade</Badge> : <Badge tone={tone(r.percent)}>{pct(r.percent)}</Badge>} {fmtDate(r.submittedAt)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        </div>
       </div>
     </>
   );

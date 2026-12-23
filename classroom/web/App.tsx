@@ -418,7 +418,12 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
   const staff = me.role !== 'student';
   const none = !!classes && classes.length === 0;
   const hour = new Date().getHours();
-  const greeting = `Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}, ${greetName(me.name)}`;
+  const greeting = (
+    <>
+      Good {hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}
+      <span className="wide-only">, {greetName(me.name)}</span>
+    </>
+  );
   if (me.role === 'admin')
     return (
       <div className="page">
@@ -429,9 +434,7 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
         <GettingStartedCard me={me} />
         {!none && (
           <>
-            <h2 className="section-title">Classes you teach</h2>
-            <TodayCard staff />
-            <TeacherDashboard />
+            <TeacherDashboard title="Classes you teach" myName={me.name} />
           </>
         )}
         <details className="card narrow more">
@@ -443,26 +446,23 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
   if (staff)
     return (
       <div className="page">
-        <h1>{greeting}</h1>
-        <p className="muted">{none ? 'Start by creating your first class.' : 'Here’s what needs you today.'}</p>
-        <Err msg={error} />
         {none && (
-          <div className="card narrow">
-            <h3>Create your first class</h3>
-            <NewClass onMade={reload} />
-          </div>
-        )}
-        <GettingStartedCard me={me} />
-        <AnnouncementsBar />
-        {!none && (
           <>
-            <TodayCard staff />
-            <TeacherDashboard />
-            <details className="card narrow more">
-              <summary>Create another class</summary>
+            <h1>{greeting}</h1>
+            <div className="card narrow">
+              <h3>Create your first class</h3>
               <NewClass onMade={reload} />
-            </details>
+            </div>
           </>
+        )}
+        <Err msg={error} />
+        {classes && !none && <TeacherDashboard title={greeting} myName={me.name} />}
+        <GettingStartedCard me={me} />
+        {!none && (
+          <details className="fold narrow">
+            <summary>Create another class</summary>
+            <NewClass onMade={reload} />
+          </details>
         )}
       </div>
     );

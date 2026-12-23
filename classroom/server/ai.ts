@@ -290,13 +290,15 @@ const givesLetter = (reply: string, q: Question): boolean => {
 
 /**
  * Outside an assignment the guard covers every open question in every class. A bare number such as 6 would then block
- * almost any reply, so a number only counts there when the chat is about that question.
+ * almost any reply, so a number only counts there when the student's own messages share two words or numbers with the question.
  */
-export const questionsInPlay = (questions: Question[], chat: string): Question[] => {
-  const about = new Set(keyTerms(chat));
+export const questionsInPlay = (questions: Question[], asked: string): Question[] => {
+  const parts = (text: string) => new Set([...keyTerms(text), ...(text.match(/\d+/g) ?? [])]);
+  const about = parts(asked);
   return questions.filter((q) => {
-    const terms = keyTerms(q.prompt);
-    return q.type !== 'numeric' || !terms.length || terms.some((t) => about.has(t));
+    if (q.type !== 'numeric') return true;
+    const terms = [...parts(q.prompt)];
+    return terms.filter((t) => about.has(t)).length >= Math.min(2, terms.length);
   });
 };
 

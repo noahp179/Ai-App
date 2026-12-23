@@ -1943,7 +1943,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       return { messages: [sm, m], remaining: Math.max(0, policy.maxMessages - used - 1) };
     }
     // A debate partner may say "that's right"; it still may not give away an assigned answer.
-    const guarded = a ? questions : questionsInPlay(questions, `${rows.map((m) => m.content).join(' ')} ${reply}`);
+    const guarded = a ? questions : questionsInPlay(questions, rows.filter((m) => m.role === 'student').map((m) => m.content).join(' '));
     const checked = scenario ? checkLeak(reply, guarded, policy.mode) : checkReply(reply, guarded, policy.mode);
     const cited = checked.flag ? [] : (policy.excerpts ?? []).filter((x) => checked.text.includes(`[${x.n}]`)).map(({ text: _text, ...x }) => x);
     const am = insertMsg(s.id, 'assistant', checked.text, checked.flag ? [checked.flag] : [], null, null, cited);

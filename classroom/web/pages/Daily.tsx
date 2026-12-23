@@ -25,12 +25,12 @@ export function TodayCard({ staff }: { staff: boolean }) {
   const { data } = useLoad<{ date: string; periods: TodayPeriod[] }>('/me/today');
   const [open, setOpen] = useState<string | null>(null);
   if (!data) return null;
+  const clock = new Date().toTimeString().slice(0, 5);
+  // Only the class happening now, or the next one, gets the filled button.
+  const next = data.periods.find((p) => !p.attendanceTaken && p.ends > clock);
   return (
     <div className="card today-card">
-      <div className="row between">
-        <h3 className="no-margin">Today · {fmtLong(data.date)}</h3>
-        {staff && <span className="muted small">{data.periods.length ? `${data.periods.length} periods` : ''}</span>}
-      </div>
+      <h3>Today · {fmtLong(data.date)}</h3>
       {data.periods.length === 0 ? (
         <p className="muted small">No classes on the timetable today.</p>
       ) : (
@@ -56,7 +56,7 @@ export function TodayCard({ staff }: { staff: boolean }) {
                       {p.attendanceTaken ? (
                         <Badge tone={p.absent.length ? 'warn' : 'good'}>{p.absent.length ? `${p.absent.length} absent` : 'All here'}</Badge>
                       ) : (
-                        <button className="small primary" onClick={() => go(`class/${p.classId}/attendance`)}>
+                        <button className={p === next ? 'small primary' : 'small'} onClick={() => go(`class/${p.classId}/attendance`)}>
                           Take attendance
                         </button>
                       )}
