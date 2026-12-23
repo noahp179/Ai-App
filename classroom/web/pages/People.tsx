@@ -75,10 +75,13 @@ export function PeopleTab({ find }: { find?: string }) {
                       {p.links.length === 0
                         ? 'None'
                         : p.links.map((l, i) => (
-                            <span key={l.href || i}>
-                              {i > 0 && ', '}
-                              {l.href ? <a href={`#/${l.href}`}>{l.text}</a> : l.text}
-                            </span>
+                            <Fragment key={l.href || i}>
+                              {i > 0 && ' '}
+                              <span className="one-link">
+                                {l.href ? <a href={`#/${l.href}`}>{l.text}</a> : l.text}
+                                {i < p.links.length - 1 && ','}
+                              </span>
+                            </Fragment>
                           ))}
                     </td>
                     <td className="main">

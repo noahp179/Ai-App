@@ -2034,7 +2034,7 @@ button.week-class:hover:not(:disabled) { border-color: var(--accent); background
 @media (min-width: 761px) {
   .row.toolbar > input.search { flex: 1 0 180px; }
   .gradebook th:not(.sticky-col) { min-width: 132px; }
-  .people-table td a { display: inline-block; }
+  .people-table .one-link { display: inline-block; }
 }
 @media (max-width: 760px) {
   .progress-stats { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2) var(--space-4); }
