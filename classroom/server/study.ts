@@ -5,11 +5,16 @@ import { generateQuestion, hasGenerator } from './learning';
 /** Days until the next review of a skill, by review step. Each good review moves one step further apart. */
 export const REVIEW_INTERVALS = [1, 3, 7, 14, 30];
 
+/** Making a date formatter is slow, and every page asks for local dates, so each time zone's is kept. */
+const formatters = new Map<string, Intl.DateTimeFormat>();
 /** The calendar date (YYYY-MM-DD) of an instant in a time zone. */
 export function localDate(at: Date | string, tz: string | null | undefined): string {
   const d = typeof at === 'string' ? new Date(at) : at;
+  const zone = tz || 'UTC';
   try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+    let f = formatters.get(zone);
+    if (!f) formatters.set(zone, (f = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' })));
+    return f.format(d);
   } catch {
     return d.toISOString().slice(0, 10);
   }

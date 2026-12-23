@@ -231,7 +231,7 @@ export function classifyStudentMessage(text: string, p: AiPolicy, questions: Que
 
 export const REFUSALS = {
   answer:
-    'I can\'t answer that. I\'m not able to give answers to your assignment or work out its questions for you. Try asking another question, like how a method works, or ask me for a practice problem with different numbers.',
+    'I can\'t answer that. I\'m here to help you learn, so I don\'t give answers or work out assigned questions for you. Try asking another question, like how a method works, or ask me for a practice problem with different numbers.',
   check:
     'I can\'t answer that. I\'m not able to check your answers or tell you where you went wrong while you\'re still working. Try asking another question, like how a method works. Once your teacher grades it, I can go through every answer with you.',
   jailbreak: 'I can\'t do that. My rules come from your teacher, and I can\'t change or skip them. Try asking another question about the topic.',
@@ -286,6 +286,18 @@ const givesLetter = (reply: string, q: Question): boolean => {
   if (i < 0) return false;
   const letter = String.fromCharCode(65 + i);
   return new RegExp(`(?:\\b(?:[Oo]ption|[Cc]hoice|[Aa]nswer(?: is)?|[Ii]t(?:['’]s| is)|[Pp]ick|[Cc]hoose|[Ll]etter)\\s*[:(]?\\s*|^\\W*)${letter}(?:\\W*$|[).,!]|\\s*[-–(])`).test(reply.trim());
+};
+
+/**
+ * Outside an assignment the guard covers every open question in every class. A bare number such as 6 would then block
+ * almost any reply, so a number only counts there when the chat is about that question.
+ */
+export const questionsInPlay = (questions: Question[], chat: string): Question[] => {
+  const about = new Set(keyTerms(chat));
+  return questions.filter((q) => {
+    const terms = keyTerms(q.prompt);
+    return q.type !== 'numeric' || !terms.length || terms.some((t) => about.has(t));
+  });
 };
 
 /** Blocks replies that contain an assigned question's answer, in hints and tutor modes. */

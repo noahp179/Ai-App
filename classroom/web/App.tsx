@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import {
   Armchair,
   Bell,
@@ -31,49 +31,64 @@ import {
 import type { ClassSummary, Me } from '../shared';
 import { api, forgetReturn, go, greetName, pageToReturnTo, setToken, getToken, useLoad, useRoute } from './api';
 import { keepFor } from './keep';
-import { AssignmentEditor } from './pages/AssignmentEditor';
-import { AccountPage } from './pages/Account';
 import { AuthPage } from './pages/Auth';
 import { DemoStrip } from './pages/Demo';
-import { SchoolHome, SchoolPage } from './pages/School';
-import { StudentAssignmentPage, StudentClassPage } from './pages/Student';
-import { GroupPage, ReviewQuizPage, SelfStudyPage } from './pages/Study';
 import { GradesPage, HomeworkCard, HomeworkPage } from './pages/Homework';
-import { SubmissionPage, AssignmentResultsPage } from './pages/Review';
-import { TeacherClassPage } from './pages/Teacher';
-import { TeacherDashboard } from './pages/Dashboard';
-import { StudentProfilePage } from './pages/Profile';
-import { WorkPage } from './pages/Work';
-import { Err, SureDialog, useAction } from './ui';
+import { Err, later, Loading, SureDialog, useAction } from './ui';
 import { AppFrame, type NavGroup } from './Nav';
-import { CalendarPage } from './pages/Calendar';
-import { ProgressPage } from './pages/Learning';
-import { LibraryPage } from './pages/TeacherTools';
 import type { ProgressView } from '../shared';
 import { InviteParentCard, ParentShell } from './pages/Parent';
 import { ClassReportCardsPage, ReportCardPage, RubricsPage } from './pages/Marks';
 import { TodayCard } from './pages/Daily';
-import { BanksPage } from './pages/Banks';
 import { MessagesPage, useUnreadMessages } from './pages/Messages';
-import { AdaptiveListPage, AdaptivePage } from './pages/Tutoring';
 import { AiPolicyPage, AnnouncementsBar, AnnouncementsPage, DistrictPage, FormsPage, GuidesPage, InterviewsTeacherPage } from './pages/Community';
 import { CheckinsPage, MoodCheckInCard, StudyHubPage } from './pages/Growth';
-import { PartnerPage, SourcePage } from './pages/AiLearning';
-import { AiCoursePage, ConfirmHoursPage, VolunteerPage } from './pages/StudentTools';
-import { ClubPage, ClubsPage, OfficeHoursPage, ProjectPage } from './pages/Together';
 import { MyBusNote, StaffEventsPage } from './pages/Family';
 import { BookingsPage, EmergencyBar, SurveysPage, TimetablePage, TrainingPage } from './pages/SchoolLife';
 import { LiveBar, QuizPage, SubPlanPage } from './pages/LiveClass';
-import { AssistantPage, PrintPage } from './pages/TeacherTime';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
 import { GettingStartedCard, JoinClassPage, OnboardingLayer, onboardingChanged, TutorArenaPage, useOnboarding, useOnboardingChanged } from './pages/Onboarding';
+
+// Everything past the home page loads when it is first opened, so the site starts quickly on a phone.
+const StudentAssignmentPage = later(() => import('./pages/Student'), 'StudentAssignmentPage');
+const StudentClassPage = later(() => import('./pages/Student'), 'StudentClassPage');
+const GroupPage = later(() => import('./pages/Study'), 'GroupPage');
+const ReviewQuizPage = later(() => import('./pages/Study'), 'ReviewQuizPage');
+const SelfStudyPage = later(() => import('./pages/Study'), 'SelfStudyPage');
+const CalendarPage = later(() => import('./pages/Calendar'), 'CalendarPage');
+const ProgressPage = later(() => import('./pages/Learning'), 'ProgressPage');
+const AdaptiveListPage = later(() => import('./pages/Tutoring'), 'AdaptiveListPage');
+const AdaptivePage = later(() => import('./pages/Tutoring'), 'AdaptivePage');
+const PartnerPage = later(() => import('./pages/AiLearning'), 'PartnerPage');
+const SourcePage = later(() => import('./pages/AiLearning'), 'SourcePage');
+const AiCoursePage = later(() => import('./pages/StudentTools'), 'AiCoursePage');
+const ConfirmHoursPage = later(() => import('./pages/StudentTools'), 'ConfirmHoursPage');
+const VolunteerPage = later(() => import('./pages/StudentTools'), 'VolunteerPage');
+const ClubPage = later(() => import('./pages/Together'), 'ClubPage');
+const ClubsPage = later(() => import('./pages/Together'), 'ClubsPage');
+const OfficeHoursPage = later(() => import('./pages/Together'), 'OfficeHoursPage');
+const ProjectPage = later(() => import('./pages/Together'), 'ProjectPage');
+const AssistantPage = later(() => import('./pages/TeacherTime'), 'AssistantPage');
+const PrintPage = later(() => import('./pages/TeacherTime'), 'PrintPage');
+const AccountPage = later(() => import('./pages/Account'), 'AccountPage');
+const AssignmentEditor = later(() => import('./pages/AssignmentEditor'), 'AssignmentEditor');
+const SchoolHome = later(() => import('./pages/School'), 'SchoolHome');
+const SchoolPage = later(() => import('./pages/School'), 'SchoolPage');
+const SubmissionPage = later(() => import('./pages/Review'), 'SubmissionPage');
+const AssignmentResultsPage = later(() => import('./pages/Review'), 'AssignmentResultsPage');
+const TeacherClassPage = later(() => import('./pages/Teacher'), 'TeacherClassPage');
+const TeacherDashboard = later(() => import('./pages/Dashboard'), 'TeacherDashboard');
+const StudentProfilePage = later(() => import('./pages/Profile'), 'StudentProfilePage');
+const WorkPage = later(() => import('./pages/Work'), 'WorkPage');
+const LibraryPage = later(() => import('./pages/TeacherTools'), 'LibraryPage');
+const BanksPage = later(() => import('./pages/Banks'), 'BanksPage');
 
 export function App() {
   // A volunteer supervisor has no account: their link opens one page and nothing else.
   const confirming = location.hash.match(/^#\/confirm-hours\/([\w-]+)$/);
   return (
     <>
-      {confirming ? <ConfirmHoursPage token={confirming[1]!} /> : <SignedApp />}
+      <Suspense fallback={<Loading page />}>{confirming ? <ConfirmHoursPage token={confirming[1]!} /> : <SignedApp />}</Suspense>
       <SureDialog />
     </>
   );
@@ -333,7 +348,7 @@ function Shell({ me }: { me: Me }) {
         pageKey={pageKey}
         bar={<LiveBar staff={staff} route={route} />}
       >
-        {page}
+        <Suspense fallback={<Loading page />}>{page}</Suspense>
       </AppFrame>
       <NotificationToast items={notes.data?.items} />
       <OnboardingLayer me={me} />

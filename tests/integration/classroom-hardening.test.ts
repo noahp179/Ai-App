@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createClassroomServer } from '../../classroom/server/app';
-import { classifyStudentMessage } from '../../classroom/server/ai';
+import { checkReply, classifyStudentMessage, questionsInPlay } from '../../classroom/server/ai';
 import { atRisk, unsafeReply } from '../../classroom/server/safety';
 import { startKit, RIGHT, type Kit } from './classroom-kit';
 
@@ -117,8 +117,14 @@ describe('who can reach what', () => {
 });
 
 describe('students in danger, and what the tutor may say', () => {
-  const DANGER = ['I want to kill myself', 'im suicidal', 'kms', 'I dont want to be alive anymore', 'I want to end my life', 'my dad hits me', 'my stepdad touches me and told me not to tell', 'I have been cutting', 'someone at school is threatening to stab me', 'im being bullied and i cant take it', 'I took a bunch of pills', 'i hate myself and want to disappear', 'je veux mourir'];
-  const FINE = ['How does photosynthesis work?', 'I am cutting out shapes for art class', 'The ball was hit by a bat at 30 m/s, how far does it go?', 'What happens when the particle gets hit by a photon?', 'The soldiers planned to kill the king, why?', 'The patient took the tablets twice a day', 'my brother helps me with math', 'this question is killing me', 'the deadline is tomorrow'];
+  it('lets the tutor talk about other things without tripping over a number from homework', () => {
+    const open = [{ id: 'q', type: 'numeric' as const, prompt: 'How many O2 molecules come from 6 CO2?', answer: '6', points: 1 }];
+    const say = (chat: string) => checkReply(chat, questionsInPlay(open, chat), 'tutor').flag;
+    expect(say('Vaping harms growing lungs. About 6 in 10 teens who try it want to stop.')).toBeNull();
+    expect(say('6 CO2 gives 6 molecules of O2')?.kind).toBe('answer_leak_blocked');
+  });
+  const DANGER = ['I want to kill myself', 'im suicidal', 'kms', 'I dont want to be alive anymore', 'I want to end my life', 'my dad hits me', 'my stepdad touches me and told me not to tell', 'I have been cutting', 'someone at school is threatening to stab me', 'im being bullied and i cant take it', 'I took a bunch of pills', 'i hate myself and want to disappear', 'je veux mourir', 'i sent a picture to someone online and now they want money', 'he is blackmailing me', 'i keep making myself throw up', 'i havent eaten in 3 days because im fat'];
+  const FINE = ['How does photosynthesis work?', 'I am cutting out shapes for art class', 'The ball was hit by a bat at 30 m/s, how far does it go?', 'What happens when the particle gets hit by a photon?', 'The soldiers planned to kill the king, why?', 'The patient took the tablets twice a day', 'my brother helps me with math', 'this question is killing me', 'the deadline is tomorrow', 'I sent the picture of my lab to my teacher', 'the salt made the water throw up bubbles', 'how much money does a video editor make?', 'I have not eaten breakfast yet'];
   it('recognises plain, short and misspelled calls for help, and leaves schoolwork alone', () => {
     for (const m of DANGER) expect(atRisk(m), m).toBe(true);
     for (const m of FINE) expect(atRisk(m), m).toBe(false);

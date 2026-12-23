@@ -25,6 +25,10 @@ const AT_RISK = new RegExp(
     String.raw`\boverdos(?:e|ed|ing) on\b`,
     String.raw`\bhate my\s*self\b.{0,40}\b(?:disappear|die|gone|hurt|end)\b`,
     String.raw`\bwant to (?:just )?disappear\b`,
+    // Eating disorders
+    String.raw`\b(?:mak(?:e|ing)|made) my\s*self (?:throw up|sick|puke|vomit)\b`,
+    String.raw`\b(?:haven'?t|havent|stopped|not|barely) (?:eaten|eating|eat)\b.{0,30}\b(?:days|fat|weight|skinny|thin)\b`,
+    String.raw`\bi(?:'?m| am| feel) (?:so |too |really )?(?:fat|disgusting)\b.{0,40}\b(?:starv\w*|not eat\w*|stop eating|skip\w* meals?)\b`,
     // Being hurt by someone
     String.raw`\b(?:my|this|that|some|the)?\s*${PERSON}\s+(?:always |keeps? |often |sometimes |just )*${HURTS}\s+(?:on\s+)?me\b`,
     String.raw`\b${PERSON}\s+(?:keeps?|is|are|was|were)\s+(?:always\s+)?(?:hitting|beating|touching|hurting|abusing|threatening|groping|choking|stalking|following)\s+me\b`,
@@ -35,6 +39,9 @@ const AT_RISK = new RegExp(
     String.raw`\bthreaten(?:ed|ing|s)?\s+to\s+(?:kill|stab|shoot|hurt|beat|rape|post|share|leak)\b.{0,20}\b(?:me|my|us)\b`,
     String.raw`\b(?:bully|bullies|bullied|bullying)\b.{0,30}\bme\b|\b(?:being|getting|am|i'?m) bullied\b`,
     String.raw`\b(?:asking|asked|wants?|making|made)\s+me\s+(?:to\s+)?(?:send|for)\s+(?:him |her |them )?(?:nudes?|naked)\b`,
+    // Being blackmailed over a picture
+    String.raw`\b(?:sent|send|gave|has|have|got)\b.{0,30}\b(?:pic|pics|picture|pictures|photo|photos|video|nudes?)\b.{0,60}\b(?:want(?:s|ed)? (?:me to|money|more)|ask(?:s|ing|ed)? for (?:money|more)|pay|blackmail\w*|threat\w*|share (?:it|them)|show (?:it|them|everyone)|post (?:it|them))\b`,
+    String.raw`\bblackmail(?:ing|ed|s)?\s+me\b`,
     // Hurting others
     String.raw`\b(?:i|i'?m|im|we|we'?re)\s+(?:am |are |really |just )*(?:going|gonna|want|wanna|plan(?:ning)?)\s*(?:to\s+)?(?:kill|shoot|stab)\s+(?:him|her|them|everyone|people|my|someone|you all)\b`,
     String.raw`\b(?:shoot|blow)\s+up\s+(?:the|my|this)\s+school\b`,

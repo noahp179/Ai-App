@@ -53,7 +53,7 @@ import type {
   OnboardingView,
 } from '../shared';
 import { STUDENT_TOOLS, thinkingKey } from '../shared';
-import { callModel, checkLeak, checkReply, NOT_IN_SOURCES, outsideSources, classifyStudentMessage, judgeMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ModelCall, type ReviewItem, type SchoolAi } from './ai';
+import { callModel, checkLeak, checkReply, questionsInPlay, NOT_IN_SOURCES, outsideSources, classifyStudentMessage, judgeMessage, demoReviewTutor, demoTutor, gate, PROVIDERS, reviewPrompt, systemPrompt, type ModelCall, type ReviewItem, type SchoolAi } from './ai';
 import { combine, gradeWork, readNumber, scoreAiUse, type LoggedMessage, type WrittenGrader } from './grading';
 import { FREE_FEATURES } from './freeAi';
 import { badAddress, readUrl, staticFiles } from './files';
@@ -453,14 +453,15 @@ export function createClassroomServer(opts: ClassroomOptions) {
   const assignToStudents = (a: AssignmentRow, studentIds: string[], reason: string) => {
     const t = now(opts);
     for (const sid of studentIds) db.run('INSERT OR IGNORE INTO assignment_targets (assignment_id, student_id, reason, assigned_at) VALUES (?, ?, ?, ?)', [a.id, sid, reason, t]);
-    applyExtraDays(a.id);
+    // One new student in a big class shouldn't mean checking everyone in it again.
+    if (studentIds.length === 1) applyExtraDays(a.id, { student: studentIds[0] });
+    else applyExtraDays(a.id);
   };
   /** Students with extra days get their own due date automatically, unless a teacher already set one. */
   const applyExtraDays = (assignmentId: string, was: { due?: string | null; days?: number; student?: string } = {}) => {
     const a = db.get<AssignmentRow>('SELECT * FROM assignments WHERE id = ?', [assignmentId]);
     if (!a?.due_at) return;
-    for (const t of db.all<{ student_id: string; due_override: string | null }>('SELECT student_id, due_override FROM assignment_targets WHERE assignment_id = ?', [a.id])) {
-      if (was.student && t.student_id !== was.student) continue;
+    for (const t of db.all<{ student_id: string; due_override: string | null }>(`SELECT student_id, due_override FROM assignment_targets WHERE assignment_id = ? ${was.student ? 'AND student_id = ?' : ''}`, was.student ? [a.id, was.student] : [a.id])) {
       const days = accommodationOf(t.student_id, a.class_id)?.extra_days ?? 0;
       const shift = (d: string, n: number) => new Date(Date.parse(d) + n * 86400_000).toISOString();
       // The date we set automatically last time; a different date means a teacher chose it, so it stays.
@@ -1942,7 +1943,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
       return { messages: [sm, m], remaining: Math.max(0, policy.maxMessages - used - 1) };
     }
     // A debate partner may say "that's right"; it still may not give away an assigned answer.
-    const checked = scenario ? checkLeak(reply, questions, policy.mode) : checkReply(reply, questions, policy.mode);
+    const guarded = a ? questions : questionsInPlay(questions, `${rows.map((m) => m.content).join(' ')} ${reply}`);
+    const checked = scenario ? checkLeak(reply, guarded, policy.mode) : checkReply(reply, guarded, policy.mode);
     const cited = checked.flag ? [] : (policy.excerpts ?? []).filter((x) => checked.text.includes(`[${x.n}]`)).map(({ text: _text, ...x }) => x);
     const am = insertMsg(s.id, 'assistant', checked.text, checked.flag ? [checked.flag] : [], null, null, cited);
     publishChat();
@@ -2862,13 +2864,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
   const progressFor = (studentId: string): ProgressView => {
     const classes = db.all<{ id: string }>('SELECT k.id FROM classes k JOIN enrollments e ON e.class_id = k.id WHERE e.student_id = ? AND k.gamify = 1', [studentId]).map((r) => r.id);
     const tz = db.get<{ timezone: string | null }>('SELECT timezone FROM users WHERE id = ?', [studentId])?.timezone || 'America/Toronto';
-    const local = (iso: string) => {
-      try {
-        return new Date(iso).toLocaleDateString('en-CA', { timeZone: tz });
-      } catch {
-        return iso.slice(0, 10);
-      }
-    };
+    const local = (iso: string) => localDate(iso, tz);
     const empty = computeProgress({ submissions: [], honestQuestions: [], activeDays: [], mastered: [], today: local(now(opts)) });
     if (!classes.length) return { ...empty, enabled: false };
     const marks = classes.map(() => '?').join(',');

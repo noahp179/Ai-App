@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { lazy, useEffect, useRef, useState, type ComponentType, type InputHTMLAttributes, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -215,6 +215,15 @@ export function useAction() {
     }
   };
   return { busy, error, run, setError };
+}
+
+/** A page that downloads when it is first opened. A dropped connection gets one more try before the page says it didn't open. */
+export function later<M, K extends keyof M>(load: () => Promise<M>, name: K): M[K] {
+  return lazy(() =>
+    load()
+      .catch(() => new Promise((r) => setTimeout(r, 1500)).then(load))
+      .then((m) => ({ default: m[name] as ComponentType })),
+  ) as M[K];
 }
 
 export function Empty({ children }: { children: ReactNode }) {
