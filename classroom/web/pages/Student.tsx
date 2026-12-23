@@ -425,7 +425,7 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
             })}
             {data.revise && <VersionsCard key={`${data.submission?.submittedAt}-${data.revise.revising}`} path={`/assignments/${assignmentId}/versions`} questions={data.questions} answers={answers} />}
             {!submitted && <StudentToolsCard tools={data.tools} tutorOn={showTutor} />}
-            {data.aiMode !== 'off' && (
+            {data.aiMode !== 'off' && (!submitted || reflection) && (
               <div className="card">
                 <strong>Reflection</strong>
                 <p className="muted small">In a sentence or two: how did the AI tutor help you, and what did you figure out yourself? This counts toward your AI-use score.</p>

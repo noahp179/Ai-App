@@ -134,7 +134,7 @@ const SUB_OK = [
 /** Uploads of whole files. Everything else is small. */
 const FILE_ROUTES = /^\/api\/(classes\/[^/]+\/sources|lessons\/[^/]+\/files|project-groups\/[^/]+\/files|school\/library-files)$/;
 const PARENT_OK =
-  /^\/api\/(me|me\/timezone|me\/password|me\/reminders|logout|notifications(\/.*)?|parent\/.*|report-cards\/[^/]+\/[^/]+|messages(\/.*)?|students\/[^/]+\/portfolio|interviews\/slots\/[^/]+\/(book|cancel)|forms\/[^/]+\/(respond|pay)|payments\/[^/]+(\/demo-confirm)?|announcements(\/[^/]+\/read)?|calendar(\/feed)?|emergency|surveys(\/[^/]+\/answer)?|demo\/guide|school\/ai-policy|onboarding(\/(welcome|mark|visit|dismiss|restart|quiz))?)$/;
+  /^\/api\/(auth\/providers|me|me\/timezone|me\/password|me\/reminders|logout|notifications(\/.*)?|parent\/.*|report-cards\/[^/]+\/[^/]+|messages(\/.*)?|students\/[^/]+\/portfolio|interviews\/slots\/[^/]+\/(book|cancel)|forms\/[^/]+\/(respond|pay)|payments\/[^/]+(\/demo-confirm)?|announcements(\/[^/]+\/read)?|calendar(\/feed)?|emergency|surveys(\/[^/]+\/answer)?|demo\/guide|school\/ai-policy|onboarding(\/(welcome|mark|visit|dismiss|restart|quiz))?)$/;
 
 /** Kinds where the same words twice in a day means it was sent twice. */
 const SAME_ONCE = new Set(['announcement', 'form', 'bus', 'event', 'invite']);
