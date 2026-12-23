@@ -5,7 +5,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { CircleHelp } from 'lucide-react';
 import type { ArenaResult, Me, OnboardingStep, OnboardingView } from '../../shared';
 import { api, go, greetName, useRoute } from '../api';
+import type { FeatureId } from '../../features';
 import { copyText, Err, Loading, useAction } from '../ui';
+import { FeatureSwitches } from './Features';
 
 // ---------- shared state ----------
 
@@ -331,7 +333,8 @@ const HELLO: Record<OnboardingView['role'], { emoji: string; lead: string; items
     lead: 'Let’s get your school ready. It takes about two minutes, and you can change everything later.',
     items: [
       ['🤖', 'Choose how the AI tutor works'],
-      ['📜', 'Pick your school’s AI rules'],
+      ['📜', 'Recommend an AI level to your teachers'],
+      ['🎛️', 'Turn off what you don’t use'],
       ['🤝', 'Invite your teachers'],
     ],
   },
@@ -431,6 +434,11 @@ function AdminSlides({ me, view, answers }: { me: Me; view: OnboardingView; answ
         },
       },
     },
+    {
+      key: 'features',
+      render: () => <FeaturesStep answers={answers} />,
+      next: { label: 'Save and continue', run: async () => void (await api('PUT', '/school/features', { off: (answers.featuresOff ?? me.off.join(',')).split(',').filter(Boolean) })) },
+    },
     { key: 'invite', render: () => (view.invite ? <InvitePanel invite={view.invite} /> : null), next: { label: 'Next' } },
   ];
 }
@@ -447,6 +455,18 @@ function SchoolNameStep({ me, answers }: { me: Me; answers: Record<string, strin
         <input value={name} onChange={(e) => ((answers.schoolName = e.target.value), setName(e.target.value))} />
       </label>
       <p className="muted small">Time zone: {Intl.DateTimeFormat().resolvedOptions().timeZone}. Due dates and reminders use each person’s own time zone.</p>
+    </div>
+  );
+}
+
+function FeaturesStep({ answers }: { answers: Record<string, string> }) {
+  const [off, setOff] = useState(() => (answers.featuresOff ?? '').split(',').filter(Boolean) as FeatureId[]);
+  return (
+    <div>
+      <div className="ob-step-emoji">🎛️</div>
+      <h2>What does your school use?</h2>
+      <p className="muted">Turn off what you don’t need, so nobody has to look past it. You can change this any time under Manage school, then Features.</p>
+      <FeatureSwitches off={off} onChange={(v) => ((answers.featuresOff = v.join(',')), setOff(v))} />
     </div>
   );
 }
@@ -515,8 +535,8 @@ function PresetStep({ answers }: { answers: Record<string, string> }) {
   return (
     <div>
       <div className="ob-step-emoji">📜</div>
-      <h2>Pick your school’s AI rules</h2>
-      <p className="muted">New assignments start from these, and teachers can change them per assignment. Tests always start with AI off.</p>
+      <h2>What do you recommend for AI?</h2>
+      <p className="muted">Every class starts from your recommendation. Each teacher can choose something else for their own class. Tests always start with AI off.</p>
       <div className="ob-choices three">
         {PRESETS.map((p) => (
           <button key={p.id} className={pick === p.id ? 'ob-choice on' : 'ob-choice'} onClick={() => ((answers.preset = p.id), setPick(p.id))} aria-pressed={pick === p.id}>
@@ -1102,12 +1122,12 @@ type TourStep = { target: string; title: string; body: string };
 
 const TOURS: Record<OnboardingView['role'], TourStep[]> = {
   admin: [
-    { target: 'home', title: 'Your home page', body: 'Find any student, see the school at a glance, and spot who may need help. Classes you teach are below.' },
+    { target: 'home', title: 'Your home page', body: 'How the whole school is doing: marks, attendance, and anything that needs a look today.' },
     { target: 'getting-started', title: 'Your getting-started list', body: 'Each step finishes by itself when you do it in the app.' },
     { target: 'calendar', title: 'Calendar', body: 'Every due date, test and event. Add no-school days here, and auto-scheduling avoids them.' },
     { target: 'notifications', title: 'Notifications', body: 'New submissions, students who tried to get answers, budget alerts and more.' },
     { target: 'community', title: 'Families and students', body: 'Announcements to any group, parent-teacher interviews, and permission forms with fees.' },
-    { target: 'school', title: 'School', body: 'Everyone’s accounts, attendance, families, AI rules and spending, class lists and settings.' },
+    { target: 'school', title: 'Manage school', body: 'People, the timetable, class lists, the AI recommendation, and which features your school uses.' },
     { target: 'help', title: 'Help is always here', body: 'Replay this tour, bring back your getting-started list, or open the how-to guides.' },
   ],
   teacher: [

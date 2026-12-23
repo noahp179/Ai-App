@@ -26,6 +26,9 @@ export function registerPeople(ctx: AppCtx) {
     const q = (c.url.searchParams.get('q') ?? '').trim().slice(0, 80).replace(/[\\%_]/g, '\\$&');
     const where = `school_id = ? AND role IN (${roles}) AND (name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')`;
     const args = [u.school_id, `%${q}%`, `%${q}%`];
+    const titles = new Map(db.all<{ user_id: string }>('SELECT user_id FROM district_admins').map((d) => [d.user_id, 'District admin']));
+    const counsellor = db.get<{ id: string | null }>('SELECT counsellor_id AS id FROM schools WHERE id = ?', [u.school_id])?.id;
+    if (counsellor) titles.set(counsellor, 'Counsellor');
     return {
       total: Number(db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM users WHERE ${where}`, args)?.n ?? 0),
       people: db.all<UserRow>(`SELECT * FROM users WHERE ${where} ORDER BY password_hash = '', name LIMIT ${PAGE}`, args).map((p) => ({
@@ -35,6 +38,7 @@ export function registerPeople(ctx: AppCtx) {
         role: p.role,
         removed: !p.password_hash,
         me: p.id === u.id,
+        ...(titles.has(p.id) ? { title: titles.get(p.id) } : {}),
         links:
           p.role === 'student'
             ? db.all<{ id: string; name: string }>('SELECT k.id, k.name FROM enrollments e JOIN classes k ON k.id = e.class_id WHERE e.student_id = ? ORDER BY k.name', [p.id]).map((k) => ({ text: k.name, href: `class/${k.id}/student/${p.id}` }))

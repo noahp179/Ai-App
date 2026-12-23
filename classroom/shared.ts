@@ -1,4 +1,5 @@
 // Types shared by the classroom server and web app.
+import type { FeatureId } from './features';
 
 export type Role = 'admin' | 'teacher' | 'student' | 'parent';
 export type AssignmentKind = 'homework' | 'practice' | 'test';
@@ -160,6 +161,8 @@ export interface Me {
   isCounsellor?: boolean;
   /** Can open the district dashboard. */
   isDistrict?: boolean;
+  /** Parts of TeachAID this school has turned off. */
+  off: FeatureId[];
 }
 
 export interface ClassSummary {
@@ -181,6 +184,8 @@ export interface TodayPeriod {
   room: string;
   role: 'owner' | 'co' | 'sub' | 'student';
   lesson: { id: string; title: string; plan: string; files: { id: string; name: string; url: string }[] } | null;
+  /** The plan written for a substitute on this day. Only staff get it. */
+  subPlan: string;
   due: { id: string; title: string; kind: string }[];
   absent: string[];
   attendanceTaken: boolean;
@@ -824,6 +829,11 @@ export interface SubPlanClass {
   ends: string;
   room: string;
   lesson: { title: string; plan: string; files: { id: string; name: string; url: string }[] } | null;
+  /** Written for this day only. When there is one, it is what the substitute follows. */
+  subPlan: { text: string; by: string; at: string } | null;
+  canEdit: boolean;
+  /** Who is covering the class that day, if someone has been picked. */
+  coveredBy: string;
   routines: string;
   students: { id: string; name: string; group: string; supports: string }[];
   seating: SeatingPlan | null;
@@ -1147,11 +1157,88 @@ export interface TimetableSlot {
   starts: string;
   ends: string;
   room: string;
+  /** The part of the year the class runs. Null means all year. */
+  termId: string | null;
 }
 export interface BellPeriod {
   name: string;
   starts: string;
   ends: string;
+  /** Lunch or another break: no classes go here. */
+  isBreak: boolean;
+}
+/** One column of the timetable: Monday, or Day 1 in a school that runs a cycle. */
+export interface TimetableDay {
+  day: number;
+  label: string;
+  short: string;
+}
+export interface TimetableTerm {
+  id: string;
+  name: string;
+  startsOn: string;
+  endsOn: string;
+}
+export interface TimetableClass {
+  id: string;
+  name: string;
+  subject: string;
+  grade: number | null;
+  teacherId: string;
+  teacherName: string;
+  termId: string | null;
+  students: number;
+}
+/** Everything on the administrator's timetable page. */
+export interface SchoolTimetable {
+  bells: BellPeriod[];
+  days: TimetableDay[];
+  slots: TimetableSlot[];
+  clashes: string[];
+  classes: TimetableClass[];
+  teachers: { id: string; name: string }[];
+  terms: TimetableTerm[];
+  cycle: { days: number; start: string };
+  /** What today is called on the timetable, such as "Day 3". Empty when there is no school. */
+  todayIs: string;
+  closures: { id: string; name: string; startsOn: string; endsOn: string }[];
+  /** How often each class can meet and still leave the busiest student without a clash. */
+  suggestedMeets: number;
+}
+export type AiLevel = AiMode;
+/** How much AI help one class gets, and who decided. */
+export interface ClassAiLevel {
+  level: AiLevel;
+  /** True when the class's teacher picked it. False when it follows the school's recommendation. */
+  own: boolean;
+  recommended: AiLevel;
+  canChange: boolean;
+}
+/** The administrator's home page. Whole-school numbers only: students are counted, never named. */
+export interface SchoolHealth {
+  levels: number[];
+  grade: number | null;
+  since: string;
+  term: string;
+  totals: { students: number; classes: number; teachers: number };
+  /** `change` compares the last 4 weeks with the 4 weeks before, in points. */
+  average: { now: number | null; change: number | null };
+  attendance: { now: number | null; change: number | null };
+  onTime: { now: number | null; change: number | null };
+  weeks: { week: string; average: number | null; attendance: number | null; onTime: number | null }[];
+  subjects: { subject: string; average: number | null; change: number | null; attendance: number | null; students: number; classes: number }[];
+  byLevel: { grade: number; average: number | null; change: number | null; attendance: number | null; students: number; classes: number }[];
+  spread: { label: string; students: number }[];
+  attention: { id: string; text: string; detail: string; href: string; urgent: boolean }[];
+}
+export type FillMix = 'balanced' | 'similar' | 'random';
+export interface FillPlan {
+  sections: { classId: string; name: string; teacherName: string; staying: number; students: { id: string; name: string; average: number | null; isNew: boolean }[]; average: number | null; low: number | null; high: number | null }[];
+  left: { id: string; name: string; why: string }[];
+  /** Students with no marks yet. They are spread evenly. */
+  unmarked: number;
+  /** Students whose other classes leave only one of these classes open to them. */
+  tied: number;
 }
 export interface Bookable {
   id: string;
@@ -1174,4 +1261,6 @@ export interface SchoolPerson {
   me: boolean;
   /** A student's classes, a teacher's classes or a parent's children. */
   links: { text: string; href: string }[];
+  /** What a member of staff does besides teaching, such as "Counsellor". */
+  title?: string;
 }

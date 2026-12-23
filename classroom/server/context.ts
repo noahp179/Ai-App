@@ -1,11 +1,13 @@
 // What the feature modules (teacherTime.ts and friends) share with the main API: the database, the router and
 // the helpers that enforce who can see what. app.ts builds one of these and hands it to each module.
 import type { Db } from '../../src/core/db/database';
-import type { CalendarItem, Flag, GradeView, Question } from '../shared';
+import type { FeatureId } from '../features';
+import type { AiMode, CalendarItem, Flag, GradeView, Question } from '../shared';
 import type { SchoolAi } from './ai';
 import type { Misconception } from './coach';
 import type { AssignmentRow, ClassRow, Ctx, Handler, Row, UserRow } from './core';
 import type { Expectation, SkillState } from './learning';
+import type { SchoolDays } from './schoolDays';
 
 export type Cell = {
   state: 'assigned' | 'started' | 'submitted' | 'missing' | 'excused';
@@ -97,6 +99,17 @@ export interface AppCtx {
   todayOf: (userId: string) => string;
   /** 1 for Monday to 7 for Sunday. */
   weekdayOf: (date: string) => number;
+  /** When classes meet, whatever kind of timetable the school runs. */
+  days: SchoolDays;
+  featuresOff: (schoolId: string) => FeatureId[];
+  featureOn: (schoolId: string, id: FeatureId) => boolean;
+  /** How much AI help a class gets, and whether its teacher chose it. */
+  classAi: (classId: string) => { level: AiMode; own: boolean; recommended: AiMode };
+  /** The grade level in a class name, such as 10 in "Math 10". */
+  guessGrade: (className: string) => number | null;
+  /** Puts a student in a class and gives them its open work. */
+  enroll: (k: ClassRow, studentId: string) => void;
+  joinCode: () => string;
 }
 
 export type { Flag, Row };

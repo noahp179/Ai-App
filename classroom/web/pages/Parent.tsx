@@ -70,9 +70,9 @@ export function ParentShell({ me }: { me: Me }) {
       tour: 'forms',
       items: [
         { href: '#/absences', label: 'Report an absence', icon: CalendarX2, active: at('absences') },
-        { href: '#/forms', label: 'Forms and fees', icon: FileSignature, active: at('forms', 'pay') },
-        { href: '#/interviews', label: 'Book an interview', icon: Users, active: at('interviews') },
-        { href: '#/lunch-bus', label: 'Lunch and bus', icon: Bus, active: at('lunch-bus') },
+        { href: '#/forms', label: 'Forms and fees', icon: FileSignature, active: at('forms', 'pay'), part: 'forms' },
+        { href: '#/interviews', label: 'Book an interview', icon: Users, active: at('interviews'), part: 'interviews' },
+        { href: '#/lunch-bus', label: 'Lunch and bus', icon: Bus, active: at('lunch-bus'), part: 'lunchBus' },
       ],
     },
     {
@@ -80,8 +80,8 @@ export function ParentShell({ me }: { me: Me }) {
       label: 'More',
       folded: true,
       items: [
-        { href: '#/events', label: 'Events', icon: Ticket, active: at('events') },
-        { href: '#/surveys', label: 'Surveys', icon: Vote, active: at('surveys') },
+        { href: '#/events', label: 'Events', icon: Ticket, active: at('events'), part: 'events' },
+        { href: '#/surveys', label: 'Surveys', icon: Vote, active: at('surveys'), part: 'surveys' },
         { href: '#/alerts', label: 'What to tell me about', icon: BellRing, active: at('alerts') },
         { href: '#/ai-policy', label: 'AI rules', icon: ShieldCheck, active: at('ai-policy') },
       ],
@@ -290,19 +290,17 @@ function DigestPage({ studentId, name }: { studentId: string; name: string }) {
   const { data, error } = useLoad<DigestView & { language?: string; translatedBy?: string }>(`/parent/digest/${studentId}${week ? `?week=${week}` : ''}`, [n]);
   return (
     <div className="page narrow-page">
-      <div className="row between">
-        <h1>{name ? `${name.split(' ')[0]}'s weekly summary` : 'Weekly summary'}</h1>
-        {data && (
-          <div className="row">
-            <button onClick={() => setWeek(shiftWeek(data.weekOf, -7))}>Previous week</button>
-            <button disabled={!week} onClick={() => setWeek(null)}>
-              This week
-            </button>
-          </div>
-        )}
-      </div>
-      <div className="row between">
-        <p className="muted no-margin">This is the summary you get here every Friday afternoon.</p>
+      <h1>{name ? `${name.split(' ')[0]}'s weekly summary` : 'Weekly summary'}</h1>
+      <p className="muted">This is the summary you get here every Friday afternoon.</p>
+      <div className="row between wrap toolbar">
+        <div className="row tight">
+          <button disabled={!data} onClick={() => setWeek(shiftWeek(data!.weekOf, -7))}>
+            Previous week
+          </button>
+          <button disabled={!week} onClick={() => setWeek(null)}>
+            This week
+          </button>
+        </div>
         <LanguagePicker onChange={() => setN((x) => x + 1)} />
       </div>
       {data?.translatedBy === 'built-in' && <p className="muted small">Translated automatically. Teacher comments stay as the teacher wrote them unless the school has an AI key.</p>}
@@ -312,10 +310,12 @@ function DigestPage({ studentId, name }: { studentId: string; name: string }) {
         <div className="card email-preview" dir={data.language === 'ar' || data.language === 'ur' ? 'rtl' : undefined}>
           <div className="email-head">
             <div>
-              <span className="muted small">From</span> TeachAID
+              <span className="muted small">From</span>
+              <span>TeachAID</span>
             </div>
             <div>
-              <span className="muted small">Subject</span> <strong>{data.subject}</strong>
+              <span className="muted small">Subject</span>
+              <strong>{data.subject}</strong>
             </div>
           </div>
           <p className="lead">{data.headline}</p>

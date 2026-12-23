@@ -496,7 +496,7 @@ export function registerTeacherTime(ctx: AppCtx) {
       instructions: `This review goes back over what the class found hard lately:\n${picked.map((p) => `- ${topic(p.code)}`).join('\n')}`,
       materials: '',
       questions: JSON.stringify(picked.flatMap((p) => p.qs)),
-      ai_mode: 'hints',
+      ai_mode: ctx.classAi(k.id).own ? ctx.classAi(k.id).level : 'hints',
       ai_max_messages: 20,
       ai_blocked_topics: '',
       ai_weight: 0,

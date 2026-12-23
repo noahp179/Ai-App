@@ -71,7 +71,7 @@ const CLASS_TABS: TabGroup[] = [
     label: 'Students',
     tabs: [
       { id: 'students', label: 'Class list' },
-      { id: 'groups', label: 'Study groups' },
+      { id: 'groups', label: 'Study groups', part: 'studyGroups' },
       { id: 'flashcards', label: 'Flashcards and challenges' },
     ],
   },
@@ -563,7 +563,7 @@ function Gradebook({ classId }: { classId: string }) {
                   <td className="main">
                     <span>
                       <strong>{show === 'ai' ? (st.aiAverage === null ? '–' : Math.round(st.aiAverage)) : pct(st.average)}</strong>
-                      {st.missing > 0 && <span className="muted small"> · {st.missing} overdue</span>}
+                      {st.missing > 0 && <span className="muted small late-count">{st.missing} overdue</span>}
                     </span>
                     <RowMore of={s.name} />
                   </td>

@@ -272,12 +272,17 @@ export function ClubsPage({ staff }: { staff: boolean }) {
   const { data, error } = useLoad<ClubView[]>('/clubs');
   const [kind, setKind] = useState('all');
   const list = (data ?? []).filter((k) => (kind === 'all' ? true : kind === 'mine' ? k.mine || (staff && k.canEdit) : k.kind === kind));
+  const starting = staff && kind === 'new';
   return (
     <div className="page">
       <h1>Clubs and teams</h1>
       <Err msg={error} />
-      <Tabs active={kind} onChange={setKind} tabs={[{ id: 'all', label: 'All' }, { id: 'club', label: 'Clubs' }, { id: 'team', label: 'Teams' }, { id: 'mine', label: staff ? 'I run' : 'I’m in' }]} />
-      {data && list.length === 0 && <Empty>Nothing here yet.</Empty>}
+      <Tabs active={kind} onChange={setKind} tabs={[{ id: 'all', label: 'All' }, { id: 'club', label: 'Clubs' }, { id: 'team', label: 'Teams' }, { id: 'mine', label: staff ? 'I run' : 'I’m in' }, ...(staff ? [{ id: 'new', label: 'Start a club or team' }] : [])]} />
+      {starting && <NewClub />}
+      {data && !starting && list.length === 0 && (
+        <Empty>{kind === 'mine' ? (staff ? 'You don’t run a club or team yet.' : 'You haven’t joined a club or team yet.') : 'Nothing here yet.'}</Empty>
+      )}
+      {!starting && list.length > 0 && (
       <div className="grid cards">
         {list.map((k) => (
           <a key={k.id} className="card club-card" href={`#/clubs/${k.id}`}>
@@ -297,7 +302,7 @@ export function ClubsPage({ staff }: { staff: boolean }) {
           </a>
         ))}
       </div>
-      {staff && <NewClub />}
+      )}
     </div>
   );
 }
@@ -306,7 +311,7 @@ function NewClub() {
   const [f, setF] = useState({ kind: 'club', name: '', about: '', askFirst: false });
   const a = useAction();
   return (
-    <section className="card">
+    <section className="card narrow">
       <h3>Start a club or team</h3>
       <div className="form-grid">
         <label>
@@ -320,7 +325,7 @@ function NewClub() {
           Name
           <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         </label>
-        <label>
+        <label className="span2">
           What it’s about
           <input value={f.about} onChange={(e) => setF({ ...f, about: e.target.value })} />
         </label>

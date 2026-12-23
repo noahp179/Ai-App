@@ -1054,8 +1054,9 @@ describe('daily classroom: attendance, timetable, lessons, messages and co-teach
     const theirs = (await call('GET', '/me/today', s1)) as typeof mine;
     expect(theirs.periods[0]!.lesson!.plan).toBe('');
     expect(theirs.periods[0]!.lesson!.files).toHaveLength(0);
-    const week = (await call('GET', `/classes/${classId}/lessons?from=2026-12-14`, t)) as { days: number[]; lessons: { title: string }[] };
-    expect(week.days).toEqual([1, 3]);
+    const week = (await call('GET', `/classes/${classId}/lessons?from=2026-12-14`, t)) as { dates: string[]; lessons: { title: string }[] };
+    // Mondays and Wednesdays, the days this class meets.
+    expect(week.dates.slice(0, 4)).toEqual(['2026-12-14', '2026-12-16', '2026-12-21', '2026-12-23']);
     expect(week.lessons.map((x) => x.title)).toEqual(['Photosynthesis']);
     await expect(call('GET', `/classes/${classId}/lessons`, s1)).rejects.toThrow();
   });

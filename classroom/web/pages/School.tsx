@@ -7,13 +7,17 @@ import { Badge, Empty, Err, Field, GroupedTabs, Loading, type TabGroup, RowMore,
 import { MarksSettings } from './Marks';
 import { SchoolAttendanceTab } from './Daily';
 import { SchoolLibraryTab } from './AiLearning';
-import { EmergencyTab, SchoolSurveysTab, SchoolTimetableTab, SchoolTrainingTab } from './SchoolLife';
+import { EmergencyTab, SchoolSurveysTab, SchoolTrainingTab } from './SchoolLife';
+import { SchoolTimetableTab } from './Timetable';
 import { SchoolFamiliesTab, SchoolLunchBusTab } from './Family';
 import { SchoolVolunteerTab } from './StudentTools';
 import { SchoolPassesTab } from './LiveClass';
 import { QualityTab } from './Tutoring';
 import { MessagesPage } from './Messages';
-import { FindStudent, PeopleTab } from './People';
+import { PeopleTab } from './People';
+import { FillClassesTab } from './FillClasses';
+import { FeaturesTab } from './Features';
+import { useOn } from '../useOn';
 
 interface School {
   publicDemo?: boolean;
@@ -34,7 +38,7 @@ const SCHOOL_TABS: TabGroup[] = [
     tabs: [
       { id: 'attendance', label: 'Attendance' },
       { id: 'emergency', label: 'Emergency alerts' },
-      { id: 'passes', label: 'Hall passes' },
+      { id: 'passes', label: 'Hall passes', part: 'passes' },
       { id: 'messages', label: 'Message log' },
     ],
   },
@@ -43,9 +47,9 @@ const SCHOOL_TABS: TabGroup[] = [
     label: 'Families',
     tabs: [
       { id: 'families', label: 'Parents and guardians' },
-      { id: 'lunch-bus', label: 'Cafeteria and buses' },
-      { id: 'volunteer', label: 'Volunteer hours' },
-      { id: 'surveys', label: 'Surveys' },
+      { id: 'lunch-bus', label: 'Cafeteria and buses', part: 'lunchBus' },
+      { id: 'volunteer', label: 'Volunteer hours', part: 'volunteer' },
+      { id: 'surveys', label: 'Surveys', part: 'surveys' },
     ],
   },
   {
@@ -53,7 +57,8 @@ const SCHOOL_TABS: TabGroup[] = [
     label: 'Staff and timetable',
     tabs: [
       { id: 'timetable', label: 'Timetable' },
-      { id: 'training', label: 'Staff training' },
+      { id: 'fill-classes', label: 'Fill classes' },
+      { id: 'training', label: 'Staff training', part: 'training' },
     ],
   },
   {
@@ -71,6 +76,7 @@ const SCHOOL_TABS: TabGroup[] = [
     label: 'Settings',
     tabs: [
       { id: 'settings', label: 'School settings' },
+      { id: 'features', label: 'Features' },
       { id: 'sync', label: 'Class lists' },
       { id: 'sign-in', label: 'Sign-in' },
     ],
@@ -78,6 +84,7 @@ const SCHOOL_TABS: TabGroup[] = [
 ];
 
 export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; tab: string; extra?: string; meId: string }) {
+  const on = useOn();
   if (!isAdmin) return <SettingsPage />;
   const t = SCHOOL_TABS.some((g) => g.tabs.some((x) => x.id === tab)) ? tab : 'overview';
   return (
@@ -89,6 +96,7 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
       {t === 'attendance' && <SchoolAttendanceTab />}
       {t === 'emergency' && <EmergencyTab />}
       {t === 'timetable' && <SchoolTimetableTab />}
+      {t === 'fill-classes' && <FillClassesTab />}
       {t === 'surveys' && <SchoolSurveysTab />}
       {t === 'training' && <SchoolTrainingTab />}
       {t === 'families' && <SchoolFamiliesTab />}
@@ -101,13 +109,14 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
       {t === 'quality' && <QualityTab />}
       {t === 'ai-policy' && <AiPolicyBuilder />}
       {t === 'sync' && <SyncTab />}
+      {t === 'features' && <FeaturesTab />}
       {t === 'sign-in' && <SignInTab />}
       {t === 'settings' && (
         <div className="settings">
           <SettingsPage embedded />
           <MarksSettings />
-          <CounsellorSetting />
-          <PaymentSettings />
+          {on('moods') && <CounsellorSetting />}
+          {on('forms') && <PaymentSettings />}
         </div>
       )}
     </div>
@@ -123,39 +132,6 @@ const KIND_LABEL: Record<string, string> = {
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const shortDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
-/** The administrator's home page: find anyone, see the school at a glance, and who may need help. */
-export function SchoolHome() {
-  const { data, error } = useLoad<SchoolOverview>('/school/overview');
-  return (
-    <>
-      <FindStudent />
-      {!data ? (
-        <Loading error={error} />
-      ) : (
-        <>
-          <div className="stats four">
-            {[
-              ['Students', data.totals.students],
-              ['Active this week', data.totals.activeStudents7d],
-              ['Teachers', data.totals.teachers],
-              ['Classes', data.totals.classes],
-            ].map(([label, n]) => (
-              <div key={label} className="card stat">
-                <div className="muted small">{label}</div>
-                <div className="mid-num">{n}</div>
-              </div>
-            ))}
-          </div>
-          <SupportList rows={data.atRisk} limit={8} />
-          <p>
-            <a href="#/school/overview">See {byStudent(data.atRisk).length > 8 ? `all ${byStudent(data.atRisk).length} and ` : ''}every class and teacher</a>
-          </p>
-        </>
-      )}
-    </>
-  );
-}
-
 /** One row per student, even when they are struggling in more than one class. */
 const byStudent = (rows: SchoolOverview['atRisk']) => {
   const all = new Map<string, SchoolOverview['atRisk']>();
@@ -163,10 +139,10 @@ const byStudent = (rows: SchoolOverview['atRisk']) => {
   return [...all.values()];
 };
 
-function SupportList({ rows, limit }: { rows: SchoolOverview['atRisk']; limit?: number }) {
+function SupportList({ rows }: { rows: SchoolOverview['atRisk'] }) {
   const [all, setAll] = useState(false);
   const people = byStudent(rows);
-  const shown = people.slice(0, limit ?? (all ? undefined : 10));
+  const shown = people.slice(0, all ? undefined : 10);
   return (
     <section>
       <h2 className="section-title">Students who may need support</h2>
@@ -186,7 +162,7 @@ function SupportList({ rows, limit }: { rows: SchoolOverview['atRisk']; limit?: 
           ))}
         </ul>
       )}
-      {!limit && shown.length < people.length && (
+      {shown.length < people.length && (
         <button className="link" onClick={() => setAll(true)}>
           Show all {people.length}
         </button>

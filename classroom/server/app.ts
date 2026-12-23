@@ -5,6 +5,7 @@ import { createHash, randomBytes, randomUUID, scryptSync } from 'node:crypto';
 import http from 'node:http';
 import { Db } from '../../src/core/db/database';
 import type {
+  AiMode,
   ChatAttachment,
   OralCheckView,
   OralTurn,
@@ -68,6 +69,10 @@ import { cleanResubmit, parseResubmit, registerRevise, reviseUntil } from './rev
 import { registerSources } from './sources';
 import { leadFor, LEADS, registerStudentTools } from './studentTools';
 import { registerSchoolLife } from './schoolLife';
+import { registerSchoolControl } from './schoolControl';
+import { registerTimetable } from './timetable';
+import { schoolDays, weekdayOf } from './schoolDays';
+import { featureOf, isFeature, type FeatureId } from '../features';
 import { registerTogether } from './together';
 import { REASONS, registerFamilies } from './families';
 import { registerPeople } from './people';
@@ -227,8 +232,15 @@ export function createClassroomServer(opts: ClassroomOptions) {
   };
   const meOf = (u: UserRow): Me => {
     const school = db.get<{ name: string; counsellor_id: string | null }>('SELECT name, counsellor_id FROM schools WHERE id = ?', [u.school_id]);
-    return { id: u.id, name: u.name, email: u.email, role: u.role, schoolId: u.school_id, schoolName: school?.name ?? '', isCounsellor: !!school && school.counsellor_id === u.id, isDistrict: !!db.get('SELECT 1 FROM district_admins WHERE user_id = ?', [u.id]) };
+    return { id: u.id, name: u.name, email: u.email, role: u.role, schoolId: u.school_id, schoolName: school?.name ?? '', isCounsellor: !!school && school.counsellor_id === u.id, isDistrict: !!db.get('SELECT 1 FROM district_admins WHERE user_id = ?', [u.id]), off: featuresOff(u.school_id) };
   };
+  /** The parts of TeachAID this school has turned off. */
+  const featuresOff = (schoolId: string): FeatureId[] => {
+    const raw = db.get<{ features_off: string }>('SELECT features_off FROM schools WHERE id = ?', [schoolId])?.features_off;
+    return raw ? (JSON.parse(raw) as unknown[]).filter(isFeature) : [];
+  };
+  const featureOn = (schoolId: string, id: FeatureId) => !featuresOff(schoolId).includes(id);
+  const schoolDates = schoolDays(db);
   const requireUser = (c: Ctx): UserRow => {
     if (!c.user) throw new HttpError(401, 'Please sign in.');
     return c.user;
@@ -1765,19 +1777,22 @@ export function createClassroomServer(opts: ClassroomOptions) {
       db.run("INSERT INTO ai_sessions (id, student_id, class_id, policy, started_at, last_active_at, kind, scenario_id) VALUES (?, ?, ?, ?, ?, ?, 'roleplay', ?)", [id, u.id, k.id, JSON.stringify(policy), now(opts), now(opts), sc.id]);
       return sessionView(sessionRow(id));
     }
-    if (!schoolPolicy(u.school_id).selfStudy) throw new HttpError(403, 'Your school has turned off the AI tutor outside assignments.');
     const studyClass = typeof c.body.classId === 'string' ? c.body.classId : null;
+    // A class's own choice wins there. Everywhere else the school decides.
+    const own = studyClass ? classAi(memberClass(u, studyClass).id) : null;
+    if (own?.own ? own.level === 'off' : !schoolPolicy(u.school_id).selfStudy)
+      throw new HttpError(403, own?.own ? 'Your teacher has turned off the AI tutor for this class.' : 'Your school has turned off the AI tutor outside assignments.');
     if (studyClass) {
       const k = memberClass(u, studyClass);
       const existingStudy = db.get<SessionRow>("SELECT * FROM ai_sessions WHERE kind = 'study' AND class_id = ? AND student_id = ?", [k.id, u.id]);
       if (existingStudy) {
         // Keep the notes current: the teacher may have posted more since the chat started.
         const p = JSON.parse(existingStudy.policy) as AiPolicy;
-        db.run('UPDATE ai_sessions SET policy = ? WHERE id = ?', [JSON.stringify({ ...p, materials: classNotes(k.id).text }), existingStudy.id]);
+        db.run('UPDATE ai_sessions SET policy = ? WHERE id = ?', [JSON.stringify({ ...p, mode: studyMode(k.id), materials: classNotes(k.id).text }), existingStudy.id]);
         return sessionView(sessionRow(existingStudy.id));
       }
       const policy: AiPolicy = {
-        mode: 'tutor',
+        mode: studyMode(k.id),
         maxMessages: 200,
         blockedTopics: [],
         materials: classNotes(k.id).text,
@@ -1846,6 +1861,11 @@ export function createClassroomServer(opts: ClassroomOptions) {
     Object.assign(policy, tutorSettings(s.class_id));
     const a = s.assignment_id ? assignmentRow(s.assignment_id) : null;
     if (s.kind === 'review') return reviewMessage(c, u, s, policy, a!);
+    if (s.kind === 'study' && s.class_id) {
+      const level = classAi(s.class_id);
+      if (level.own && level.level === 'off') throw new HttpError(403, 'Your teacher has turned off the AI tutor for this class.');
+      policy.mode = studyMode(s.class_id);
+    }
     if (a) {
       // The teacher may have changed the mode since the chat started; the stricter live setting wins.
       const live = a.ai_mode;
@@ -2082,7 +2102,12 @@ export function createClassroomServer(opts: ClassroomOptions) {
   };
   /** Everything on a user's calendar between two ISO times: due dates, scheduled posts (teachers) and class events. */
   const calendarExtras: ((u: UserRow, from: string, to: string) => CalendarItem[])[] = [];
-  const calendarItems = (u: UserRow, from: string, to: string): CalendarItem[] => [...classCalendar(u, from, to), ...calendarExtras.flatMap((f) => f(u, from, to))].sort((a, b) => a.at.localeCompare(b.at));
+  // Nothing from a part of TeachAID the school turned off.
+  const CALENDAR_PARTS: [string, FeatureId][] = [['booking:', 'bookings'], ['office:', 'officeHours'], ['club:', 'clubs'], ['invite:', 'events'], ['interview:', 'interviews']];
+  const calendarItems = (u: UserRow, from: string, to: string): CalendarItem[] => {
+    const off = CALENDAR_PARTS.filter(([, id]) => !featureOn(u.school_id, id)).map(([at]) => at);
+    return [...classCalendar(u, from, to), ...calendarExtras.flatMap((f) => f(u, from, to))].filter((x) => !off.some((at) => x.id.startsWith(at))).sort((a, b) => a.at.localeCompare(b.at));
+  };
   const classCalendar = (u: UserRow, from: string, to: string): CalendarItem[] => {
     const out: CalendarItem[] = [];
     if (u.role === 'parent') return out;
@@ -2215,6 +2240,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
       ))
         items.push({ at: e.starts_at as string, title: e.title as string, kind: e.kind === 'event' ? 'event' : e.kind === 'test' ? 'test' : 'no_school', students: students.length });
     }
+    for (const x of schoolDates.closures(classFor(classId).school_id))
+      for (let t = Math.max(Date.parse(`${x.startsOn}T12:00:00Z`), Date.parse(fromIso)); t <= Date.parse(`${x.endsOn}T12:00:00Z`) && t < Date.parse(toIso); t += 864e5) items.push({ at: new Date(t).toISOString(), title: x.name, kind: 'no_school', students: students.length });
     // This class's scheduled drafts count too, so a plan doesn't stack on itself.
     for (const r of db.all<Row>("SELECT id, title, kind, due_at FROM assignments WHERE class_id = ? AND status = 'draft' AND publish_at IS NOT NULL AND due_at >= ? AND due_at < ?", [classId, fromIso, toIso])) {
       if (exclude.includes(r.id as string)) continue;
@@ -2544,7 +2571,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       instructions: `Personal practice on what you missed in "${a.title}": ${codes.map((c) => shortSkill(c, exps)).join('; ')}. The numbers are new, so work each one out. This doesn't count toward your grade, and you'll see every answer as soon as you turn it in.`,
       materials: a.materials,
       questions: JSON.stringify(questions),
-      ai_mode: 'hints',
+      ai_mode: aiOr(a.class_id, 'hints'),
       ai_max_messages: 20,
       ai_blocked_topics: '',
       ai_weight: 0,
@@ -2687,7 +2714,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       instructions: `This ${kind} covers these curriculum expectations:\n${covered.map((cd) => `- ${cd}: ${exps.find((e) => e.code === cd)?.description ?? ''}`).join('\n')}\n\n${kind === 'test' ? 'Work on your own. The AI tutor is off for this test.' : 'Show your thinking. The tutor can give hints, but it will not give answers or check your work.'}`,
       materials: '',
       questions: JSON.stringify(questions),
-      ai_mode: kind === 'test' ? 'off' : kind === 'practice' ? 'tutor' : 'hints',
+      ai_mode: kind === 'test' ? 'off' : aiOr(k.id, kind === 'practice' ? 'tutor' : 'hints'),
       ai_max_messages: 30,
       ai_blocked_topics: '',
       ai_weight: kind === 'test' ? 0 : 20,
@@ -2885,7 +2912,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
   });
 
   const progressFor = (studentId: string): ProgressView => {
-    const classes = db.all<{ id: string }>('SELECT k.id FROM classes k JOIN enrollments e ON e.class_id = k.id WHERE e.student_id = ? AND k.gamify = 1', [studentId]).map((r) => r.id);
+    const on = featureOn(db.get<{ s: string }>('SELECT school_id AS s FROM users WHERE id = ?', [studentId])!.s, 'points');
+    const classes = !on ? [] : db.all<{ id: string }>('SELECT k.id FROM classes k JOIN enrollments e ON e.class_id = k.id WHERE e.student_id = ? AND k.gamify = 1', [studentId]).map((r) => r.id);
     const tz = db.get<{ timezone: string | null }>('SELECT timezone FROM users WHERE id = ?', [studentId])?.timezone || 'America/Toronto';
     const local = (iso: string) => localDate(iso, tz);
     const empty = computeProgress({ submissions: [], honestQuestions: [], activeDays: [], mastered: [], today: local(now(opts)) });
@@ -4173,7 +4201,6 @@ export function createClassroomServer(opts: ClassroomOptions) {
 
   const localTz = (userId: string) => (tzOf(userId) === 'UTC' ? 'America/Toronto' : tzOf(userId));
   const todayOf = (userId: string) => localDate(now(opts), localTz(userId));
-  const weekdayOf = (date: string) => ((new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
   const isDate = (d: unknown): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
   const isTime = (t: unknown): t is string => typeof t === 'string' && /^\d{2}:\d{2}$/.test(t);
   type PeriodRow = { id: string; class_id: string; weekday: number; starts: string; ends: string; room: string };
@@ -4187,7 +4214,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const list = Array.isArray(c.body.periods) ? (c.body.periods as Row[]).slice(0, 20) : [];
     const clean = list.map((p) => {
       const weekday = Number(p.weekday);
-      if (!(weekday >= 1 && weekday <= 7) || !isTime(p.starts) || !isTime(p.ends) || p.ends <= p.starts) throw new HttpError(400, 'Each period needs a day, a start time and a later end time.');
+      if (!(weekday >= 1 && weekday <= (schoolDates.cycleOf(k.school_id).days || 7)) || !isTime(p.starts) || !isTime(p.ends) || p.ends <= p.starts) throw new HttpError(400, 'Each period needs a day, a start time and a later end time.');
       return { weekday, starts: p.starts, ends: p.ends, room: String(p.room ?? '').trim().slice(0, 30) };
     });
     db.tx(() => {
@@ -4204,7 +4231,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const k = teacherClass(u, id!);
     const date = isDate(c.url.searchParams.get('date')) ? c.url.searchParams.get('date')! : todayOf(u.id);
     const marks = new Map(db.all<{ student_id: string; status: AttendanceStatus; note: string }>('SELECT student_id, status, note FROM attendance WHERE class_id = ? AND date = ?', [k.id, date]).map((r) => [r.student_id, r]));
-    const period = db.get<PeriodRow>('SELECT * FROM class_periods WHERE class_id = ? AND weekday = ? ORDER BY starts', [k.id, weekdayOf(date)]);
+    const period = schoolDates.meetingsOn(k.id, date)[0];
     const reasonOf = (sid: string, day: string) => {
       const r = families.reportedOn(sid, day);
       return r ? (REASONS[r.reason] ?? 'Away') : null;
@@ -4273,9 +4300,14 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const u = requireAdmin(c);
     const date = isDate(c.url.searchParams.get('date')) ? c.url.searchParams.get('date')! : todayOf(u.id);
     const classes = db.all<ClassRow & { teacher_name: string }>('SELECT k.*, t.name AS teacher_name FROM classes k JOIN users t ON t.id = k.teacher_id WHERE k.school_id = ? ORDER BY k.name', [u.school_id]);
+    // A class with no times yet is listed on every school day, so nobody forgets it.
+    const timed = new Set(db.all<{ class_id: string }>('SELECT DISTINCT class_id FROM class_periods').map((p) => p.class_id));
+    const open = schoolDates.dayOf(u.school_id, date) !== null;
+    const meets = (id: string) => schoolDates.meetingsOn(id, date).length > 0 || (open && !timed.has(id)) || !!db.get('SELECT 1 FROM attendance WHERE class_id = ? AND date = ?', [id, date]);
     return {
       date,
-      classes: classes.map((k) => {
+      closed: schoolDates.closedOn(u.school_id, date)?.name ?? '',
+      classes: classes.filter((k) => meets(k.id) && db.get('SELECT 1 FROM enrollments WHERE class_id = ?', [k.id])).map((k) => {
         const rows = db.all<{ name: string; status: string; note: string; student_id: string }>('SELECT u.name, a.status, a.note, a.student_id FROM attendance a JOIN users u ON u.id = a.student_id WHERE a.class_id = ? AND a.date = ? ORDER BY u.name', [k.id, date]);
         return { id: k.id, name: k.name, teacherName: k.teacher_name, taken: rows.length > 0, absent: rows.filter((r) => r.status === 'absent').map((r) => ({ id: r.student_id, name: r.name, note: r.note })), late: rows.filter((r) => r.status === 'late').map((r) => r.name) };
       }),
@@ -4293,7 +4325,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     return {
       from,
       to,
-      days: db.all<PeriodRow>('SELECT * FROM class_periods WHERE class_id = ?', [k.id]).map((p) => p.weekday),
+      dates: schoolDates.classDates(k.id, from, to),
       lessons: db.all<LessonRow>('SELECT * FROM lessons WHERE class_id = ? AND date >= ? AND date <= ? ORDER BY date', [k.id, from, to]).map(lessonView),
     };
   });
@@ -4338,13 +4370,12 @@ export function createClassroomServer(opts: ClassroomOptions) {
   route('GET', '/me/today', (c) => {
     const u = requireUser(c);
     const date = isDate(c.url.searchParams.get('date')) ? c.url.searchParams.get('date')! : todayOf(u.id);
-    const wd = weekdayOf(date);
     const tz = localTz(u.id);
     const classIds = u.role === 'student' ? db.all<{ class_id: string }>('SELECT class_id FROM enrollments WHERE student_id = ?', [u.id]).map((r) => r.class_id) : staffClassIds(u);
     const out: TodayPeriod[] = [];
     for (const cid of classIds) {
       const k = classFor(cid);
-      for (const p of db.all<PeriodRow>('SELECT * FROM class_periods WHERE class_id = ? AND weekday = ? ORDER BY starts', [cid, wd])) {
+      for (const p of schoolDates.meetingsOn(cid, date)) {
         const l = db.get<LessonRow>('SELECT * FROM lessons WHERE class_id = ? AND date = ?', [cid, date]);
         const due = db
           .all<{ id: string; title: string; kind: string; due_at: string | null }>("SELECT id, title, kind, due_at FROM assignments WHERE class_id = ? AND status = 'published' AND practice_for IS NULL AND due_at IS NOT NULL", [cid])
@@ -4358,6 +4389,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
           room: p.room,
           role: u.role === 'student' ? 'student' : k.teacher_id === u.id ? 'owner' : (coRole(cid, u.id) ?? 'co'),
           lesson: l ? { id: l.id, title: l.title, plan: u.role === 'student' ? '' : l.plan, files: u.role === 'student' ? [] : lessonFiles(l.id) } : null,
+          subPlan: u.role === 'student' ? '' : (db.get<{ plan: string }>('SELECT plan FROM sub_plans WHERE class_id = ? AND date = ?', [cid, date])?.plan ?? ''),
           due: due.map((a) => ({ id: a.id, title: a.title, kind: a.kind })),
           absent: att.filter((a) => a.status === 'absent').map((a) => a.name),
           attendanceTaken: att.length > 0,
@@ -5732,11 +5764,36 @@ export function createClassroomServer(opts: ClassroomOptions) {
     if (u.role !== 'admin' && !classIds.length) throw new HttpError(400, 'Pick at least one of your classes.');
   };
 
-  // AI policy: the school's defaults for new assignments, written out for students and parents.
+  /** How much AI help a class gets: the teacher's choice, or the school's recommendation until they make one. */
+  const classAi = (classId: string): { level: AiMode; own: boolean; recommended: AiMode } => {
+    const k = classFor(classId);
+    const own = db.get<{ ai_level: AiMode | '' }>('SELECT ai_level FROM classes WHERE id = ?', [classId])!.ai_level;
+    const recommended = schoolPolicy(k.school_id).mode;
+    return { level: own || recommended, own: !!own, recommended };
+  };
+  /** The teacher's own level for the class where there is one, or the usual level for this kind of work. */
+  const aiOr = (classId: string, usual: AiMode): AiMode => {
+    const a = classAi(classId);
+    return a.own ? a.level : usual;
+  };
+  /** Studying without an assignment never goes past explaining, so nothing there can write work for a student. */
+  const studyMode = (classId: string): AiMode => {
+    const a = classAi(classId);
+    return a.own && a.level === 'hints' ? 'hints' : 'tutor';
+  };
+
+  // AI policy: what the school recommends for new assignments, written out for students and parents.
   route('GET', '/school/ai-policy', (c) => {
     const u = requireUser(c);
     const p = schoolPolicy(u.school_id);
-    return { policy: p, text: policyText(p, schoolName(u.school_id)) };
+    // Where a teacher chose something else, the people in that class see it here too.
+    const mine =
+      u.role === 'student' ? studentClassRows(u.id).map((k) => k.id)
+      : u.role === 'parent' ? [...new Set(childrenOf(u.id).flatMap((ch) => studentClassRows(ch.id).map((k) => k.id)))]
+      : u.role === 'admin' ? db.all<{ id: string }>('SELECT id FROM classes WHERE school_id = ? ORDER BY name', [u.school_id]).map((k) => k.id)
+      : staffClassIds(u);
+    const classes = mine.map((id) => ({ id, name: classFor(id).name, teacherName: nameOf(classFor(id).teacher_id), ...classAi(id) }));
+    return { policy: p, text: policyText(p, schoolName(u.school_id)), classes };
   });
   route('PUT', '/school/ai-policy', (c) => {
     const u = requireAdmin(c);
@@ -6566,7 +6623,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     db.run(
       `INSERT INTO assignments (id, class_id, title, kind, instructions, materials, questions, ai_mode, ai_max_messages, ai_blocked_topics, ai_weight, time_limit_min, due_at, status, target_group, created_at)
        VALUES (?, ?, ?, 'homework', ?, ?, ?, ?, ?, '', ?, NULL, ?, 'draft', '', ?)`,
-      [id, k.id, sample.title, sample.instructions, sample.materials, JSON.stringify(sample.questions), policy.mode === 'off' ? 'hints' : policy.mode, policy.maxMessages, policy.aiWeight, due.toISOString(), now(opts)],
+      [id, k.id, sample.title, sample.instructions, sample.materials, JSON.stringify(sample.questions), classAi(k.id).level === 'off' ? 'hints' : classAi(k.id).level, policy.maxMessages, policy.aiWeight, due.toISOString(), now(opts)],
     );
     return { id };
   });
@@ -6981,6 +7038,13 @@ export function createClassroomServer(opts: ClassroomOptions) {
     localTz,
     todayOf,
     weekdayOf,
+    days: schoolDates,
+    featuresOff,
+    featureOn,
+    classAi,
+    guessGrade,
+    enroll,
+    joinCode: () => code(6),
   };
   const teacherTime = registerTeacherTime(ctx);
   registerLiveClass(ctx);
@@ -6990,7 +7054,9 @@ export function createClassroomServer(opts: ClassroomOptions) {
   const studentTools = registerStudentTools(ctx);
   registerTogether(ctx);
   const families = registerFamilies(ctx);
-  registerSchoolLife(ctx);
+  const timetable = registerTimetable(ctx);
+  registerSchoolLife(ctx, timetable);
+  registerSchoolControl(ctx, timetable);
   registerPeople(ctx);
   const tickModules = () => {
     teacherTime.tick();
@@ -7041,6 +7107,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
       const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readBody(req, user && FILE_ROUTES.test(url.pathname) ? 15_000_000 : undefined);
       if (user?.role === 'parent' && !PARENT_OK.test(url.pathname)) return send(403, { error: 'Parents can see their own children\'s progress only.' });
       const method = req.method ?? 'GET';
+      const part = user && featureOf(url.pathname.slice('/api/'.length));
+      if (part && !featureOn(user.school_id, part.id)) return send(403, { error: `${part.label} ${/s$/.test(part.label) ? 'are' : 'is'} turned off at your school.` });
       const out = await reqCtx.run({ userId: user?.id ?? null, method, path: url.pathname.slice('/api/'.length) }, () => match.handler({ method, url, body, user, token, ip: addressOf(req) }, params));
       send(200, out ?? { ok: true });
     } catch (e) {

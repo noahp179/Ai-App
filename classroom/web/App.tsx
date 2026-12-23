@@ -29,7 +29,7 @@ import {
   Vote,
 } from 'lucide-react';
 import type { ClassSummary, Me } from '../shared';
-import { api, forgetReturn, go, greetName, pageToReturnTo, setToken, getToken, useLoad, useRoute } from './api';
+import { api, forgetReturn, go, greetName, pageToReturnTo, setToken, getToken, useEvents, useLoad, useRoute } from './api';
 import { keepFor } from './keep';
 import { AuthPage } from './pages/Auth';
 import { DemoStrip } from './pages/Demo';
@@ -44,7 +44,8 @@ import { MessagesPage, useUnreadMessages } from './pages/Messages';
 import { AiPolicyPage, AnnouncementsBar, AnnouncementsPage, DistrictPage, FormsPage, GuidesPage, InterviewsTeacherPage } from './pages/Community';
 import { CheckinsPage, MoodCheckInCard, StudyHubPage } from './pages/Growth';
 import { MyBusNote, StaffEventsPage } from './pages/Family';
-import { BookingsPage, EmergencyBar, SurveysPage, TimetablePage, TrainingPage } from './pages/SchoolLife';
+import { FeaturesOff, useOn } from './useOn';
+import { BookingsPage, EmergencyBar, SurveysPage, TrainingPage } from './pages/SchoolLife';
 import { LiveBar, QuizPage, SubPlanPage } from './pages/LiveClass';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
 import { GettingStartedCard, JoinClassPage, OnboardingLayer, onboardingChanged, TutorArenaPage, useOnboarding, useOnboardingChanged } from './pages/Onboarding';
@@ -73,7 +74,7 @@ const AssistantPage = later(() => import('./pages/TeacherTime'), 'AssistantPage'
 const PrintPage = later(() => import('./pages/TeacherTime'), 'PrintPage');
 const AccountPage = later(() => import('./pages/Account'), 'AccountPage');
 const AssignmentEditor = later(() => import('./pages/AssignmentEditor'), 'AssignmentEditor');
-const SchoolHome = later(() => import('./pages/School'), 'SchoolHome');
+const SchoolHome = later(() => import('./pages/SchoolHealth'), 'SchoolHome');
 const SchoolPage = later(() => import('./pages/School'), 'SchoolPage');
 const SubmissionPage = later(() => import('./pages/Review'), 'SubmissionPage');
 const AssignmentResultsPage = later(() => import('./pages/Review'), 'AssignmentResultsPage');
@@ -82,6 +83,7 @@ const TeacherDashboard = later(() => import('./pages/Dashboard'), 'TeacherDashbo
 const StudentProfilePage = later(() => import('./pages/Profile'), 'StudentProfilePage');
 const WorkPage = later(() => import('./pages/Work'), 'WorkPage');
 const LibraryPage = later(() => import('./pages/TeacherTools'), 'LibraryPage');
+const TimetablePage = later(() => import('./pages/Timetable'), 'TimetablePage');
 const BanksPage = later(() => import('./pages/Banks'), 'BanksPage');
 
 export function App() {
@@ -122,6 +124,8 @@ function SignedApp() {
       .catch(() => setToken(null))
       .finally(() => setChecked(true));
   }, [ssoError]);
+  // An administrator turned a part of TeachAID on or off: the menu follows without a reload.
+  useEvents((ev) => ev === 'features' && void api<Me>('GET', '/me').then(setMe).catch(() => {}));
   if (!checked) return null;
   if (!me)
     return (
@@ -137,10 +141,10 @@ function SignedApp() {
       />
     );
   return (
-    <>
+    <FeaturesOff value={me.off}>
       {setup.data?.publicDemo && me.email.endsWith('@demo.teachaid') && <DemoStrip me={me} />}
       {me.role === 'parent' ? <ParentShell me={me} /> : <Shell me={me} />}
-    </>
+    </FeaturesOff>
   );
 }
 
@@ -164,7 +168,7 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'source' && id) page = <SourcePage key={id} id={id} page={Number(route[2]) || 1} />;
   else if (section === 'partner' && id && route[2]) page = <PartnerPage key={route[2]} classId={id} scenarioId={route[2]} />;
   else if (section === 'quiz' && id) page = <QuizPage key={id} quizId={id} />;
-  else if (section === 'sub-plan' && staff) page = <SubPlanPage />;
+  else if (section === 'sub-plan' && staff) page = <SubPlanPage key={id ?? ''} day={id} />;
   else if (section === 'assistant' && staff) page = <AssistantPage />;
   else if (section === 'new-assignment' && id) page = <AssignmentEditor classId={id} initialCodes={sub ? sub.split(',') : undefined} />;
   else if (section === 'assignment' && id) page = staff ? <AssignmentResultsPage assignmentId={id} /> : <StudentAssignmentPage assignmentId={id} />;
@@ -259,7 +263,7 @@ function Shell({ me }: { me: Me }) {
               { href: '#/banks', label: 'Question banks', icon: Layers, active: at('banks') },
               { href: '#/rubrics', label: 'Rubrics', icon: ListChecks, active: at('rubrics') },
               { href: '#/timetable', label: 'My timetable', icon: Clock, active: at('timetable') },
-              { href: '#/bookings', label: 'Rooms and equipment', icon: DoorOpen, active: at('bookings') },
+              { href: '#/bookings', label: 'Book a room', icon: DoorOpen, active: at('bookings'), part: 'bookings' as const },
               { href: '#/sub-plan', label: 'Substitute plan', icon: ClipboardList, active: at('sub-plan') },
             ],
           },
@@ -272,11 +276,11 @@ function Shell({ me }: { me: Me }) {
             folded: true,
             items: [
               { href: '#/announcements', label: 'Announcements', icon: Megaphone, active: at('announcements') },
-              { href: '#/forms', label: 'Forms and fees', icon: FileSignature, active: at('forms') },
-              { href: '#/interviews', label: 'Parent interviews', icon: Users, active: at('interviews') },
-              { href: '#/office-hours', label: 'Office hours', icon: Armchair, active: at('office-hours') },
-              { href: '#/events', label: 'Events', icon: Ticket, active: at('events') },
-              { href: '#/clubs', label: 'Clubs and teams', icon: Trophy, active: at('clubs') },
+              { href: '#/forms', label: 'Forms and fees', icon: FileSignature, active: at('forms'), part: 'forms' as const },
+              { href: '#/interviews', label: 'Parent interviews', icon: Users, active: at('interviews'), part: 'interviews' as const },
+              { href: '#/office-hours', label: 'Office hours', icon: Armchair, active: at('office-hours'), part: 'officeHours' as const },
+              { href: '#/events', label: 'Events', icon: Ticket, active: at('events'), part: 'events' as const },
+              { href: '#/clubs', label: 'Clubs and teams', icon: Trophy, active: at('clubs'), part: 'clubs' as const },
             ],
           },
           {
@@ -285,8 +289,8 @@ function Shell({ me }: { me: Me }) {
             folded: true,
             items: [
               { href: '#/guides', label: 'How-to guides', icon: BookMarked, active: at('guides') },
-              { href: '#/training', label: 'Staff training', icon: GraduationCap, active: at('training') },
-              { href: '#/surveys', label: 'Surveys', icon: Vote, active: at('surveys') },
+              { href: '#/training', label: 'Staff training', icon: GraduationCap, active: at('training'), part: 'training' as const },
+              { href: '#/surveys', label: 'Surveys', icon: Vote, active: at('surveys'), part: 'surveys' as const },
             ],
           },
           {
@@ -294,7 +298,7 @@ function Shell({ me }: { me: Me }) {
             label: 'School',
             items: [
               { href: '#/school', label: me.role === 'admin' ? 'Manage school' : 'Settings', icon: me.role === 'admin' ? School : Settings, active: at('school') && id !== 'people', tour: 'school' },
-              ...(me.isCounsellor ? [{ href: '#/checkins', label: 'Student check-ins', icon: HeartHandshake, active: at('checkins') }] : []),
+              ...(me.isCounsellor ? [{ href: '#/checkins', label: 'Student check-ins', icon: HeartHandshake, active: at('checkins'), part: 'moods' as const }] : []),
               ...(me.isDistrict ? [{ href: '#/district', label: 'District', icon: Building2, active: at('district') }] : []),
             ],
           },
@@ -317,10 +321,10 @@ function Shell({ me }: { me: Me }) {
             folded: true,
             items: [
               { href: '#/timetable', label: 'My timetable', icon: Clock, active: at('timetable') },
-              { href: '#/office-hours', label: 'Office hours', icon: Armchair, active: at('office-hours') },
-              { href: '#/clubs', label: 'Clubs and teams', icon: Users, active: at('clubs') },
-              { href: '#/volunteer', label: 'Volunteer hours', icon: HeartHandshake, active: at('volunteer') },
-              { href: '#/surveys', label: 'Surveys', icon: Vote, active: at('surveys') },
+              { href: '#/office-hours', label: 'Office hours', icon: Armchair, active: at('office-hours'), part: 'officeHours' as const },
+              { href: '#/clubs', label: 'Clubs and teams', icon: Users, active: at('clubs'), part: 'clubs' as const },
+              { href: '#/volunteer', label: 'Volunteer hours', icon: HeartHandshake, active: at('volunteer'), part: 'volunteer' as const },
+              { href: '#/surveys', label: 'Surveys', icon: Vote, active: at('surveys'), part: 'surveys' as const },
             ],
           },
           {
@@ -417,6 +421,7 @@ function JoinClass({ onJoined }: { onJoined: () => void }) {
 
 function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] | null; reload: () => void; error: string | null }) {
   const staff = me.role !== 'student';
+  const on = useOn();
   const none = !!classes && classes.length === 0;
   const hour = new Date().getHours();
   const greeting = (
@@ -434,14 +439,8 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
         <AnnouncementsBar />
         <GettingStartedCard me={me} />
         {!none && (
-          <>
-            <TeacherDashboard title="Classes you teach" myName={me.name} />
-          </>
+          <TeacherDashboard title="Classes you teach" myName={me.name} />
         )}
-        <details className="card narrow more">
-          <summary>Create a class to teach</summary>
-          <NewClass onMade={reload} />
-        </details>
       </div>
     );
   if (staff)
@@ -478,7 +477,7 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
         </div>
       )}
       <AnnouncementsBar />
-      <MyBusNote />
+      {on('lunchBus') && <MyBusNote />}
       <div className="home-study">
         {!none && <HomeworkCard />}
         <TodayCard staff={false} />
@@ -500,7 +499,7 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
           </section>
         </>
       )}
-      <MoodCheckInCard />
+      {on('moods') && <MoodCheckInCard />}
       <GettingStartedCard me={me} />
       {!none && (
         <details className="fold narrow">

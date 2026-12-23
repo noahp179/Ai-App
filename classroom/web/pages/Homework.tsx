@@ -96,7 +96,7 @@ function Lines({ title, note, items, link = true, first }: { title: ReactNode; n
         ))}
       </ul>
       {shown.length < items.length && (
-        <button className="link" onClick={() => setAll(true)}>
+        <button className="link show-all" onClick={() => setAll(true)}>
           Show all {items.length}
         </button>
       )}

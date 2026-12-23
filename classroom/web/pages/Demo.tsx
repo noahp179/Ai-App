@@ -12,7 +12,7 @@ export const DEMO_PEOPLE: { who: Who; label: string; email: string }[] = [
   { who: 'teacher', label: 'Teacher', email: 'teacher@demo.teachaid' },
   { who: 'student', label: 'Student', email: 'ava@demo.teachaid' },
   { who: 'parent', label: 'Parent', email: 'parent@demo.teachaid' },
-  { who: 'admin', label: 'Administrator', email: 'admin@demo.teachaid' },
+  { who: 'admin', label: 'Admin', email: 'admin@demo.teachaid' },
 ];
 const whoOf = (me: Me): Who => me.role;
 
@@ -85,7 +85,7 @@ function thingsToTry(who: Who, g: { assignment?: string | null; flagged?: string
     return [
       { id: 'a1', title: 'Find any student', how: 'Search the whole school. Teachers can only see students in their own classes.', href: '#/school/people' },
       { id: 'a2', title: 'See how the school is doing', how: 'Every class and teacher on one page.', href: '#/school/overview' },
-      { id: 'a3', title: 'Set the AI rules', how: 'Choose what the AI tutor may do. Every class starts from these.', href: '#/school/ai-policy' },
+      { id: 'a3', title: 'Recommend an AI level', how: 'Classes start from the school’s recommendation. Each teacher can choose their own.', href: '#/school/ai-policy' },
     ];
   return [
     { id: 't1', title: 'Catch a student cheating', how: 'Read a chat where a student asked the AI for the answer, and see what it said back.', href: g.flagged ? `#/${g.flagged}` : '#/' },

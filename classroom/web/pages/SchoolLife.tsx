@@ -1,8 +1,9 @@
 // Round 18: emergency alerts, school surveys, staff training, the timetable and booking.
-import { useEffect, useRef, useState } from 'react';
-import type { BellPeriod, Bookable, EmergencyBoard, EmergencyNow, SurveyGroup, SurveyQuestion, SurveyResults, SurveyView, TimetableSlot, TrainingLesson } from '../../shared';
+import { X } from 'lucide-react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import type { BellPeriod, Bookable, EmergencyBoard, EmergencyNow, SurveyGroup, SurveyQuestion, SurveyResults, SurveyView, TrainingLesson } from '../../shared';
 import { ago, api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Loading, Md, Table, Tabs, sure, useAction, usePhone } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, Table, Tabs, sure, useAction } from '../ui';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -662,13 +663,17 @@ export function SchoolTrainingTab() {
       </section>
       <section className="card">
         <h3>Add your own lesson</h3>
-        <div className="row">
-          <input aria-label="Lesson title" placeholder="Title" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
-          <label className="row tight">
-            <input aria-label="Minutes" type="number" className="num-input" min={1} value={f.minutes} onChange={(e) => setF({ ...f, minutes: Number(e.target.value) })} /> minutes
-          </label>
+        <div className="form-grid">
+          <Field label="Title">
+            <input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
+          </Field>
+          <Field label="Minutes it takes">
+            <input type="number" min={1} value={f.minutes} onChange={(e) => setF({ ...f, minutes: Number(e.target.value) })} />
+          </Field>
         </div>
-        <textarea aria-label="Lesson text" rows={5} placeholder="Write it, or paste a link to a video or document" value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} />
+        <Field label="Lesson" hint="Write it, or paste a link to a video or document.">
+          <textarea rows={5} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} />
+        </Field>
         <button
           className="primary"
           disabled={a.busy || !f.title.trim() || !f.body.trim()}
@@ -682,212 +687,6 @@ export function SchoolTrainingTab() {
         >
           Add lesson
         </button>
-      </section>
-    </div>
-  );
-}
-
-// ---------- timetable ----------
-const WEEK = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
-
-function WeekGrid({ bells, slots, sub }: { bells: BellPeriod[]; slots: TimetableSlot[]; sub: (s: TimetableSlot) => string }) {
-  // Rows are the bell periods, plus any class that meets outside them.
-  const rows = [...bells];
-  for (const s of slots) if (!rows.some((b) => b.starts < s.ends && s.starts < b.ends)) rows.push({ name: '', starts: s.starts, ends: s.ends });
-  rows.sort((a, b) => a.starts.localeCompare(b.starts));
-  const phone = usePhone();
-  const now = new Date().getDay();
-  const [day, setDay] = useState(now >= 1 && now <= 5 ? now : 1);
-  // A week does not fit across a phone, so it shows one day at a time.
-  if (phone) {
-    const today = slots.filter((s) => s.weekday === day).sort((a, b) => a.starts.localeCompare(b.starts));
-    return (
-      <div className="day-table">
-        <div className="seg" role="group" aria-label="Day">
-          {[1, 2, 3, 4, 5].map((d) => (
-            <button key={d} className={d === day ? 'active' : ''} aria-pressed={d === day} aria-label={WEEK[d]} onClick={() => setDay(d)}>
-              {WEEK[d]!.slice(0, 3)}
-            </button>
-          ))}
-        </div>
-        {today.length === 0 && <Empty>No classes on {WEEK[day]}.</Empty>}
-        {today.length > 0 && (
-          <ul className="lines">
-            {today.map((s) => (
-              <li key={s.classId + s.starts} className="line">
-                <strong>{s.className}</strong>
-                <span className="muted">
-                  {clock(s.starts)} to {clock(s.ends)}
-                </span>
-                <span>{sub(s)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    );
-  }
-  return (
-    <div className="week-grid">
-      <div />
-      {WEEK.slice(1).map((d) => (
-        <strong key={d}>{d}</strong>
-      ))}
-      {rows.map((b) => [
-        <div key={b.starts} className="week-time">
-          <strong>{b.name}</strong>
-          <span className="muted small">
-            {clock(b.starts)} to {clock(b.ends)}
-          </span>
-        </div>,
-        ...[1, 2, 3, 4, 5].map((d) => (
-          <div key={`${b.starts}${d}`} className="week-cell">
-            {slots
-              .filter((s) => s.weekday === d && s.starts < b.ends && b.starts < s.ends)
-              .map((s) => (
-                <div key={s.classId} className="week-class">
-                  <strong>{s.className}</strong>
-                  <span className="small">{sub(s)}</span>
-                </div>
-              ))}
-          </div>
-        )),
-      ])}
-    </div>
-  );
-}
-
-export function TimetablePage({ staff }: { staff: boolean }) {
-  const { data, error } = useLoad<{ bells: BellPeriod[]; slots: TimetableSlot[] }>('/timetable');
-  return (
-    <div className="page wide-page">
-      <h1>My timetable</h1>
-      <Err msg={error} />
-      {data && data.slots.length === 0 && <Empty>No class times yet. The office or your teacher sets them.</Empty>}
-      {data && data.slots.length > 0 && <WeekGrid bells={data.bells} slots={data.slots} sub={(s) => [s.room, staff ? '' : s.teacherName].filter(Boolean).join(' · ')} />}
-    </div>
-  );
-}
-
-export function SchoolTimetableTab() {
-  const { data, error, reload } = useLoad<{ bells: BellPeriod[]; slots: TimetableSlot[]; clashes: string[]; classes: { id: string; name: string; teacherName: string }[] }>('/school/timetable');
-  const [by, setBy] = useState<'all' | 'teacher' | 'room'>('all');
-  const [who, setWho] = useState('');
-  const [bells, setBells] = useState<BellPeriod[] | null>(null);
-  const [f, setF] = useState({ classId: '', period: 0, days: [1, 2, 3, 4, 5], room: '' });
-  const a = useAction();
-  if (!data) return <Loading error={error} />;
-  const names = [...new Set(data.slots.map((s) => (by === 'teacher' ? s.teacherName : s.room)).filter(Boolean))].sort();
-  const pick = names.includes(who) ? who : (names[0] ?? '');
-  const shown = by === 'all' ? data.slots : data.slots.filter((s) => (by === 'teacher' ? s.teacherName : s.room) === pick);
-  const classId = f.classId || data.classes[0]?.id || '';
-  return (
-    <div className="stack">
-      {data.clashes.length > 0 && (
-        <div className="alert bad" role="alert">
-          <strong>{data.clashes.length === 1 ? 'One clash' : `${data.clashes.length} clashes`}</strong>
-          <ul className="tight-list">
-            {data.clashes.map((c) => (
-              <li key={c}>{c}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <section className="card">
-        <div className="row between wrap">
-          <h3>School timetable</h3>
-          <div className="row tight">
-            <select aria-label="Show" className="auto-width" value={by} onChange={(e) => setBy(e.target.value as typeof by)}>
-              <option value="all">Everything</option>
-              <option value="teacher">One teacher</option>
-              <option value="room">One room</option>
-            </select>
-            {by !== 'all' && (
-              <select aria-label="Which one" className="auto-width" value={pick} onChange={(e) => setWho(e.target.value)}>
-                {names.map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
-            )}
-          </div>
-        </div>
-        <WeekGrid bells={data.bells} slots={shown} sub={(s) => [s.teacherName, s.room].filter(Boolean).join(' · ')} />
-      </section>
-      <section className="card">
-        <h3>Move a class</h3>
-        <div className="form-grid">
-          <label>
-            Class
-            <select value={classId} onChange={(e) => setF({ ...f, classId: e.target.value })}>
-              {data.classes.map((k) => (
-                <option key={k.id} value={k.id}>
-                  {k.name}, {k.teacherName}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Period
-            <select value={f.period} onChange={(e) => setF({ ...f, period: Number(e.target.value) })}>
-              {data.bells.map((b, i) => (
-                <option key={b.starts} value={i}>
-                  {b.name}, {clock(b.starts)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Room
-            <input list="rooms" value={f.room} onChange={(e) => setF({ ...f, room: e.target.value })} />
-            <datalist id="rooms">
-              {[...new Set(data.slots.map((s) => s.room))].map((r) => (
-                <option key={r} value={r} />
-              ))}
-            </datalist>
-          </label>
-        </div>
-        <div className="pill-row">
-          {[1, 2, 3, 4, 5].map((d) => (
-            <label key={d} className={f.days.includes(d) ? 'pill on' : 'pill'}>
-              <input type="checkbox" checked={f.days.includes(d)} onChange={() => setF({ ...f, days: f.days.includes(d) ? f.days.filter((x) => x !== d) : [...f.days, d].sort() })} /> {WEEK[d]}
-            </label>
-          ))}
-        </div>
-        <button className="primary" disabled={a.busy || !data.bells.length} onClick={() => void a.run(async () => (await api('PUT', `/school/timetable/${classId}`, f), reload()))}>
-          Save bell times
-        </button>
-        <Err msg={a.error} />
-      </section>
-      <section className="card">
-        <h3>Bell times</h3>
-        {(bells ?? data.bells).map((b, i, all) => (
-          <div key={i} className="row bell-row">
-            {(['name', 'starts', 'ends'] as const).map((k) => (
-              <input key={k} aria-label={`${k} of period ${i + 1}`} type={k === 'name' ? 'text' : 'time'} value={b[k]} onChange={(e) => setBells(all.map((x, n) => (n === i ? { ...x, [k]: e.target.value } : x)))} />
-            ))}
-            <button className="link" onClick={() => setBells(all.filter((_, n) => n !== i))}>
-              Remove
-            </button>
-          </div>
-        ))}
-        <div className="row">
-          <button onClick={() => setBells([...(bells ?? data.bells), { name: `Period ${(bells ?? data.bells).length + 1}`, starts: '14:00', ends: '15:15' }])}>Add a period</button>
-          {bells && (
-            <button
-              className="primary"
-              disabled={a.busy}
-              onClick={() =>
-                void a.run(async () => {
-                  await api('PUT', '/school/bells', { bells });
-                  setBells(null);
-                  reload();
-                })
-              }
-            >
-              Save bell times
-            </button>
-          )}
-        </div>
       </section>
     </div>
   );
@@ -907,7 +706,7 @@ export function BookingsPage({ isAdmin }: { isAdmin: boolean }) {
   };
   return (
     <div className="page wide-page">
-      <h1>Rooms and equipment</h1>
+      <h1>Book a room or equipment</h1>
       <div className="row tight booking-day">
         <button aria-label="Day before" onClick={() => choose(addDays(date, -1))}>
           ←
@@ -922,15 +721,15 @@ export function BookingsPage({ isAdmin }: { isAdmin: boolean }) {
       {data && !data.bells.length && <Empty>The office needs to set the bell times first, under Manage school, then Staff and timetable.</Empty>}
       {data && data.bells.length > 0 && data.items.length === 0 && <Empty>Nothing to book yet.</Empty>}
       {data && data.bells.length > 0 && data.items.length > 0 && (
-        <div className="card table-wrap">
-          <Table className="table booking">
+        <div className="table-wrap">
+          <Table className="table booking-table" style={{ '--periods': data.bells.length } as CSSProperties}>
             <thead>
               <tr>
-                <th />
+                <th>Room or equipment</th>
                 {data.bells.map((b) => (
                   <th key={b.starts} data-label={`${b.name}, ${clock(b.starts)}`}>
                     {b.name}
-                    <div className="muted small">{clock(b.starts)}</div>
+                    <span className="block normal">{clock(b.starts)}</span>
                   </th>
                 ))}
               </tr>
@@ -948,8 +747,8 @@ export function BookingsPage({ isAdmin }: { isAdmin: boolean }) {
                   {it.slots.map((s, i) => (
                     <td key={i}>
                       {s.mine ? (
-                        <button className="slot mine" title="Give it back" onClick={() => void a.run(async () => (await api('DELETE', `/bookings/${s.mine!.id}`), reload()))}>
-                          Yours{it.quantity > 1 ? ` (${s.mine.quantity})` : ''} ✕
+                        <button className="slot mine" title="Give it back" aria-label={`Yours. Give back ${it.name}, ${data.bells[i]!.name}`} onClick={() => void a.run(async () => (await api('DELETE', `/bookings/${s.mine!.id}`), reload()))}>
+                          Yours{it.quantity > 1 ? ` (${s.mine.quantity})` : ''} <X size={16} aria-hidden />
                         </button>
                       ) : s.free > 0 ? (
                         <button

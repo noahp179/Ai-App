@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { AiMode, ClassSummary, Me, StudentTool } from '../../shared';
+import type { AiMode, ClassAiLevel, ClassSummary, Me, StudentTool } from '../../shared';
 import { AI_MODE_LABELS, STUDENT_TOOLS } from '../../shared';
 import { api, fmtDate, go, useLoad } from '../api';
 import { Badge, Empty, Err, Field, Loading, Md, RowMore, Table, Tabs, pct, sure, tone, useAction } from '../ui';
@@ -822,9 +822,25 @@ export function LanguagePicker({ onChange }: { onChange: () => void }) {
 // ---------- AI policy ----------
 
 export function AiPolicyPage() {
-  const d = useLoad<{ text: string }>('/school/ai-policy');
+  const d = useLoad<{ text: string; classes: PolicyClass[] }>('/school/ai-policy');
   return (
     <div className="page narrow-page">
+      {d.data && d.data.classes.length > 0 && (
+        <div className="card">
+          <h3>AI in {d.data.classes.length === 1 ? 'your class' : 'each class'}</h3>
+          <ul className="list">
+            {d.data.classes.map((k) => (
+              <li key={k.id} className="row between">
+                <span>
+                  <strong>{k.name}</strong>
+                  <span className="muted small block">{k.teacherName}</span>
+                </span>
+                <Badge>{AI_MODE_LABELS[k.level]}</Badge>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {d.data ? (
         <div className="card policy-doc">
           <Md text={d.data.text} />
@@ -836,8 +852,36 @@ export function AiPolicyPage() {
   );
 }
 
+type PolicyClass = { id: string; name: string; teacherName: string } & Pick<ClassAiLevel, 'level' | 'own' | 'recommended'>;
+/** Which classes follow the school, and which teachers chose their own level. */
+function PolicyClasses({ classes }: { classes: PolicyClass[] }) {
+  const own = classes.filter((k) => k.own);
+  if (!classes.length) return null;
+  return (
+    <div className="card">
+      <h3>What classes use</h3>
+      <p className="muted small">
+        {own.length === 0 ? `All ${classes.length} classes follow the school.` : `${classes.length - own.length} of ${classes.length} classes follow the school. These teachers chose their own:`}
+      </p>
+      {own.length > 0 && (
+        <ul className="list">
+          {own.map((k) => (
+            <li key={k.id} className="row between">
+              <span>
+                <strong>{k.name}</strong>
+                <span className="muted small block">{k.teacherName}</span>
+              </span>
+              <Badge>{AI_MODE_LABELS[k.level]}</Badge>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function AiPolicyBuilder() {
-  const d = useLoad<{ policy: Policy; text: string }>('/school/ai-policy');
+  const d = useLoad<{ policy: Policy; text: string; classes: PolicyClass[] }>('/school/ai-policy');
   const [p, setP] = useState<Policy | null>(null);
   const [text, setText] = useState('');
   const [saved, setSaved] = useState(false);
@@ -853,9 +897,9 @@ export function AiPolicyBuilder() {
   return (
     <div className="policy-builder">
       <div className="card">
-        <h3 className="no-margin">School AI policy</h3>
-        <p className="muted small">These are the defaults for every new assignment. Teachers can change them for one assignment. Students and parents can read the policy under “AI rules”.</p>
-        <div className="field-label">Default tutor level for homework</div>
+        <h3 className="no-margin">What the school recommends</h3>
+        <p className="muted small">Classes start from this until their teacher chooses. Students and parents can read it under “AI rules”.</p>
+        <div className="field-label">Recommended AI level for homework</div>
         <div className="mode-pick">
           {(['off', 'hints', 'tutor', 'open'] as AiMode[]).map((m) => (
             <label key={m} className={p.mode === m ? 'mode-opt active' : 'mode-opt'}>
@@ -863,7 +907,7 @@ export function AiPolicyBuilder() {
             </label>
           ))}
         </div>
-        <div className="row wrap top-gap">
+        <div className="form-grid top-gap">
           <Field label="Tutor messages per assignment">
             <input type="number" min={1} max={500} value={p.maxMessages} onChange={(e) => set({ maxMessages: Number(e.target.value) })} />
           </Field>
@@ -909,15 +953,18 @@ export function AiPolicyBuilder() {
               })
             }
           >
-            Save policy
+            Save recommendation
           </button>
-          {saved && <span className="muted small">Saved. New assignments start with these settings.</span>}
+          {saved && <span className="muted small">Saved. Classes that follow the school now use this.</span>}
         </div>
         <Err msg={act.error} />
       </div>
-      <div className="card policy-doc">
-        <div className="muted small">What students and parents see</div>
-        <Md text={text} />
+      <div className="stack">
+        <PolicyClasses classes={d.data?.classes ?? []} />
+        <div className="card policy-doc">
+          <div className="muted small">What students and parents see</div>
+          <Md text={text} />
+        </div>
       </div>
     </div>
   );
