@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { ago, fmtDate, useEvents, useLoad } from '../api';
-import { Loading, pct } from '../ui';
+import { Loading, pct, students } from '../ui';
 import { NewsLine, useNews } from './Community';
 import { TodayCard } from './Daily';
 
@@ -154,7 +154,7 @@ export function TeacherDashboard({ title, myName }: { title: ReactNode; myName: 
                   <a className="row between" href={`#/class/${k.id}`}>
                     <span>
                       <strong>{k.name}</strong>
-                      <span className="muted small block">{k.studentCount} students</span>
+                      <span className="muted small block">{students(k.studentCount)}</span>
                     </span>
                     {k.average !== null && <span className="muted small">{pct(k.average)} average</span>}
                   </a>

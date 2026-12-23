@@ -141,6 +141,9 @@ export function RowMore({ of }: { of: string }) {
   );
 }
 
+/** "1 student", "30 students". */
+export const students = (n: number) => `${n} student${n === 1 ? '' : 's'}`;
+
 export function Badge({ tone = 'plain', children }: { tone?: 'plain' | 'good' | 'warn' | 'bad' | 'info'; children: ReactNode }) {
   return <span className={`badge ${tone}`}>{children}</span>;
 }

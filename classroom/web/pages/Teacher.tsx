@@ -10,7 +10,7 @@ import { GroupsTab } from './Study';
 import { useState } from 'react';
 import { AI_MODE_LABELS, type Assignment, type ChatMessage, type LiveSession } from '../../shared';
 import { ago, api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, GroupedTabs, Loading, type TabGroup, RowMore, Table, Tabs, pct, sure, tone, useAction, usePhone } from '../ui';
+import { Badge, Empty, Err, GroupedTabs, Loading, type TabGroup, RowMore, Table, Tabs, pct, sure, tone, useAction, usePhone, students } from '../ui';
 import { ChatLog } from './Chat';
 import { Stream } from './Stream';
 import { ClassSkillsTab } from './Learning';
@@ -92,7 +92,7 @@ export function TeacherClassPage({ classId, tab: asked, extra }: { classId: stri
       <div className="page">
         <h1>{k.data.name}</h1>
         <div className="muted">
-          {k.data.subject} · {k.data.students.length} students · covering for {k.data.teacherName}
+          {k.data.subject} · {students(k.data.students.length)} · covering for {k.data.teacherName}
         </div>
         <Tabs active={t} onChange={(x) => go(`class/${classId}/${x}`)} tabs={[{ id: 'today', label: 'Today' }, { id: 'attendance', label: 'Attendance' }]} />
         {t === 'today' && (
@@ -111,7 +111,7 @@ export function TeacherClassPage({ classId, tab: asked, extra }: { classId: stri
         <div>
           <h1>{k.data.name}</h1>
           <div className="muted">
-            {k.data.subject} · {k.data.students.length} students · class code <code className="code">{k.data.joinCode}</code>
+            {k.data.subject} · {students(k.data.students.length)} · class code <code className="code">{k.data.joinCode}</code>
           </div>
         </div>
         <div className="row">

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { api } from '../api';
-import { Badge, Err, Table, useAction } from '../ui';
+import { Badge, Err, Table, useAction, students } from '../ui';
 
 type Row = { line: number; name: string; email: string; group: string; error: string | null; status: 'error' | 'already' | 'enroll' | 'new'; password: string | null };
 
@@ -127,7 +127,7 @@ export function RosterImport({ classId, onDone }: { classId: string; onDone: () 
                     })
                   }
                 >
-                  Add {count('new') + count('enroll')} students
+                  Add {students(count('new') + count('enroll'))}
                 </button>
                 {count('error') > 0 && <span className="muted small">Lines with a problem are skipped.</span>}
               </div>
