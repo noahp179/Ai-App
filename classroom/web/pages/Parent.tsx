@@ -2,16 +2,17 @@ import { AiPolicyPage, AnnouncementsBar, InterviewsParentPage, LanguagePicker, P
 import { GettingStartedCard, OnboardingLayer, onboardingChanged } from './Onboarding';
 import { StudentPortfolioCard } from './Growth';
 import { useState } from 'react';
-import { Bell, BellRing, Bus, CalendarDays, CalendarX2, FileSignature, GraduationCap, House, MessageCircle, Newspaper, ShieldCheck, Ticket, Users, Vote } from 'lucide-react';
+import { Bell, BellRing, Bus, CalendarDays, CalendarX2, ClipboardList, FileSignature, GraduationCap, House, MessageCircle, Newspaper, ShieldCheck, Ticket, Users, Vote } from 'lucide-react';
 import { AppFrame, type NavGroup } from '../Nav';
 import { AccountPage } from './Account';
 import type { ChildSummary, DigestView, Me } from '../../shared';
 import { api, greetName, useLoad, useRoute } from '../api';
-import { Badge, Empty, Err, Field, Loading, pct, tone, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Table, pct, tone, useAction } from '../ui';
 import { ReportCardLinks, ReportCardPage } from './Marks';
 import { MessagesPage, useUnreadMessages } from './Messages';
 import { AbsencesPage, AlertsPage, LunchBusPage, NewsPage, ParentEventsPage } from './Family';
 import { CalendarPage } from './Calendar';
+import { ParentHomeworkPage } from './Homework';
 import { EmergencyBar, SurveysPage } from './SchoolLife';
 import { NotificationToast, NotificationsPage, useNotifications } from './Notifications';
 
@@ -27,6 +28,7 @@ export function ParentShell({ me }: { me: Me }) {
   let page;
   if (section === 'notifications') page = <NotificationsPage parent />;
   else if (section === 'news') page = <NewsPage />;
+  else if (section === 'homework') page = <ParentHomeworkPage kids={kids.data} error={kids.error} childId={id} />;
   else if (section === 'calendar') page = <CalendarPage me={me} />;
   else if (section === 'surveys') page = <SurveysPage />;
   else if (section === 'absences') page = <AbsencesPage />;
@@ -49,9 +51,10 @@ export function ParentShell({ me }: { me: Me }) {
       id: 'main',
       items: [
         { href: '#/', label: 'Home', icon: House, active: !section, tour: 'home' },
-        { href: '#/calendar', label: 'Family calendar', short: 'Calendar', icon: CalendarDays, active: at('calendar') },
+        { href: '#/homework', label: 'Homework', icon: ClipboardList, active: at('homework') },
         { href: '#/messages', label: 'Messages', icon: MessageCircle, active: at('messages'), count: unreadMsgs, tour: 'messages' },
         { href: '#/notifications', label: 'Notifications', short: 'Alerts', icon: Bell, active: at('notifications'), count: notes.data?.unread },
+        { href: '#/calendar', label: 'Family calendar', icon: CalendarDays, active: at('calendar') },
         { href: '#/news', label: 'News', icon: Newspaper, active: at('news') },
       ],
     },
@@ -102,42 +105,34 @@ function ParentHome({ me, kids, error, reload }: { me: Me; kids: ChildSummary[] 
   return (
     <div className="page">
       <h1>Hi, {greetName(me.name)}</h1>
-      <p className="muted">You can see grades, due dates and a weekly summary for each child. Their AI tutor chats stay between them and their teachers.</p>
       <Err msg={error} />
-      <GettingStartedCard me={me} />
       <AnnouncementsBar />
       {kids && kids.length === 0 && <Empty>No children linked yet. Ask your child for a parent code from My progress, then add it below.</Empty>}
       {(kids ?? []).map((k) => (
         <ChildCard key={k.id} child={k} />
       ))}
-      <div className="grid cards two-up">
-        <div className="card">
-          <h3>Add another child</h3>
-          <p className="muted small">Your child makes a code under My progress, then Invite a parent.</p>
-          <div className="row">
-            <input placeholder="Parent code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
-            <button
-              className="primary"
-              disabled={!code.trim() || a.busy}
-              onClick={() =>
-                a.run(async () => {
-                  await api('POST', '/parent/link', { code });
-                  setCode('');
-                  reload();
-                  onboardingChanged();
-                })
-              }
-            >
-              Add child
-            </button>
-          </div>
-          <Err msg={a.error} />
-        </div>
-        <div className="card">
-          <h3>Weekly summary</h3>
-          <p className="muted small">Every Friday afternoon you get a short summary of each child’s week in your notifications: grades, what’s missing and what’s due next.</p>
-        </div>
-      </div>
+      <GettingStartedCard me={me} />
+      <details className="fold narrow" open={kids?.length === 0}>
+        <summary>Add {kids?.length ? 'another' : 'your'} child</summary>
+        <p className="muted small">Your child makes a parent code under My progress.</p>
+        <form
+          className="row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!code.trim() || a.busy) return;
+            void a.run(async () => {
+              await api('POST', '/parent/link', { code });
+              setCode('');
+              reload();
+              onboardingChanged();
+            });
+          }}
+        >
+          <input aria-label="Parent code" placeholder="Parent code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
+          <button disabled={!code.trim() || a.busy}>Add child</button>
+        </form>
+        <Err msg={a.error} />
+      </details>
     </div>
   );
 }
@@ -151,19 +146,14 @@ function ChildCard({ child }: { child: ChildSummary }) {
         <h2 className="no-margin">
           <a href={`#/parent/${child.id}`}>{child.name}</a>
         </h2>
-        <div className="row">
-          {child.level !== null && <Badge tone="info">Level {child.level}</Badge>}
-          {child.streak > 1 && <Badge tone="good">{child.streak}-day streak</Badge>}
-          {missing > 0 ? <Badge tone="bad">{missing} missing</Badge> : <Badge tone="good">Nothing missing</Badge>}
-        </div>
+        {missing > 0 && <Badge tone="bad">{missing} overdue</Badge>}
       </div>
-      <table className="compact stack">
+      <Table className="compact">
         <thead>
           <tr>
             <th>Class</th>
             <th>Teacher</th>
             <th>Average</th>
-            <th>AI-use score</th>
             <th>Latest grade</th>
           </tr>
         </thead>
@@ -173,16 +163,15 @@ function ChildCard({ child }: { child: ChildSummary }) {
               <td>
                 <strong>{k.name}</strong>
               </td>
-              <td data-label="Teacher">{k.teacherName}</td>
-              <td data-label="Average">
+              <td className="nowrap">{k.teacherName}</td>
+              <td className="main">
                 <Badge tone={tone(k.average)}>{pct(k.average)}</Badge>
               </td>
-              <td data-label="AI-use score">{k.aiAverage === null ? '–' : Math.round(k.aiAverage)}</td>
-              <td className="small" data-label="Latest grade">{k.recent[0] ? `${k.recent[0].title}: ${pct(k.recent[0].percent)}` : <span className="muted">None yet</span>}</td>
+              <td className="small">{k.recent[0] ? `${k.recent[0].title}: ${pct(k.recent[0].percent)}` : <span className="muted">None yet</span>}</td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
       <div className="row between wrap">
         <div>
           <h4>Coming up</h4>
@@ -202,8 +191,8 @@ function ChildCard({ child }: { child: ChildSummary }) {
           <a className="button" href={`#/parent/${child.id}`}>
             See all grades
           </a>
-          <a className="button primary" href={`#/parent/${child.id}/digest`}>
-            This week's summary
+          <a className="button" href={`#/parent/${child.id}/digest`}>
+            This week’s summary
           </a>
         </div>
       </div>
@@ -218,9 +207,8 @@ function ChildPage({ child, error }: { child: ChildSummary | null; error: string
       <div className="page-head">
         <div>
           <h1>{child.name}</h1>
-          <p className="muted">Grades and work for each class. Comments are from the teacher.</p>
         </div>
-        <a className="button primary" href={`#/parent/${child.id}/digest`}>
+        <a className="button" href={`#/parent/${child.id}/digest`}>
           This week’s summary
         </a>
       </div>
@@ -236,28 +224,30 @@ function ChildPage({ child, error }: { child: ChildSummary | null; error: string
           </div>
           {k.missing.length > 0 && (
             <p className="error small">
-              Missing: {k.missing.map((m) => `${m.title}${m.dueAt ? ` (due ${fmtDay(m.dueAt)})` : ''}`).join(', ')}
+              Overdue: {k.missing.map((m) => `${m.title}${m.dueAt ? ` (due ${fmtDay(m.dueAt)})` : ''}`).join(', ')}
             </p>
           )}
           {k.skills.filter((x) => !/^No weak spots/.test(x)).length > 0 && (
-            <ul className="plain small skills-list">
-              {k.skills
-                .filter((x) => !/^No weak spots/.test(x))
-                .map((x) => (
-                  <li key={x}>{x.replace(/\.$/, '')}</li>
-                ))}
-            </ul>
+            <details className="fold">
+              <summary>Strengths and what to work on</summary>
+              <ul className="plain small skills-list">
+                {k.skills
+                  .filter((x) => !/^No weak spots/.test(x))
+                  .map((x) => (
+                    <li key={x}>{x.replace(/\.$/, '')}</li>
+                  ))}
+              </ul>
+            </details>
           )}
           {k.recent.length === 0 ? (
             <p className="muted small">No grades yet.</p>
           ) : (
-            <table className="compact stack">
+            <Table className="compact">
               <thead>
                 <tr>
                   <th>Work</th>
                   <th>Grade</th>
-                  <th>AI use</th>
-                  <th>Teacher comment</th>
+                  {k.recent.some((r) => r.comment) && <th>Teacher comment</th>}
                   <th>Graded</th>
                 </tr>
               </thead>
@@ -267,16 +257,19 @@ function ChildPage({ child, error }: { child: ChildSummary | null; error: string
                     <td>
                       <strong>{r.title}</strong>
                     </td>
-                    <td data-label="Grade">
+                    <td className="main">
                       <Badge tone={tone(r.percent)}>{pct(r.percent)}</Badge>
                     </td>
-                    <td data-label="AI use">{r.aiScore === null ? '–' : Math.round(r.aiScore)}</td>
-                    <td className="small" data-label="Teacher comment">{r.comment || <span className="muted">–</span>}</td>
-                    <td className="small muted" data-label="Graded">{fmtDay(r.gradedAt)}</td>
+                    {k.recent.some((x) => x.comment) && (
+                      <td className="small">
+                        {r.comment}
+                      </td>
+                    )}
+                    <td className="small muted">{fmtDay(r.gradedAt)}</td>
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           )}
         </div>
       ))}
@@ -296,7 +289,7 @@ function DigestPage({ studentId, name }: { studentId: string; name: string }) {
   const [n, setN] = useState(0);
   const { data, error } = useLoad<DigestView & { language?: string; translatedBy?: string }>(`/parent/digest/${studentId}${week ? `?week=${week}` : ''}`, [n]);
   return (
-    <div className="page">
+    <div className="page narrow-page">
       <div className="row between">
         <h1>{name ? `${name.split(' ')[0]}'s weekly summary` : 'Weekly summary'}</h1>
         {data && (
@@ -349,7 +342,7 @@ export function InviteParentCard() {
   const a = useAction();
   return (
     <div className="card">
-      <h3>Invite a parent</h3>
+      <h3>Parent code</h3>
       <p className="muted small">A parent or guardian can see your grades, due dates and a weekly summary. They can't read your tutor chats.</p>
       {(parents.data ?? []).length > 0 && (
         <ul className="plain">

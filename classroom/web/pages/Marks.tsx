@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
 import type { ClassMarks, GradeScale, MarkCategory, Question, ReportCard, Rubric, Term } from '../../shared';
 import { api, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Loading, pct, tone, useAction, sure } from '../ui';
+import { Badge, Empty, Err, Field, Loading, RowMore, Table, pct, sure, tone, useAction, usePhone } from '../ui';
 
 const DEFAULT_CATS: MarkCategory[] = [
   { id: 'K', name: 'Knowledge and understanding', weight: 25 },
@@ -78,7 +79,7 @@ export function MarksTab({ classId }: { classId: string }) {
           </p>
         ) : (
           <>
-            <table className="compact">
+            <Table className="compact">
               <thead>
                 <tr>
                   <th>Short code</th>
@@ -91,13 +92,13 @@ export function MarksTab({ classId }: { classId: string }) {
                 {editCats.map((c, i) => (
                   <tr key={i}>
                     <td>
-                      <input className="small-input" value={c.id} onChange={(e) => setEditCats(editCats.map((x, j) => (j === i ? { ...x, id: e.target.value.toUpperCase() } : x)))} />
+                      <input aria-label="Category code" className="small-input" value={c.id} onChange={(e) => setEditCats(editCats.map((x, j) => (j === i ? { ...x, id: e.target.value.toUpperCase() } : x)))} />
                     </td>
                     <td>
-                      <input value={c.name} onChange={(e) => setEditCats(editCats.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+                      <input aria-label="Category name" value={c.name} onChange={(e) => setEditCats(editCats.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
                     </td>
                     <td>
-                      <input className="small-input" type="number" min={0} max={100} value={c.weight} onChange={(e) => setEditCats(editCats.map((x, j) => (j === i ? { ...x, weight: Number(e.target.value) } : x)))} />
+                      <input aria-label="Weight in percent" className="small-input" type="number" min={0} max={100} value={c.weight} onChange={(e) => setEditCats(editCats.map((x, j) => (j === i ? { ...x, weight: Number(e.target.value) } : x)))} />
                     </td>
                     <td>
                       <button className="link danger" onClick={() => setEditCats(editCats.filter((_, j) => j !== i))}>
@@ -107,7 +108,7 @@ export function MarksTab({ classId }: { classId: string }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
             <div className="row">
               <button className="link" onClick={() => setEditCats([...editCats, { id: '', name: '', weight: 25 }])}>
                 Add category
@@ -149,20 +150,19 @@ export function MarksTab({ classId }: { classId: string }) {
       </div>
       <Err msg={a.error} />
       <div className="table-wrap">
-        <table className="compact marks-table">
+        <Table fold className="compact marks-table">
           <thead>
             <tr>
               <th>Student</th>
+              <th>Term mark</th>
+              <th>Override</th>
               {cats.map((c) => (
-                <th key={c.id} title={c.name}>
+                <th key={c.id} title={c.name} data-label={c.name}>
                   {c.name.split(' ')[0]}
                 </th>
               ))}
               {data.students.some((s) => s.byCategory.some((b) => b.id === 'other')) && <th>Other</th>}
               <th>AI-use skill</th>
-              <th>Calculated</th>
-              <th>Override</th>
-              <th>Term mark</th>
               <th />
             </tr>
           </thead>
@@ -174,18 +174,16 @@ export function MarksTab({ classId }: { classId: string }) {
                   <td>
                     <a href={`#/class/${classId}/student/${s.id}`}>{s.name}</a>
                     <div className="muted small">
-                      {s.graded} graded{s.missing ? ` · ${s.missing} missing` : ''}
+                      {s.graded} graded{s.missing ? ` · ${s.missing} overdue` : ''}
                     </div>
                   </td>
-                  {cats.map((c) => {
-                    const b = s.byCategory.find((x) => x.id === c.id);
-                    return <td key={c.id}>{b?.percent === null || b === undefined ? <span className="muted">–</span> : pct(b.percent)}</td>;
-                  })}
-                  {hasOther && <td>{pct(s.byCategory.find((x) => x.id === 'other')?.percent ?? null)}</td>}
-                  <td>{s.aiAverage === null ? '–' : s.aiAverage}</td>
-                  <td className="muted">{pct(s.calculated)}</td>
+                  <td className="main">
+                    <Badge tone={tone(s.percent)}>{s.display}</Badge>
+                    {s.override !== null && <span className="muted small wide-only"> was {pct(s.calculated)}</span>}
+                    <RowMore of={s.name} />
+                  </td>
                   <td>
-                    <input
+                    <input aria-label={`Report card mark for ${s.name}`}
                       className="small-input"
                       type="number"
                       min={0}
@@ -196,10 +194,12 @@ export function MarksTab({ classId }: { classId: string }) {
                       onBlur={() => (over[s.id] ?? '') !== (s.override === null ? '' : String(s.override)) && void saveOverride(s.id)}
                     />
                   </td>
-                  <td>
-                    <Badge tone={tone(s.percent)}>{s.display}</Badge>
-                    {s.override !== null && <span className="muted small"> overridden</span>}
-                  </td>
+                  {cats.map((c) => {
+                    const b = s.byCategory.find((x) => x.id === c.id);
+                    return <td key={c.id}>{b?.percent === null || b === undefined ? <span className="muted">–</span> : pct(b.percent)}</td>;
+                  })}
+                  {hasOther && <td>{pct(s.byCategory.find((x) => x.id === 'other')?.percent ?? null)}</td>}
+                  <td>{s.aiAverage === null ? '–' : s.aiAverage}</td>
                   <td>
                     <a className="small" href={`#/report-card/${t.id}/${s.id}`}>
                       Report card
@@ -209,7 +209,7 @@ export function MarksTab({ classId }: { classId: string }) {
               );
             })}
           </tbody>
-        </table>
+        </Table>
       </div>
       <p className="muted small">Missing work counts as zero once it's due, like the gradebook. Type an override to replace the calculated mark; clear it to go back.</p>
     </div>
@@ -238,49 +238,50 @@ function Card({ card }: { card: ReportCard }) {
       {card.classes.length === 0 ? (
         <p className="muted">No marks have been released for this term yet.</p>
       ) : (
-        <table className="compact">
-          <thead>
-            <tr>
-              <th>Class</th>
-              <th>Teacher</th>
-              <th>Mark</th>
-              {cats.map((c) => (
-                <th key={c} title={c}>
-                  {c.split(' ')[0]}
-                </th>
-              ))}
-              <th title="How well the student used AI to learn, out of 100">AI-use skill</th>
-              <th>Work done</th>
-              <th>Missing</th>
-              <th>Late</th>
-              <th>Absences</th>
-            </tr>
-          </thead>
-          <tbody>
-            {card.classes.map((k) => (
-              <tr key={k.id}>
-                <td>
-                  <strong>{k.name}</strong>
-                </td>
-                <td>{k.teacherName}</td>
-                <td>
-                  <strong className="report-mark">{k.mark}</strong>
-                </td>
+        <div className="table-wrap">
+          <Table className="compact report-table">
+            <thead>
+              <tr>
+                <th>Class</th>
+                <th>Mark</th>
                 {cats.map((c) => (
-                  <td key={c}>{k.byCategory.find((b) => b.name === c)?.mark ?? '–'}</td>
+                  <th key={c} title={c} data-label={c}>
+                    {c.split(' ')[0]}
+                  </th>
                 ))}
-                <td>{k.aiSkill}</td>
-                <td>{k.completed}</td>
-                <td>{k.missing}</td>
-                <td>{k.late}</td>
-                <td>
-                  {k.absences}
-                  {k.lateArrivals ? <span className="muted small"> · {k.lateArrivals} late</span> : null}
-                </td>
+                <th title="How well the student used AI to learn, out of 100">AI-use skill</th>
+                <th>Work done</th>
+                <th>Missing</th>
+                <th>Late</th>
+                <th>Absences</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {card.classes.map((k) => (
+                <tr key={k.id}>
+                  <td>
+                    <strong>{k.name}</strong>
+                    <div className="muted small">{k.teacherName}</div>
+                  </td>
+                  <td className="main">
+                    <strong className="report-mark">{k.mark}</strong>
+                  </td>
+                  {cats.map((c) => (
+                    <td key={c}>{k.byCategory.find((b) => b.name === c)?.mark ?? '–'}</td>
+                  ))}
+                  <td>{k.aiSkill}</td>
+                  <td>{k.completed}</td>
+                  <td>{k.missing}</td>
+                  <td>{k.late}</td>
+                  <td>
+                    {k.absences}
+                    {k.lateArrivals ? <span className="muted small"> · {k.lateArrivals} late</span> : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
       )}
       <p className="muted small report-key">
         {card.scale === 'levels'
@@ -314,6 +315,7 @@ export function ReportCardPage({ termId, studentId }: { termId: string; studentI
 export function ClassReportCardsPage({ classId, termId }: { classId: string; termId: string }) {
   const marks = useLoad<ClassMarks>(`/classes/${classId}/marks?term=${termId}`);
   const [cards, setCards] = useState<ReportCard[] | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   useEffect(() => {
     if (!marks.data) return;
     void Promise.all(marks.data.students.map((s) => api<ReportCard>('GET', `/report-cards/${termId}/${s.id}`))).then(setCards);
@@ -329,8 +331,15 @@ export function ClassReportCardsPage({ classId, termId }: { classId: string; ter
         </button>
       </div>
       <Err msg={marks.error} />
+      {!cards && !marks.error && <Loading />}
       {(cards ?? []).map((c) => (
-        <Card key={c.student.id} card={c} />
+        <section key={c.student.id} className={open === c.student.id ? 'one-report open' : 'one-report'}>
+          <button className="report-open" aria-expanded={open === c.student.id} onClick={() => setOpen(open === c.student.id ? null : c.student.id)}>
+            {c.student.name}
+            <ChevronDown size={20} aria-hidden />
+          </button>
+          <Card card={c} />
+        </section>
       ))}
     </div>
   );
@@ -382,7 +391,7 @@ export function RubricsPage() {
             <input value={edit.title} placeholder="e.g. Lab report" onChange={(e) => setEdit({ ...edit, title: e.target.value })} />
           </Field>
           <div className="table-wrap">
-            <table className="compact rubric-grid">
+            <Table className="compact rubric-grid">
               <thead>
                 <tr>
                   <th>Criterion</th>
@@ -397,11 +406,11 @@ export function RubricsPage() {
                 {edit.criteria.map((c, i) => (
                   <tr key={i}>
                     <td>
-                      <input value={c.name} placeholder="e.g. Analysis" onChange={(e) => setEdit({ ...edit, criteria: edit.criteria.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
+                      <input aria-label="Criterion name" value={c.name} placeholder="e.g. Analysis" onChange={(e) => setEdit({ ...edit, criteria: edit.criteria.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
                     </td>
                     {[0, 1, 2, 3].map((l) => (
                       <td key={l}>
-                        <textarea
+                        <textarea aria-label={`Level ${l + 1} description`}
                           rows={3}
                           value={c.levels[l] ?? ''}
                           placeholder={['Limited', 'Some', 'Considerable', 'Thorough'][l]}
@@ -419,7 +428,7 @@ export function RubricsPage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           </div>
           <button className="link" onClick={() => setEdit({ ...edit, criteria: [...edit.criteria, { id: `c${Date.now().toString(36)}`, name: '', levels: ['', '', '', ''] }] })}>
             Add criterion
@@ -483,9 +492,40 @@ export function RubricTable({
   onPick?: (criterionId: string, level: number) => void;
   suggested?: Record<string, { level: number; why: string }>;
 }) {
+  const phone = usePhone();
+  // Four levels for each row is a long way to scroll on a phone, so each row is one menu there.
+  if (phone && onPick)
+    return (
+      <div className="rubric-menus">
+        {rubric.criteria.map((c) => (
+          <div key={c.id}>
+            <label className="field">
+              <strong>{c.name}</strong>
+              <select value={picks?.[c.id] ?? ''} onChange={(e) => onPick(c.id, Number(e.target.value))}>
+                <option value="" disabled>
+                  Pick a level
+                </option>
+                {[1, 2, 3, 4].map((l) => (
+                  <option key={l} value={l}>
+                    Level {l}
+                    {c.levels[l - 1] ? `: ${c.levels[l - 1]}` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {!!picks?.[c.id] && <p className="muted small">{c.levels[picks[c.id]! - 1]}</p>}
+            {suggested?.[c.id] && (
+              <p className="muted small">
+                Suggested level {suggested[c.id]!.level}: {suggested[c.id]!.why}
+              </p>
+            )}
+          </div>
+        ))}
+      </div>
+    );
   return (
     <div className="table-wrap">
-      <table className={onPick ? 'compact rubric-grid pickable' : 'compact rubric-grid'}>
+      <Table className={onPick ? 'compact rubric-grid pickable' : 'compact rubric-grid'}>
         <thead>
           <tr>
             <th>Criterion</th>
@@ -506,7 +546,17 @@ export function RubricTable({
                 const on = picks?.[c.id] === l;
                 const sug = suggested?.[c.id]?.level === l;
                 return (
-                  <td key={l} className={`${on ? 'picked' : ''} ${sug && !on ? 'suggested' : ''}`} onClick={onPick ? () => onPick(c.id, l) : undefined}>
+                  <td
+                    key={l}
+                    className={`${on ? 'picked' : ''} ${sug && !on ? 'suggested' : ''}`}
+                    {...(onPick && {
+                      role: 'button',
+                      tabIndex: 0,
+                      'aria-pressed': on,
+                      onClick: () => onPick(c.id, l),
+                      onKeyDown: (e: KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onPick(c.id, l)),
+                    })}
+                  >
                     {c.levels[l - 1] || <span className="muted">Level {l}</span>}
                   </td>
                 );
@@ -514,7 +564,7 @@ export function RubricTable({
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </div>
   );
 }
@@ -605,7 +655,7 @@ export function MarksSettings() {
       <h4>Terms</h4>
       {terms.map((t, i) => (
         <div key={i} className="row term-row">
-          <input value={t.name} placeholder="Semester 1" onChange={(e) => setTerms(terms.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+          <input aria-label="Term name" value={t.name} placeholder="Semester 1" onChange={(e) => setTerms(terms.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
           <input type="date" aria-label={`First day of ${t.name || "term"}`} value={t.startsOn} onChange={(e) => setTerms(terms.map((x, j) => (j === i ? { ...x, startsOn: e.target.value } : x)))} />
           <input type="date" aria-label={`Last day of ${t.name || "term"}`} value={t.endsOn} onChange={(e) => setTerms(terms.map((x, j) => (j === i ? { ...x, endsOn: e.target.value } : x)))} />
           <button className="link danger" onClick={() => setTerms(terms.filter((_, j) => j !== i))}>
@@ -629,7 +679,7 @@ export function MarksSettings() {
             })
           }
         >
-          Save
+          Save marks and terms
         </button>
         {saved && <span className="ok small">Saved.</span>}
       </div>

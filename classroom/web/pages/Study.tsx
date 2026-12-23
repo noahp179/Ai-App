@@ -1,69 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ReviewDue, ReviewQuizView, StudyGroupSummary, StudyGroupView, StudyPlan, StudyPlanItem } from '../../shared';
+import type { ReviewDue, ReviewQuizView, StudyGroupSummary, StudyGroupView } from '../../shared';
 import { ago, api, go, useEvents, useLoad } from '../api';
 import { Badge, Empty, Err, Loading, Md, Tabs, useAction, sure } from '../ui';
 import { TutorPanel } from './Chat';
 
-const PLAN_LABEL: Record<StudyPlanItem['kind'], { text: string; tone: 'bad' | 'warn' | 'info' | 'good' | 'plain' }> = {
-  overdue: { text: 'Catch up', tone: 'bad' },
-  due: { text: 'Due soon', tone: 'warn' },
-  test_prep: { text: 'Test prep', tone: 'info' },
-  review: { text: 'Review', tone: 'good' },
-  practice: { text: 'Practice', tone: 'plain' },
-  study: { text: 'Study', tone: 'plain' },
-};
-
-/** Today's plan on the student home page: what to do first, and roughly how long it takes. */
-export function TodayPlan() {
-  const { data, error, reload } = useLoad<StudyPlan>('/me/plan');
-  useEvents((ev) => (ev === 'assigned' || ev === 'graded' || ev === 'reopened') && reload());
-  if (!data) return <Loading error={error} />;
-  const left = data.items.filter((i) => !i.done);
-  return (
-    <section className="card plan">
-      <div className="row between">
-        <div>
-          <h2>Today's plan</h2>
-          <div className="muted small">
-            {left.length ? `${left.length} thing${left.length === 1 ? '' : 's'} to do · about ${data.minutesLeft} minutes` : 'All done for today. Nice work.'}
-            {data.doneCount > 0 && ` · ${data.doneCount} done`}
-          </div>
-        </div>
-      </div>
-      <ol className="plan-list">
-        {data.items.map((i) => (
-          <li key={i.key} className={i.done ? 'done' : ''}>
-            <a href={`#/${i.link}`}>
-              <span className="plan-check" aria-hidden>
-                {i.done ? '✓' : ''}
-              </span>
-              <span className="plan-body">
-                <span className="row tight">
-                  <Badge tone={PLAN_LABEL[i.kind].tone}>{PLAN_LABEL[i.kind].text}</Badge>
-                  <strong>{i.title}</strong>
-                </span>
-                <span className="muted small">
-                  {i.className} · {i.detail}
-                </span>
-              </span>
-              {!i.done && <span className="muted small nowrap">{i.minutes} min</span>}
-            </a>
-          </li>
-        ))}
-      </ol>
-    </section>
-  );
-}
-
 /** Skills that are due to come back, and the next few after that. */
 export function ReviewsCard() {
   const { data } = useLoad<{ today: string; due: ReviewDue[]; upcoming: ReviewDue[]; doneToday: { classId: string; code: string; score: number }[] }>('/me/reviews');
-  if (!data || (!data.due.length && !data.upcoming.length)) return null;
-  const when = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  if (!data || !data.due.length) return null;
   return (
     <section className="card">
-      <h3>Quick reviews</h3>
-      <p className="muted small">Three questions each, so you don’t forget what you’ve learned. Get them right and the next one waits longer.</p>
+      <h2>Worth another look</h2>
+      <p className="muted small">Optional. Three quick questions on things you learned a while ago, so they stick.</p>
       {data.due.length > 0 && (
         <div className="stack">
           {data.due.map((r) => (
@@ -72,14 +20,8 @@ export function ReviewsCard() {
                 <strong>{r.description.replace(/\.$/, '')}</strong>
                 <div className="muted small">{r.className} · {r.code} · you know this {r.mastery}%</div>
               </span>
-              <Badge tone={r.overdueDays ? 'warn' : 'good'}>{r.overdueDays ? r.overdueDays === 1 ? '1 day late' : `${r.overdueDays} days late` : 'Due today'}</Badge>
             </a>
           ))}
-        </div>
-      )}
-      {data.upcoming.length > 0 && (
-        <div className="muted small upcoming">
-          Next one: {when(data.upcoming[0]!.dueOn)}
         </div>
       )}
     </section>
@@ -100,8 +42,8 @@ export function ReviewQuizPage({ classId, code }: { classId: string; code: strin
   const right = quiz.results?.filter((r) => r.correct).length ?? 0;
   return (
     <div className="page narrow-page">
-      <a className="muted small" href="#/">
-        ← Back to today's plan
+      <a className="muted small" href="#/adaptive">
+        ← Practice questions
       </a>
       <h1>
         Quick review
@@ -146,7 +88,7 @@ export function ReviewQuizPage({ classId, code }: { classId: string; code: strin
           Check my answers
         </button>
       ) : (
-        <button onClick={() => go('')}>Back to today's plan</button>
+        <button onClick={() => go('adaptive')}>Back to practice questions</button>
       )}
       <Err msg={a.error} />
     </div>
@@ -176,7 +118,7 @@ export function SelfStudyPage({ classId }: { classId?: string }) {
         tabs={[{ id: 'general', label: 'General' }, ...(classes.data ?? []).map((x) => ({ id: x.classId, label: x.className }))]}
       />
       <div className="study-layout">
-        <div className="narrow">
+        <div>
           <TutorPanel key={classId ?? 'general'} assignmentId={null} classId={classId ?? null} />
         </div>
         {k && (
@@ -262,7 +204,7 @@ export function GroupsTab({ classId, staff }: { classId: string; staff: boolean 
         </section>
       )}
       {data.groups.length === 0 && !creating && <Empty>{staff ? 'No study groups yet.' : 'You are not in a study group yet.'}</Empty>}
-      <div className="group-grid">
+      <div className="grid cards">
         {data.groups.map((g) => (
           <a key={g.id} className="card group-card" href={`#/group/${g.id}`}>
             <div className="row between">
@@ -341,7 +283,7 @@ export function GroupPage({ groupId, meId, staff }: { groupId: string; meId: str
               void send(false);
             }}
           >
-            <input placeholder={staff ? 'Post to the group as the teacher' : 'Message the group, or type @facilitator to ask the AI'} value={text} onChange={(e) => setText(e.target.value)} />
+            <input aria-label="Message the group" placeholder={staff ? 'Post to the group as the teacher' : 'Message the group, or type @facilitator to ask the AI'} value={text} onChange={(e) => setText(e.target.value)} />
             <button disabled={a.busy || !text.trim()}>Send</button>
             {!staff && (
               <button type="button" className="primary" disabled={a.busy || !text.trim()} onClick={() => void send(true)}>

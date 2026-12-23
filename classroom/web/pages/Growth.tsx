@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, fmtDate, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Loading, Md, Tabs, pct, tone, useAction, sure } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, Table, Tabs, pct, sure, tone, useAction } from '../ui';
 
 // ---------- shapes returned by the server ----------
 
@@ -13,7 +13,7 @@ interface PrepItem {
 interface PrepClass {
   classId: string;
   className: string;
-  test: { title: string; at: string; assignmentId: string | null };
+  test: { title: string; at: string; allDay: boolean; assignmentId: string | null };
   weak: { code: string; description: string; mastery: number | null }[];
   plan: { date: string; items: PrepItem[] }[];
 }
@@ -105,8 +105,7 @@ export function StudyHubPage({ tab }: { tab: string }) {
   return (
     <div className="page">
       <h1>Study hub</h1>
-      <p className="muted">Get ready for tests, review flashcards, set goals for the week and keep your best work.</p>
-      <Tabs
+            <Tabs
         active={tab}
         onChange={(t) => go(`study/${t}`)}
         tabs={[
@@ -132,7 +131,7 @@ function PracticeTestButton({ classId, label = 'Start a practice test' }: { clas
   const act = useAction();
   return (
     <>
-      <button className="primary" disabled={act.busy} onClick={() => act.run(async () => go(`assignment/${(await api<{ id: string }>('POST', '/me/practice-test', { classId })).id}`))}>
+      <button disabled={act.busy} onClick={() => act.run(async () => go(`assignment/${(await api<{ id: string }>('POST', '/me/practice-test', { classId })).id}`))}>
         {act.busy ? 'Making your test…' : label}
       </button>
       <Err msg={act.error} />
@@ -152,7 +151,7 @@ function ExamPrepTab() {
             <div>
               <h3 className="no-margin">{k.test.title}</h3>
               <div className="muted small">
-                {k.className} · {fmtDate(k.test.at)}
+                {k.className} · {k.test.allDay ? fmtDate(k.test.at).replace(/, [^,]*$/, '') : fmtDate(k.test.at)}
               </div>
             </div>
             <PracticeTestButton classId={k.classId} />
@@ -222,7 +221,7 @@ function FlashcardsTab() {
           </div>
           <div className="row between top-gap">
             <span>{d.dueCount ? `${d.dueCount} to review` : 'All caught up'}</span>
-            <button className="primary" disabled={!d.dueCount} onClick={() => setOpen(d.classId)}>
+            <button disabled={!d.dueCount} onClick={() => setOpen(d.classId)}>
               Review
             </button>
           </div>
@@ -345,7 +344,7 @@ export function GoalsCard({ full }: { full?: boolean }) {
           </div>
           {full && (
             <div className="row top-gap">
-              <input placeholder="Your own goal, e.g. Finish the lab report draft" value={custom} onChange={(e) => setCustom(e.target.value)} />
+              <input aria-label="Your own goal" placeholder="Your own goal, e.g. Finish the lab report draft" value={custom} onChange={(e) => setCustom(e.target.value)} />
               <button disabled={!custom.trim() || act.busy} onClick={() => add({ kind: 'custom', text: custom })}>
                 Add
               </button>
@@ -512,7 +511,7 @@ export function PeerReviewTeacherCard({ assignmentId, started }: { assignmentId:
       ) : (
         <>
           {msg && <p className="muted small">{msg}</p>}
-          <table>
+          <Table>
             <thead>
               <tr>
                 <th>Reviewer</th>
@@ -537,7 +536,7 @@ export function PeerReviewTeacherCard({ assignmentId, started }: { assignmentId:
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </>
       )}
       <Err msg={act.error ?? list.error} />
@@ -711,7 +710,7 @@ export function ChallengesCard({ classId, staff }: { classId: string; staff: boo
             <span>in</span>
             <input type="number" aria-label="Days" min={1} max={60} value={days} onChange={(e) => setDays(Number(e.target.value))} style={{ width: 70 }} />
             <span>days</span>
-            <button className="primary" disabled={act.busy} onClick={() => act.run(async () => (await api('POST', `/classes/${classId}/challenges`, { kind, target, days }), list.reload()))}>
+            <button disabled={act.busy} onClick={() => act.run(async () => (await api('POST', `/classes/${classId}/challenges`, { kind, target, days }), list.reload()))}>
               Start challenge
             </button>
           </div>
@@ -742,7 +741,7 @@ export function FlashcardsTeacherTab({ classId }: { classId: string }) {
       <div className="card">
         <h3 className="no-margin">Make flashcards from your notes</h3>
         <p className="muted small">Leave this empty to use the notes and readings on your assignments, or paste notes here. Students review the cards with spaced repetition.</p>
-        <textarea rows={3} placeholder="Optional: paste class notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
+        <textarea aria-label="Class notes (optional)" rows={3} placeholder="Optional: paste class notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
         <div className="row top-gap">
           <button
             className="primary"
@@ -765,13 +764,13 @@ export function FlashcardsTeacherTab({ classId }: { classId: string }) {
       <div className="card">
         <h3 className="no-margin">Cards ({cards.data?.length ?? 0})</h3>
         <div className="row top-gap">
-          <input placeholder="Front" value={front} onChange={(e) => setFront(e.target.value)} />
-          <input placeholder="Back" value={back} onChange={(e) => setBack(e.target.value)} />
+          <input aria-label="Front of the card" placeholder="Front" value={front} onChange={(e) => setFront(e.target.value)} />
+          <input aria-label="Back of the card" placeholder="Back" value={back} onChange={(e) => setBack(e.target.value)} />
           <button disabled={!front.trim() || !back.trim()} onClick={() => act.run(async () => (await api('POST', `/classes/${classId}/flashcards`, { front, back }), setFront(''), setBack(''), cards.reload()))}>
             Add card
           </button>
         </div>
-        <table className="top-gap">
+        <Table className="top-gap">
           <tbody>
             {(cards.data ?? []).map((x) => (
               <tr key={x.id}>
@@ -788,7 +787,7 @@ export function FlashcardsTeacherTab({ classId }: { classId: string }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       </div>
     </>
   );
@@ -847,7 +846,7 @@ export function MoodCheckInCard() {
       </div>
       {mood !== null && (
         <>
-          <textarea rows={2} placeholder="Anything you want the counsellor to know? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <textarea aria-label="Anything you want the counsellor to know? (optional)" rows={2} placeholder="Anything you want the counsellor to know? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
           <div className="row top-gap">
             <button className="primary" disabled={act.busy} onClick={() => act.run(async () => (setResult(await api('POST', '/me/mood', { mood, note })), m.reload()))}>
               Send check-in
@@ -923,7 +922,7 @@ export function CheckinsPage() {
       {d.data.flagged.some((x) => x.seen) && (
         <details className="card">
           <summary>Followed up ({d.data.flagged.filter((x) => x.seen).length})</summary>
-          <table className="compact top-gap">
+          <Table className="compact top-gap">
             <tbody>
               {d.data.flagged
                 .filter((x) => x.seen)
@@ -938,7 +937,7 @@ export function CheckinsPage() {
                   </tr>
                 ))}
             </tbody>
-          </table>
+          </Table>
         </details>
       )}
       <Err msg={act.error} />

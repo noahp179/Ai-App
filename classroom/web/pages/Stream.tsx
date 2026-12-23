@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ago, api, useLoad } from '../api';
+import { useKeptText } from '../keep';
 import { Badge, Empty, Err, Md, useAction, sure } from '../ui';
 
 interface Post {
@@ -15,7 +16,7 @@ interface Post {
 
 export function Stream({ classId, canPost }: { classId: string; canPost: boolean }) {
   const { data, error, reload } = useLoad<Post[]>(`/classes/${classId}/posts`);
-  const [body, setBody] = useState('');
+  const [body, setBody] = useKeptText(`post:${classId}`);
   const [pinned, setPinned] = useState(false);
   const a = useAction();
   const post = () =>
@@ -29,7 +30,7 @@ export function Stream({ classId, canPost }: { classId: string; canPost: boolean
     <div className="stream">
       {canPost && (
         <div className="card">
-          <textarea rows={3} placeholder="Share an announcement, a reading or a reminder. Markdown works." value={body} onChange={(e) => setBody(e.target.value)} />
+          <textarea aria-label="Post to the class" rows={3} placeholder="Share an announcement, a reading or a reminder. Markdown works." value={body} onChange={(e) => setBody(e.target.value)} />
           <div className="row between">
             <label className="check">
               <input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} /> Pin to top
@@ -51,7 +52,7 @@ export function Stream({ classId, canPost }: { classId: string; canPost: boolean
 }
 
 function PostCard({ p, canModerate, reload }: { p: Post; canModerate: boolean; reload: () => void }) {
-  const [reply, setReply] = useState('');
+  const [reply, setReply] = useKeptText(`reply:${p.id}`);
   const a = useAction();
   return (
     <div className={p.pinned ? 'card post pinned' : 'card post'}>
@@ -86,7 +87,7 @@ function PostCard({ p, canModerate, reload }: { p: Post; canModerate: boolean; r
         </div>
       )}
       <div className="row">
-        <input placeholder="Add a comment" value={reply} onChange={(e) => setReply(e.target.value)} />
+        <input aria-label="Add a comment" placeholder="Add a comment" value={reply} onChange={(e) => setReply(e.target.value)} />
         <button
           disabled={!reply.trim() || a.busy}
           onClick={() =>

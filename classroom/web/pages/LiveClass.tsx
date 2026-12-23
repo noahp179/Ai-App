@@ -3,7 +3,7 @@ import { FeedbackCard } from './StudentTools';
 import { useEffect, useRef, useState } from 'react';
 import type { FocusRoster, FocusSession, HallPass, LiveNow, QuestionBank, QuizView, SeatingPlan, SubPlanClass } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Loading, Md, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, Table, sure, useAction } from '../ui';
 
 const clock = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, '0')}`;
 /** Re-renders every so often, for timers. */
@@ -200,7 +200,7 @@ export function SchoolPassesTab() {
         <Empty>No passes yet today.</Empty>
       ) : (
         <div className="table-wrap">
-          <table>
+          <Table>
             <thead>
               <tr>
                 <th>Student</th>
@@ -223,7 +223,7 @@ export function SchoolPassesTab() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
     </div>
@@ -327,7 +327,7 @@ export function FocusModeCard({ classId }: { classId: string }) {
               ))}
             </select>
           </Field>
-          <button className="primary" disabled={a.busy} onClick={() => a.run(async () => (await api('POST', `/classes/${classId}/focus-mode`, { assignmentId: target, minutes }), reload()))}>
+          <button disabled={a.busy} onClick={() => a.run(async () => (await api('POST', `/classes/${classId}/focus-mode`, { assignmentId: target, minutes }), reload()))}>
             Start focus mode
           </button>
         </div>
@@ -415,7 +415,7 @@ export function QuizStartCard({ classId }: { classId: string }) {
               ))}
             </select>
           </Field>
-          <button className="primary" disabled={a.busy || !usable.length} onClick={() => a.run(async () => go(`quiz/${(await api<{ id: string }>('POST', `/classes/${classId}/quizzes`, { bankId: bankId || usable[0]!.id, count, seconds })).id}`))}>
+          <button disabled={a.busy || !usable.length} onClick={() => a.run(async () => go(`quiz/${(await api<{ id: string }>('POST', `/classes/${classId}/quizzes`, { bankId: bankId || usable[0]!.id, count, seconds })).id}`))}>
             Open the lobby
           </button>
         </div>
@@ -463,7 +463,7 @@ export function QuizPage({ quizId }: { quizId: string }) {
         </div>
         {g.isHost ? (
           <div className="row">
-            {g.state !== 'done' && <button onClick={() => post('end')}>End quiz</button>}
+            {g.state !== 'done' && <button onClick={() => sure('End the quiz for everyone now? It can’t be restarted.', 'End quiz', () => post('end'))}>End quiz</button>}
             {g.state !== 'done' && (
               <button className="primary" disabled={a.busy || (g.state === 'lobby' && g.players.length === 0)} onClick={() => post('next')}>
                 {g.state === 'lobby' ? 'Start' : g.state === 'question' ? 'Show the answer' : g.index + 1 >= g.total ? 'Final scores' : 'Next question'}
@@ -627,7 +627,7 @@ function NamePicker({ students }: { students: Room['students'] }) {
         {show || 'Ready'}
       </div>
       <div className="row between">
-        <button className="primary" disabled={spin || !here.length} onClick={pick}>
+        <button disabled={spin || !here.length} onClick={pick}>
           Pick someone
         </button>
         <span className="muted small">
@@ -660,7 +660,7 @@ function GroupMaker({ classId, students }: { classId: string; students: Room['st
             <option value="random">Random</option>
           </select>
         </Field>
-        <button className="primary" disabled={a.busy} onClick={() => a.run(async () => (setSaved(false), setGroups((await api<{ groups: { id: string; name: string }[][] }>('POST', `/classes/${classId}/make-groups`, { size, mode, skip: away })).groups)))}>
+        <button disabled={a.busy} onClick={() => a.run(async () => (setSaved(false), setGroups((await api<{ groups: { id: string; name: string }[][] }>('POST', `/classes/${classId}/make-groups`, { size, mode, skip: away })).groups)))}>
           {groups.length ? 'Shuffle again' : 'Make groups'}
         </button>
       </div>
@@ -763,7 +763,7 @@ function SeatGrid({ plan, name, away, held, onSeat }: { plan: SeatingPlan; name:
           const id = plan.seats[at];
           const cls = `seat ${id ? '' : 'free'} ${id && away?.(id) ? 'away' : ''} ${id && held === id ? 'held' : ''}`;
           return onSeat ? (
-            <button key={at} className={cls} onClick={() => onSeat(at)} aria-label={id ? name(id) : 'Empty seat'}>
+            <button key={at} className={cls} onClick={() => onSeat(at)} aria-label={id ? `${short(name(id))}, ${name(id)}` : 'Empty seat'}>
               {id ? short(name(id)) : ''}
             </button>
           ) : (
@@ -789,7 +789,7 @@ function RoutinesCard({ classId, initial }: { classId: string; initial: string }
       </div>
       <textarea rows={4} className="mt" aria-label="Notes and routines" placeholder="Phones go in the bin at the door. Sam can help with the projector. Ask Mr. Okafor in room 210 if you need anything." value={text} onChange={(e) => (setSaved(false), setText(e.target.value))} />
       <div className="row mt">
-        <button className="primary" disabled={a.busy} onClick={() => a.run(async () => (await api('PUT', `/classes/${classId}/routines`, { routines: text }), setSaved(true)))}>
+        <button disabled={a.busy} onClick={() => a.run(async () => (await api('PUT', `/classes/${classId}/routines`, { routines: text }), setSaved(true)))}>
           Save
         </button>
         {saved && <span className="ok">Saved</span>}

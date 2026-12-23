@@ -152,11 +152,19 @@ describe('public demo', () => {
   });
 
   it('won’t store keys or fetch addresses a visitor picks', async () => {
-    const v = await new Visitor().as('teacher');
+    const v = await new Visitor().as('admin');
     await v.call('PUT', '/school', { name: 'Demo High School', ai: { provider: 'openai_compatible', baseUrl: 'http://169.254.169.254', model: 'x', key: 'k' } });
     expect((await v.call<{ ai: { provider: string; hasKey: boolean } }>('GET', '/school')).ai).toMatchObject({ provider: 'demo', hasKey: false });
     await expect(v.call('PUT', '/school/sync', { kind: 'url', url: 'https://example.com/a.csv' })).rejects.toMatchObject({ status: 403 });
     await expect(v.call('PUT', '/school/payments', { provider: 'stripe', key: 'sk_x' })).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('lets a visitor switch from the parent to anyone else', async () => {
+    const v = await new Visitor().as('parent');
+    for (const who of ['ava', 'teacher', 'admin'] as const) {
+      await v.as('parent');
+      await expect(v.as(who)).resolves.toBeTruthy();
+    }
   });
 
   it('points each person at something real to try', async () => {

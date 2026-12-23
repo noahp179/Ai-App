@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { AI_MODE_HELP, AI_MODE_LABELS, type AiMode, type Assignment, type Question, type QuestionType, type ResubmitPolicy, type StudentTool } from '../../shared';
 import { api, go, useLoad } from '../api';
+import { Restored, useKeptForm } from '../keep';
 import { Err, Field, Loading, sure, useAction } from '../ui';
 import { ReadingVersionsCard, ResubmitFields } from './AiLearning';
 import { WorkloadStrip } from './Calendar';
-import { instantiate } from '../../variants';
+import { instantiate, plainProblem } from '../../variants';
 import { CopilotCard, SkillTags } from './Learning';
 import type { CurriculumView, ExpectationView, MarkCategory, QuestionBank, Rubric } from '../../shared';
 
@@ -44,6 +45,7 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
   const banks = useLoad<QuestionBank[]>('/question-banks');
   const [questions, setQuestions] = useState<Question[]>([blank()]);
   const [more, setMore] = useState(false);
+  const [ready, setReady] = useState(false);
   const a = useAction();
   useEffect(() => {
     const x = existing.data;
@@ -69,6 +71,7 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
     });
     setDraws(x.draws.map((d) => ({ bankId: d.bankId, count: d.count })));
     setQuestions(x.questions.length ? x.questions : [blank()]);
+    setReady(true);
   }, [existing.data]);
   // New assignments start from the school's AI policy.
   const policy = useLoad<{ policy: { mode: AiMode; maxMessages: number; aiWeight: number; blockedTopics: string[]; tools: StudentTool[]; showThinking: boolean; oralCheck: boolean } }>(assignmentId ? null : '/school/ai-policy');
@@ -85,6 +88,7 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
       showThinking: p.showThinking,
       oralCheck: p.oralCheck,
     }));
+    setReady(true);
   }, [policy.data, assignmentId]);
   const cls = classId ?? existing.data?.classId;
   const cur = useLoad<{ curriculum: CurriculumView | null }>(cls ? `/classes/${cls}/curriculum` : null, [cls]);
@@ -103,6 +107,7 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
     questions: questions.filter((q) => q.prompt.trim()),
     draws,
   });
+  const mine = useKeptForm(assignmentId ? `assignment:${assignmentId}` : `new-assignment:${cls}`, ready || policy.error ? { f, draws, questions } : null, (v) => (setF(v.f), setDraws(v.draws), setQuestions(v.questions)));
   const save = (how: 'draft' | 'post' | 'template' | 'schedule') =>
     a.run(async () => {
       let id = assignmentId;
@@ -112,6 +117,7 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
       } else {
         ({ id } = await api<{ id: string }>('POST', `/classes/${cls}/assignments`, { ...payload(), publish: how === 'post', template: how === 'template' }));
       }
+      mine.done();
       go(how === 'template' ? `class/${cls}/auto` : how === 'schedule' ? `class/${cls}/assignments` : `assignment/${id}`);
     });
   /** Posting reaches every student, so point out anything that looks forgotten first. */
@@ -149,6 +155,7 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
     <div className="page">
       <h1>{assignmentId ? 'Edit assignment' : 'New assignment'}</h1>
       {!assignmentId && cls && <CopilotCard classId={cls} initial={initialCodes ?? []} />}
+      <Restored on={mine.restored} undo={mine.undo} />
       <div className="editor">
         <div className="card">
           <h3>The basics</h3>
@@ -328,7 +335,7 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
           <button disabled={a.busy || !f.title.trim()} onClick={() => save('draft')}>
             {assignmentId ? 'Save' : 'Save draft'}
           </button>
-          <button className="link" onClick={() => history.back()}>
+          <button className="link" onClick={() => (mine.done(), history.back())}>
             Cancel
           </button>
         </div>
@@ -387,8 +394,10 @@ export function QuestionEditor({
         <div className="choices">
           {(q.choices ?? []).map((c, ci) => (
             <div key={ci} className="row">
-              <input type="radio" name={`ans-${q.id}`} checked={!!c && q.answer === c} onChange={() => set({ answer: c })} aria-label={`Choice ${ci + 1} is correct`} title="Correct answer" />
-              <input
+              <label className="hit">
+                <input type="radio" name={`ans-${q.id}`} checked={!!c && q.answer === c} onChange={() => set({ answer: c })} aria-label={`Choice ${ci + 1} is correct`} title="Correct answer" />
+              </label>
+              <input aria-label={`Choice ${ci + 1}`}
                 placeholder={`Choice ${ci + 1}`}
                 value={c}
                 onChange={(e) => {
@@ -468,7 +477,7 @@ function Example({ q }: { q: Question }) {
     ex = instantiate(q, () => 0.37);
     if (q.type === 'numeric' && !Number.isFinite(Number(ex.answer))) problem = 'The answer formula does not give a number.';
   } catch (e) {
-    problem = `The answer formula has a problem: ${(e as Error).message}`;
+    problem = q.answer.trim() ? `This formula doesn’t work: ${plainProblem(e as Error)}.` : 'Type the answer as a formula, such as {a} + {b}.';
   }
   return problem ? <div className="error small">{problem}</div> : ex ? <div className="muted small">Example: “{ex.prompt}” Answer: {ex.answer || '…'}</div> : null;
 }

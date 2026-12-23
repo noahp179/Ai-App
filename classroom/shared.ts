@@ -306,6 +306,7 @@ export interface Flag {
     | 'blocked_topic'
     | 'answer_leak_blocked'
     | 'evaluation_blocked'
+    | 'unsafe_blocked'
     | 'cap_reached'
     | 'safety';
   note: string;
@@ -512,26 +513,58 @@ export interface IntegrityView {
 /** Key in a submission's answers that holds the student's working for a question (show-your-thinking mode). */
 export const thinkingKey = (questionId: string) => `${questionId}::thinking`;
 
-// ---------- students: daily plan, spaced review, study groups, photos ----------
+// ---------- students: assigned work, spaced review, study groups, photos ----------
 
-export interface StudyPlanItem {
-  key: string;
-  kind: 'overdue' | 'due' | 'test_prep' | 'review' | 'practice' | 'study';
+/** One piece of work a teacher gave this student. */
+export interface MyWorkItem {
+  id: string;
   title: string;
-  detail: string;
-  className: string;
+  kind: string;
   classId: string;
-  link: string;
-  minutes: number;
-  done: boolean;
+  className: string;
+  dueAt: string | null;
+  state: 'todo' | 'started' | 'missing' | 'turned_in' | 'graded';
+  /** Late work can be begun or not, so this is kept apart from the state. */
+  started: boolean;
+  percent: number | null;
+  comment: string;
+  gradedAt: string | null;
 }
 
-export interface StudyPlan {
-  date: string;
-  items: StudyPlanItem[];
-  /** Minutes left in today's plan. */
-  minutesLeft: number;
-  doneCount: number;
+/** A group project a student is in, with the tasks that are theirs and not done yet. */
+export interface MyProject {
+  groupId: string;
+  title: string;
+  className: string;
+  dueAt: string | null;
+  tasks: { id: string; title: string; status: 'todo' | 'doing'; dueOn: string | null }[];
+  /** Tasks in the group that nobody has taken. */
+  open: number;
+}
+
+/** A student's assigned work and marks. Practice nobody assigned is left out. */
+export interface MyWork {
+  items: MyWorkItem[];
+  classes: { id: string; name: string; teacherName: string; average: number | null }[];
+  projects: MyProject[];
+}
+
+/** One class on a teacher's homework page. */
+export interface ClassHomework {
+  id: string;
+  name: string;
+  items: {
+    id: string;
+    title: string;
+    kind: string;
+    dueAt: string | null;
+    /** How many students have it, and how many of them handed it in. */
+    given: number;
+    submitted: number;
+    toGrade: number;
+    /** Whose work to open first when grading. */
+    gradeFirst: string | null;
+  }[];
 }
 
 export interface ReviewDue {
@@ -919,14 +952,24 @@ export interface ProjectSummary {
   title: string;
   brief: string;
   dueAt: string | null;
-  groups: { id: string; name: string; members: { id: string; name: string }[]; done: number; total: number }[];
+  groups: { id: string; name: string; members: { id: string; name: string }[]; done: number; total: number; overdue: number }[];
 }
 export interface ProjectGroupView {
   id: string;
   name: string;
   classId: string;
   project: { id: string; title: string; brief: string; dueAt: string | null };
-  tasks: { id: string; title: string; ownerId: string | null; ownerName: string; status: 'todo' | 'doing' | 'done'; dueOn: string | null }[];
+  tasks: {
+    id: string;
+    title: string;
+    ownerId: string | null;
+    status: 'todo' | 'doing' | 'done';
+    dueOn: string | null;
+    /** From the record: who finished it, and when. */
+    doneById: string | null;
+    doneBy: string;
+    doneAt: string | null;
+  }[];
   files: { id: string; name: string; url: string; addedBy: string; at: string }[];
   messages: { id: string; authorId: string; author: string; body: string; at: string }[];
   log: { who: string; text: string; at: string }[];
@@ -1118,4 +1161,17 @@ export interface Bookable {
   quantity: number;
   /** One entry per bell period on the chosen day. */
   slots: { free: number; why: string; mine: { id: string; quantity: number } | null }[];
+}
+
+/** One row of the office's list of everyone at the school. */
+export interface SchoolPerson {
+  id: string;
+  name: string;
+  email: string;
+  role: 'admin' | 'teacher' | 'student' | 'parent';
+  /** Staff whose access was taken away. */
+  removed: boolean;
+  me: boolean;
+  /** A student's classes, a teacher's classes or a parent's children. */
+  links: { text: string; href: string }[];
 }

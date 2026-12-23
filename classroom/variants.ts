@@ -97,8 +97,11 @@ export function instantiate(q: Question, rnd: () => number): Question {
 }
 
 /** Checks a question with variables works out to a number at both ends of every range. */
+/** What is wrong with a formula, in words a teacher can act on. */
+export const plainProblem = (e: Error): string => (/Unexpected ""|end/i.test(e.message) ? 'it stops too early. Check for a missing number or bracket' : e.message.replace(/^Unexpected "(.*)"$/, 'it can’t use “$1” there'));
 export function checkVars(q: Question): string | null {
   if (!q.vars) return null;
+  if (q.type === 'numeric' && !q.answer.trim()) return 'needs an answer formula';
   const unknown = [...`${q.prompt} ${q.answer}`.matchAll(/\{([a-z][a-z0-9]{0,11})\}/gi)].map((m) => m[1]!).filter((k) => !(k in q.vars!));
   if (unknown.length) return `uses {${unknown[0]}} but has no range for it`;
   if (q.type !== 'numeric') return null;
@@ -107,7 +110,7 @@ export function checkVars(q: Question): string | null {
       const v = Number(instantiate(q, pick).answer);
       if (!Number.isFinite(v)) return 'the answer formula does not give a number for every value';
     } catch (e) {
-      return `the answer formula has a problem: ${(e as Error).message}`;
+      return `has an answer formula that doesn’t work: ${plainProblem(e as Error)}`;
     }
   }
   return null;

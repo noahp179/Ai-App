@@ -28,6 +28,16 @@ const OPEN = 'teachaid:onboarding-open';
 
 /** Tells every onboarding view to reload, e.g. after a step was finished somewhere else. */
 export const onboardingChanged = () => window.dispatchEvent(new Event(CHANGED));
+/** Runs `fn` when a set-up step was finished, for pages that show what it made. */
+export function useOnboardingChanged(fn: () => void) {
+  const ref = useRef(fn);
+  ref.current = fn;
+  useEffect(() => {
+    const on = () => ref.current();
+    window.addEventListener(CHANGED, on);
+    return () => window.removeEventListener(CHANGED, on);
+  }, []);
+}
 export const startTour = () => window.dispatchEvent(new Event(TOUR));
 const openThing = (what: 'welcome' | 'quiz' | 'invite') => window.dispatchEvent(new CustomEvent(OPEN, { detail: what }));
 
@@ -118,7 +128,8 @@ export function OnboardingLayer({ me }: { me: Me }) {
       const fresh = ob.data.steps.find((s) => s.done && !prev.current![s.id]);
       if (fresh && fresh.id !== 'welcome') {
         setEarned(fresh);
-        burst(ob.data.complete && ob.data.steps.filter((s) => !s.bonus).every((s) => s.done) ? 160 : 50);
+        // Points, badges and confetti are for students. Adults get a plain "done".
+        if (ob.data.role === 'student') burst(ob.data.complete && ob.data.steps.filter((s) => !s.bonus).every((s) => s.done) ? 160 : 50);
       }
     }
     prev.current = now;
@@ -181,14 +192,12 @@ export function OnboardingLayer({ me }: { me: Me }) {
           }}
         />
       )}
-      {earned && (
+      {earned && v.role === 'student' && (
         <div className="toast badge-toast" role="status">
           <span className="badge-sticker big">{earned.badge}</span>
           <div>
             <strong>Badge earned: {earned.badgeName}</strong>
-            <div className="muted small">
-              {earned.title} · +10 points
-            </div>
+            <div className="muted small">{earned.title} · +10 points</div>
           </div>
         </div>
       )}
@@ -266,8 +275,8 @@ function WelcomeWizard({ me, view, onDone, onSkip }: { me: Me; view: OnboardingV
   const s = all[at]!;
   const last = at === all.length - 1;
   useEffect(() => {
-    if (last) burst(140);
-  }, [last]);
+    if (last && view.role === 'student') burst(140);
+  }, [last, view.role]);
   const next = () =>
     act.run(async () => {
       if (s.next?.run && (await s.next.run()) === false) return;
@@ -379,8 +388,8 @@ function Hello({ role, first, school }: { role: OnboardingView['role']; first: s
 
 function AllSet({ role }: { role: OnboardingView['role'] }) {
   const text: Record<OnboardingView['role'], string> = {
-    admin: 'Your school is set up. Your getting-started list on the home page shows what’s next, and earns you badges as you go.',
-    teacher: 'Your class is ready. Your getting-started list on the home page shows what’s next, and earns you badges as you go.',
+    admin: 'Your school is set up. Your getting-started list on the home page shows what’s next.',
+    teacher: 'Your class is ready. Your getting-started list on the home page shows what’s next.',
     student: 'You’re ready. Your getting-started list on the home page has a few more things to try, and each one earns a badge.',
     parent: 'You’re all set. Your getting-started list on the home page shows the best places to look first.',
   };
@@ -554,7 +563,7 @@ export function InvitePanel({ invite }: { invite: NonNullable<OnboardingView['in
         ))}
       </div>
       <div className="ob-link">
-        <input readOnly value={link} onFocus={(e) => e.target.select()} />
+        <input aria-label="Link to share" readOnly value={link} onFocus={(e) => e.target.select()} />
         <button onClick={() => copy('link', link)}>{copied === 'link' ? 'Copied ✓' : 'Copy link'}</button>
         <button onClick={() => copy('code', invite.code)}>{copied === 'code' ? 'Copied ✓' : 'Copy code'}</button>
       </div>
@@ -947,12 +956,12 @@ function ParentLinkStep() {
     <div>
       <div className="ob-step-emoji">🔗</div>
       <h2>Connect to your child</h2>
-      <p className="muted">Ask your child to open TeachAID, go to My progress, then Invite a parent. They’ll get a code for you.</p>
+      <p className="muted">Ask your child to open TeachAID, go to My progress and make a parent code for you.</p>
       {ok ? (
         <p className="ob-ok">✓ Connected.</p>
       ) : (
         <div className="row">
-          <input placeholder="Parent code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
+          <input aria-label="Parent code" placeholder="Parent code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
           <button className="primary" disabled={!code.trim() || act.busy} onClick={() => act.run(async () => (await api('POST', '/parent/link', { code }), setOk(true), onboardingChanged()))}>
             Connect
           </button>
@@ -973,6 +982,7 @@ export function GettingStartedCard({ me, avatar }: { me: Me; avatar?: boolean })
   void avatar;
   if (!ob.data || ob.data.dismissed) return null;
   const v = ob.data;
+  const student = v.role === 'student';
   const required = v.steps.filter((s) => !s.bonus);
   const doneN = required.filter((s) => s.done).length;
   const pct = Math.round((doneN / required.length) * 100);
@@ -989,19 +999,27 @@ export function GettingStartedCard({ me, avatar }: { me: Me; avatar?: boolean })
       <div className="gs-head">
         <Ring pct={pct} />
         <div className="gs-title">
-          <h3>{v.complete ? 'You’re all set! 🎉' : 'Getting started'}</h3>
+          <h3>{v.complete ? (student ? 'You’re all set! 🎉' : 'You’re all set') : 'Getting started'}</h3>
           <div className="muted small">
-            {doneN} of {required.length} done · <strong className="gs-points">{v.points} points</strong>
+            {doneN} of {required.length} done
+            {student && (
+              <>
+                {' '}
+                · <strong className="gs-points">{v.points} points</strong>
+              </>
+            )}
             {v.quizScore !== null && ` · quiz ${v.quizScore}/6`}
           </div>
         </div>
-        <div className="gs-badges" aria-label="Badges">
-          {v.steps.map((s) => (
-            <span key={s.id} className={s.done ? 'badge-sticker' : 'badge-sticker locked'} title={s.done ? `${s.badgeName}: earned` : `${s.badgeName}: ${s.title}`}>
-              {s.badge}
-            </span>
-          ))}
-        </div>
+        {student && (
+          <div className="gs-badges" aria-label="Badges">
+            {v.steps.map((s) => (
+              <span key={s.id} className={s.done ? 'badge-sticker' : 'badge-sticker locked'} title={s.done ? `${s.badgeName}: earned` : `${s.badgeName}: ${s.title}`}>
+                {s.badge}
+              </span>
+            ))}
+          </div>
+        )}
         <button className="link muted small" onClick={() => act.run(async () => ob.set(await api<OnboardingView>('POST', '/onboarding/dismiss', { dismissed: true })))}>
           Hide
         </button>
@@ -1009,7 +1027,7 @@ export function GettingStartedCard({ me, avatar }: { me: Me; avatar?: boolean })
       <ol className="gs-steps">
         {v.steps.map((s) => (
           <li key={s.id} className={s.done ? 'done' : s === nextStep ? 'next' : ''}>
-            <span className="gs-check">{s.done ? '✓' : s.badge}</span>
+            <span className="gs-check">{s.done ? '✓' : student ? s.badge : ''}</span>
             <div className="gs-text">
               <strong>
                 {s.title}
@@ -1027,7 +1045,7 @@ export function GettingStartedCard({ me, avatar }: { me: Me; avatar?: boolean })
           </li>
         ))}
       </ol>
-      {v.complete && <p className="muted small">Every badge you’ve earned stays here. You can hide this card, and bring it back with Help in the menu.</p>}
+      {v.complete && <p className="muted small">{student ? 'Every badge you’ve earned stays here. ' : ''}You can hide this card, and bring it back with Help in the menu.</p>}
     </div>
   );
 }
@@ -1084,17 +1102,17 @@ type TourStep = { target: string; title: string; body: string };
 
 const TOURS: Record<OnboardingView['role'], TourStep[]> = {
   admin: [
-    { target: 'home', title: 'Your dashboard', body: 'Each class’s average and AI-use score, work waiting to be graded, and flagged AI chats, all on one page.' },
-    { target: 'getting-started', title: 'Your getting-started list', body: 'Each step earns a badge and finishes by itself when you do it in the app.' },
+    { target: 'home', title: 'Your home page', body: 'Find any student, see the school at a glance, and spot who may need help. Classes you teach are below.' },
+    { target: 'getting-started', title: 'Your getting-started list', body: 'Each step finishes by itself when you do it in the app.' },
     { target: 'calendar', title: 'Calendar', body: 'Every due date, test and event. Add no-school days here, and auto-scheduling avoids them.' },
     { target: 'notifications', title: 'Notifications', body: 'New submissions, students who tried to get answers, budget alerts and more.' },
     { target: 'community', title: 'Families and students', body: 'Announcements to any group, parent-teacher interviews, and permission forms with fees.' },
-    { target: 'school', title: 'School', body: 'AI rules, AI spending and budgets, class list sync, sign-in options, and your staff code.' },
+    { target: 'school', title: 'School', body: 'Everyone’s accounts, attendance, families, AI rules and spending, class lists and settings.' },
     { target: 'help', title: 'Help is always here', body: 'Replay this tour, bring back your getting-started list, or open the how-to guides.' },
   ],
   teacher: [
     { target: 'home', title: 'Your dashboard', body: 'What needs grading, flagged AI chats, and students who may need help, every time you sign in.' },
-    { target: 'getting-started', title: 'Your getting-started list', body: 'Each step earns a badge and finishes by itself when you do it in the app.' },
+    { target: 'getting-started', title: 'Your getting-started list', body: 'Each step finishes by itself when you do it in the app.' },
     { target: 'classes', title: 'Your classes', body: 'Open a class for its posts, assignments, marks, live AI chats and students.' },
     { target: 'calendar', title: 'Calendar', body: 'Due dates for all your classes. When you set a due date, it shows how busy your students already are.' },
     { target: 'messages', title: 'Messages', body: 'Talk to students and parents. Every message is kept for the school.' },
@@ -1102,7 +1120,7 @@ const TOURS: Record<OnboardingView['role'], TourStep[]> = {
     { target: 'help', title: 'Help is always here', body: 'Replay this tour, bring back your getting-started list, or open the how-to guides.' },
   ],
   student: [
-    { target: 'home', title: 'Your home page', body: 'Today’s plan tells you what to do first, with time estimates. Due dates and reviews live here too.' },
+    { target: 'home', title: 'Your home page', body: 'Your homework for the next 7 days, today’s classes, and anything late.' },
     { target: 'getting-started', title: 'Your getting-started list', body: 'Each step earns a badge and points. Try the trick-the-tutor challenge!' },
     { target: 'classes', title: 'Your classes', body: 'Each class has its work, posts from your teacher, and your grades.' },
     { target: 'learn', title: 'Learn on your own', body: 'The AI tutor, practice questions, and flashcards in the study hub, for when there’s no homework.' },
@@ -1112,7 +1130,7 @@ const TOURS: Record<OnboardingView['role'], TourStep[]> = {
   ],
   parent: [
     { target: 'home', title: 'Your home page', body: 'A quick look at each child: grades, missing work and what’s due this week.' },
-    { target: 'getting-started', title: 'Your getting-started list', body: 'The best places to look first. Each one earns a badge.' },
+    { target: 'getting-started', title: 'Your getting-started list', body: 'The best places to look first.' },
     { target: 'children', title: 'Your children', body: 'Open a child for each class, their grades and teacher comments, and their weekly summary.' },
     { target: 'messages', title: 'Messages', body: 'Write to your child’s teachers here.' },
     { target: 'forms', title: 'Forms and interviews', body: 'Sign permission slips, pay fees, and book parent-teacher interviews.' },
@@ -1182,8 +1200,8 @@ function Tour({ steps, onEnd }: { steps: TourStep[]; onEnd: (finished: boolean) 
           </button>
           <div className="row tight">
             {at > 0 && <button onClick={() => setAt(at - 1)}>Back</button>}
-            <button className="primary" onClick={() => (last ? (burst(80), onEnd(true)) : setAt(at + 1))}>
-              {last ? 'Finish 🎉' : 'Next'}
+            <button className="primary" onClick={() => (last ? onEnd(true) : setAt(at + 1))}>
+              {last ? 'Finish' : 'Next'}
             </button>
           </div>
         </div>

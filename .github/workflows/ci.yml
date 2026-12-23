@@ -26,6 +26,7 @@ jobs:
       - run: npm test
       - run: npm audit --omit=dev
       - run: npm run build
+      - run: npm run classroom:build
       # Electron's sandbox needs unprivileged user namespaces, which Ubuntu 24.04 restricts by default.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: npx playwright install --with-deps chromium

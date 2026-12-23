@@ -10,9 +10,9 @@ export const QUESTIONS: Question[] = [
 export const RIGHT = { q1: 'Chloroplast', q2: '6' };
 
 /** A running classroom server with a movable clock, one school, one class, two students and a parent of the first. */
-export async function startKit(at = '2026-12-21T14:00:00Z') {
+export async function startKit(at = '2026-12-21T14:00:00Z', staticDir?: string) {
   const kit = { clock: new Date(at) };
-  const srv = createClassroomServer({ dbPath: ':memory:', now: () => kit.clock, sso: { demo: true }, log: (l) => l.startsWith('error') && console.error(l) });
+  const srv = createClassroomServer({ dbPath: ':memory:', staticDir, now: () => kit.clock, sso: { demo: true }, log: (l) => l.startsWith('error') && console.error(l) });
   await new Promise<void>((r) => (srv.server as http.Server).listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(srv.server.address() as AddressInfo).port}`;
   const call = async <T = Record<string, unknown>>(method: string, path: string, token: string | null, body?: unknown): Promise<T> => {
@@ -46,6 +46,6 @@ export async function startKit(at = '2026-12-21T14:00:00Z') {
     await call('POST', `/assignments/${aid}/submit`, token, { answers });
   };
   const notes = async (token: string) => (await call<{ items: { kind: string; title: string; body: string }[] }>('GET', '/notifications', token)).items;
-  return Object.assign(kit, { srv, call, signup, admin, teacher, ava, liam, parent, ids, classId, joinCode, teacherCode, assign, handIn, notes, close: () => srv.close() });
+  return Object.assign(kit, { srv, base, call, signup, admin, teacher, ava, liam, parent, ids, classId, joinCode, teacherCode, assign, handIn, notes, close: () => srv.close() });
 }
 export type Kit = Awaited<ReturnType<typeof startKit>>;

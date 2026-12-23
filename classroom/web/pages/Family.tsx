@@ -3,7 +3,7 @@ import { ResetPassword } from './Account';
 import { useEffect, useState } from 'react';
 import type { AbsenceReport, BusStatus, ClassSummary, FamilyLink, GuardianAccess, LunchBus, NewsItem, ParentAlert, SchoolEvent } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Loading, Md, Tabs, useAction, sure } from '../ui';
+import { Badge, Empty, Err, Loading, Md, RowMore, Table, Tabs, sure, useAction } from '../ui';
 
 type Kid = { id: string; name: string };
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -198,10 +198,10 @@ export function AbsencesPage() {
             <input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
           </label>
         </div>
-        <div className="field-label">Tap the reason to send it</div>
+        <div className="field-label">Tap the reason, then Send</div>
         <div className="pill-row">
           {REASONS.map((r) => (
-            <button key={r.id} className="big-choice" disabled={a.busy || !who} onClick={() => send(r.id)}>
+            <button key={r.id} className="big-choice" disabled={a.busy || !who} onClick={() => sure(`Tell the school ${first(who!.name)} is away ${new Date(`${f.fromOn}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })} (${r.label.toLowerCase()})?`, 'Send', () => send(r.id))}>
               {r.label}
             </button>
           ))}
@@ -564,7 +564,7 @@ export function LunchBusPage({ topupId }: { topupId?: string }) {
           {k.entries.length > 0 && (
             <details>
               <summary>Recent lunches and top-ups</summary>
-              <table className="table">
+              <Table keep className="table">
                 <tbody>
                   {k.entries.map((e, i) => (
                     <tr key={i}>
@@ -574,7 +574,7 @@ export function LunchBusPage({ topupId }: { topupId?: string }) {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </Table>
             </details>
           )}
         </section>
@@ -702,7 +702,7 @@ export function SchoolLunchBusTab() {
           <h3>Students</h3>
           <input aria-label="Find a student" className="medium-input" placeholder="Find a student" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
-        <table className="table">
+        <Table fold className="table">
           <thead>
             <tr>
               <th>Student</th>
@@ -715,7 +715,10 @@ export function SchoolLunchBusTab() {
             {shown.slice(0, 40).map((s) => (
               <tr key={s.id}>
                 <td>{s.name}</td>
-                <td className={s.balance < 500 ? 'bad-text' : ''}>{money(s.balance)}</td>
+                <td className="main">
+                  <span className={s.balance < 500 ? 'bad-text' : ''}>{money(s.balance)}</span>
+                  <RowMore of={s.name} />
+                </td>
                 <td>
                   <select aria-label={`Bus for ${s.name}`} className="auto-width" value={s.bus ?? ''} onChange={(e) => setBus(s, e.target.value, s.stop ?? '')}>
                     <option value="">None</option>
@@ -730,7 +733,7 @@ export function SchoolLunchBusTab() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
         {shown.length > 40 && <p className="muted small">Showing 40 of {shown.length}. Search to find someone.</p>}
       </section>
     </div>
@@ -762,14 +765,18 @@ export function SchoolFamiliesTab() {
       {waiting.length > 0 && <p className="notice">Waiting for you: {waiting.map((s) => s.studentName).join(', ')}</p>}
       <Err msg={a.error} />
       {shown.slice(0, 40).map((s) => (
-        <div key={s.studentId} className="family">
-          <div className="row between wrap">
+        <details key={s.studentId} className="family" open={!!q && shown.length <= 3}>
+          <summary>
             <strong>{s.studentName}</strong>
+            <span className="muted">
+              {s.guardians.map((g) => (g.access === 'full' ? g.name : `${g.name} (${ACCESS.find((x) => x.id === g.access)!.label.toLowerCase()})`)).join(', ') || 'No guardians yet'}
+            </span>
+          </summary>
+          <div>
             <label className="check small">
               <input type="checkbox" checked={s.lock} onChange={(e) => void a.run(async () => (await api('PUT', `/school/families/${s.studentId}`, { lock: e.target.checked }), reload()))} /> New guardians need the office’s OK
             </label>
           </div>
-          {s.guardians.length === 0 && <p className="muted small">No guardians yet.</p>}
           {s.guardians.map((g) => (
             <div key={g.id} className="guardian">
               <span>
@@ -786,7 +793,7 @@ export function SchoolFamiliesTab() {
               <input aria-label={`Office note about ${g.name}`} placeholder="Office note, e.g. court order on file" defaultValue={g.note} onBlur={(e) => e.target.value !== g.note && save(s.studentId, g.id, g.access, e.target.value)} />
             </div>
           ))}
-        </div>
+        </details>
       ))}
       {shown.length > 40 && <p className="muted small">Showing 40 of {shown.length}. Search to find someone.</p>}
     </section>

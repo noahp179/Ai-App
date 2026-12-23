@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { Assignment, CalendarItem, ClassSummary, Me } from '../../shared';
 import { api, useEvents, useLoad } from '../api';
-import { Badge, copyText, Empty, Err, Tabs, useAction } from '../ui';
+import { Badge, Empty, Err, PhoneFold, Table, Tabs, copyText, useAction, usePhone } from '../ui';
 
 const COLORS = ['#3b5bdb', '#2f9e44', '#c2255c', '#e8590c', '#7048e8', '#0c8599', '#5c940d'];
 const TZ = () => new Date().getTimezoneOffset();
@@ -10,7 +10,7 @@ const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour
 const dayLabel = (date: string, opts: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'short', day: 'numeric' }) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, opts);
 
 const STATUS_TONE: Record<string, 'good' | 'warn' | 'bad' | 'info' | 'plain'> = { graded: 'good', submitted: 'good', missing: 'bad', started: 'info', assigned: 'plain', excused: 'plain', scheduled: 'info' };
-const STATUS_LABEL: Record<string, string> = { graded: 'Graded', submitted: 'Turned in', missing: 'Missing', started: 'In progress', assigned: 'To do', excused: 'Excused', scheduled: 'Scheduled' };
+const STATUS_LABEL: Record<string, string> = { graded: 'Graded', submitted: 'Submitted', missing: 'Overdue', started: 'In progress', assigned: 'Not started', excused: 'Excused', scheduled: 'Scheduled' };
 
 function label(it: CalendarItem): string {
   if (it.type === 'step') return `Step: ${it.title}`;
@@ -30,6 +30,9 @@ export function CalendarPage({ me }: { me: Me }) {
     return new Date(d.getFullYear(), d.getMonth(), 1);
   });
   const [only, setOnly] = useState('');
+  const phone = usePhone();
+  const [day, setDay] = useState(() => ymd(new Date()));
+  const [shown, setShown] = useState(phone ? 6 : 99);
   const gridStart = useMemo(() => {
     const d = new Date(cursor);
     d.setDate(1 - d.getDay());
@@ -60,6 +63,25 @@ export function CalendarPage({ me }: { me: Me }) {
   }
   const shift = (n: number) => setCursor(new Date(cursor.getFullYear(), cursor.getMonth() + n, 1));
   const todayKey = ymd(today);
+  const days = [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b));
+  const agenda = (list: CalendarItem[]) => (
+    <div className="agenda-items">
+      {list.map((it) => (
+        <a key={it.id} className="agenda-item" href={`#/${it.link}`}>
+          <span className="swatch" style={{ background: color(it.classId) }} />
+          <span className="agenda-title">
+            <strong>{label(it)}</strong>
+            <span className="muted small">
+              {it.className}
+              {it.allDay ? '' : `${it.className ? ' · ' : ''}${it.type === 'due' ? 'due ' : ''}${time(it.at)}`}
+            </span>
+          </span>
+          {it.type === 'due' && it.status && <Badge tone={STATUS_TONE[it.status] ?? 'plain'}>{STATUS_LABEL[it.status] ?? it.status}</Badge>}
+          {it.type === 'post' && <Badge tone="info">Posts automatically</Badge>}
+        </a>
+      ))}
+    </div>
+  );
 
   return (
     <div className="page wide-page">
@@ -123,6 +145,18 @@ export function CalendarPage({ me }: { me: Me }) {
               const key = ymd(d);
               const list = byDay.get(key) ?? [];
               const out = d.getMonth() !== cursor.getMonth();
+              // On a phone the day itself is the button, and what is due that day is listed under the month.
+              if (phone)
+                return (
+                  <button key={key} className={`cal-day${out ? ' out' : ''}${key === todayKey ? ' today' : ''}`} aria-pressed={key === day} aria-label={`${dayLabel(key, { weekday: 'long', month: 'long', day: 'numeric' })}, ${list.length === 1 ? '1 thing' : `${list.length} things`}`} onClick={() => setDay(key)}>
+                    <span className="cal-date">{d.getDate()}</span>
+                    <span className="cal-dots">
+                      {list.slice(0, 3).map((it) => (
+                        <span key={it.id} className="swatch" style={{ background: color(it.classId) }} />
+                      ))}
+                    </span>
+                  </button>
+                );
               return (
                 <div key={key} className={`cal-day${out ? ' out' : ''}${key === todayKey ? ' today' : ''}${d.getDay() === 0 || d.getDay() === 6 ? ' weekend' : ''}`}>
                   <div className="cal-date">{d.getDate()}</div>
@@ -142,36 +176,30 @@ export function CalendarPage({ me }: { me: Me }) {
               );
             })}
           </div>
+          {phone && (
+            <section className="cal-picked" aria-live="polite">
+              <h3>{dayLabel(day, { weekday: 'long', month: 'long', day: 'numeric' })}</h3>
+              {byDay.get(day)?.length ? agenda(byDay.get(day)!) : <p className="muted">Nothing on this day.</p>}
+            </section>
+          )}
         </div>
       ) : (
         <div className="card">
           {items.length === 0 && <Empty>Nothing due in the next four weeks.</Empty>}
-          {[...byDay.entries()]
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([day, list]) => (
+          {days.slice(0, shown).map(([day, list]) => (
               <div key={day} className="agenda-day">
                 <div className="agenda-date">
                   <strong>{day === todayKey ? 'Today' : dayLabel(day, { weekday: 'long' })}</strong>
                   <span className="muted small">{dayLabel(day, { month: 'short', day: 'numeric' })}</span>
                 </div>
-                <div className="agenda-items">
-                  {list.map((it) => (
-                    <a key={it.id} className="agenda-item" href={`#/${it.link}`}>
-                      <span className="swatch" style={{ background: color(it.classId) }} />
-                      <span className="agenda-title">
-                        <strong>{label(it)}</strong>
-                        <span className="muted small">
-                          {it.className}
-                          {it.allDay ? '' : `${it.className ? ' · ' : ''}${it.type === 'due' ? 'due ' : ''}${time(it.at)}`}
-                        </span>
-                      </span>
-                      {it.type === 'due' && it.status && <Badge tone={STATUS_TONE[it.status] ?? 'plain'}>{STATUS_LABEL[it.status] ?? it.status}</Badge>}
-                      {it.type === 'post' && <Badge tone="info">Posts automatically</Badge>}
-                    </a>
-                  ))}
-                </div>
+                {agenda(list)}
               </div>
             ))}
+          {shown < days.length && (
+            <button className="link" onClick={() => setShown(days.length)}>
+              Show the rest of the four weeks
+            </button>
+          )}
         </div>
       )}
       <div className="cal-tools">
@@ -180,6 +208,18 @@ export function CalendarPage({ me }: { me: Me }) {
         {staff && classes.data && classes.data.length > 0 && <PlannerCard classes={classes.data} onDone={cal.reload} />}
       </div>
     </div>
+  );
+}
+
+/** A tool under the calendar: a card on a computer, closed until asked for on a phone. */
+function Tool({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <PhoneFold title={title}>
+      <div className="card">
+        <h3>{title}</h3>
+        {children}
+      </div>
+    </PhoneFold>
   );
 }
 
@@ -198,8 +238,7 @@ function AddEventCard({ classes, onDone }: { classes: ClassSummary[]; onDone: ()
       onDone();
     });
   return (
-    <div className="card">
-      <h3>Add to the class calendar</h3>
+    <Tool title="Add to the class calendar">
       <p className="muted small">Students are notified, and the auto-scheduler avoids tests and no-school days.</p>
       <div className="form-grid">
         <label>
@@ -226,13 +265,13 @@ function AddEventCard({ classes, onDone }: { classes: ClassSummary[]; onDone: ()
         </label>
       </div>
       <div className="row">
-        <input placeholder="Title, e.g. Unit 3 test" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
-        <button className="primary" disabled={a.busy || !f.title.trim()} onClick={add}>
+        <input aria-label="Title" placeholder="Title, e.g. Unit 3 test" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
+        <button disabled={a.busy || !f.title.trim()} onClick={add}>
           Add
         </button>
       </div>
       <Err msg={a.error} />
-    </div>
+    </Tool>
   );
 }
 
@@ -266,8 +305,7 @@ function PlannerCard({ classes, onDone }: { classes: ClassSummary[]; onDone: () 
     });
   const toggle = (id: string) => (setPlan(null), setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]));
   return (
-    <div className="card">
-      <h3>Auto-schedule drafts</h3>
+    <Tool title="Auto-schedule drafts">
       <p className="muted small">Pick drafts and a window. TeachAID spreads them over school days, avoiding weekends, no-school days, tests and days when your students already have the most due in their other classes. Each one posts automatically a few school days before it is due.</p>
       <div className="form-grid">
         <label>
@@ -306,7 +344,7 @@ function PlannerCard({ classes, onDone }: { classes: ClassSummary[]; onDone: () 
         </div>
       )}
       {plan && (
-        <table className="plan">
+        <Table className="plan">
           <thead>
             <tr>
               <th>Assignment</th>
@@ -325,19 +363,19 @@ function PlannerCard({ classes, onDone }: { classes: ClassSummary[]; onDone: () 
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       )}
       <div className="row">
         <button disabled={a.busy || !picked.length} onClick={preview}>
           Preview plan
         </button>
-        <button className="primary" disabled={a.busy || !plan} onClick={apply}>
+        <button disabled={a.busy || !plan} onClick={apply}>
           Schedule {picked.length || ''} {picked.length === 1 ? 'assignment' : 'assignments'}
         </button>
         {done && <span className="ok small">Scheduled. They will post on their own.</span>}
       </div>
       <Err msg={a.error ?? drafts.error} />
-    </div>
+    </Tool>
   );
 }
 
@@ -354,17 +392,16 @@ function SyncCard() {
     });
   const webcal = url?.replace(/^https?:/, 'webcal:') ?? '';
   return (
-    <div className="card">
-      <h3>Sync with your calendar</h3>
+    <Tool title="Sync with your calendar">
       <p className="muted small">Subscribe once and due dates, tests and events appear in Google Calendar, Outlook or your phone, and stay up to date.</p>
       {!url ? (
-        <button className="primary" disabled={a.busy} onClick={() => get()}>
+        <button disabled={a.busy} onClick={() => get()}>
           Get my calendar link
         </button>
       ) : (
         <>
           <div className="row">
-            <input readOnly value={url} onFocus={(e) => e.target.select()} />
+            <input aria-label="Calendar link" readOnly value={url} onFocus={(e) => e.target.select()} />
             <button onClick={() => void copyText(url).then(setCopied)}>{copied ? 'Copied' : 'Copy'}</button>
           </div>
           <div className="row wrap sync-links">
@@ -387,7 +424,7 @@ function SyncCard() {
         </>
       )}
       <Err msg={a.error} />
-    </div>
+    </Tool>
   );
 }
 

@@ -4,36 +4,22 @@ import { AskForPass } from './LiveClass';
 import { LateMark, LateNote } from './TeacherTime';
 import { useEffect, useRef, useState } from 'react';
 import { AI_MODE_LABELS, thinkingKey, type GradeView, type StudentAssignment, type WorkPhoto } from '../../shared';
-import { api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Loading, Md, Tabs, pct, sure, tone, useAction } from '../ui';
+import { api, type ApiError, fmtDate, go, useEvents, useLoad } from '../api';
+import { forget, keep, kept } from '../keep';
+import { Err, Loading, Md, Tabs, pct, sure, useAction } from '../ui';
 import { TutorPanel } from './Chat';
 import { StudentMap } from './Learning';
 import { Stream } from './Stream';
 import { insertAt, MathKeys, PhotoWork } from './StudyTools';
 import { EssayCoach } from './Tutoring';
 import { MathPreview, OralCheckCard, StudentToolsCard } from './Tools';
+import { ClassHomework } from './Homework';
 import { GroupsTab } from './Study';
 import { FeedbackAsk, StepsCard } from './StudentTools';
 import { ProjectsTab } from './Together';
 
-interface WorkItem {
-  id: string;
-  title: string;
-  kind: string;
-  dueAt: string | null;
-  aiMode: keyof typeof AI_MODE_LABELS;
-  state: 'not_started' | 'started' | 'submitted';
-  finalPercent: number | null;
-}
-
 export function StudentClassPage({ classId, tab }: { classId: string; tab: string }) {
   const k = useLoad<{ name: string; subject: string; teacherName: string }>(`/classes/${classId}`);
-  const work = useLoad<WorkItem[]>(`/classes/${classId}/assignments`);
-  useEvents((ev) => (ev === 'assigned' || ev === 'graded' || ev === 'reopened') && work.reload());
-  // Soonest due first, with undated work after it. Finished work keeps the server's order, newest first.
-  const when = (w: WorkItem) => (w.dueAt ? Date.parse(w.dueAt) : Infinity);
-  const todo = (work.data ?? []).filter((w) => w.state !== 'submitted').sort((x, y) => (when(x) === when(y) ? 0 : when(x) - when(y)));
-  const done = (work.data ?? []).filter((w) => w.state === 'submitted');
   return (
     <div className="page">
       <div className="page-head">
@@ -48,7 +34,7 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
         active={tab}
         onChange={(t) => go(`class/${classId}/${t}`)}
         tabs={[
-          { id: 'work', label: 'My work' },
+          { id: 'work', label: 'Homework' },
           { id: 'learn', label: 'Learn' },
           { id: 'skills', label: 'My skills' },
           { id: 'projects', label: 'Group projects' },
@@ -67,51 +53,12 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
       ) : tab === 'groups' ? (
         <GroupsTab classId={classId} staff={false} />
       ) : (
-        <div>
-          {!work.data && <Loading error={work.error} />}
-          {work.data && work.data.length === 0 && <Empty>No work assigned yet. New work shows up here and in your notifications.</Empty>}
-          {todo.length > 0 && <h2 className="section-title">To do</h2>}
-          {todo.map((w) => (
-            <WorkRow key={w.id} w={w} />
-          ))}
-          {work.data && work.data.length > 0 && todo.length === 0 && <Empty>You’re all caught up in this class.</Empty>}
+        <ClassHomework classId={classId}>
           <FeedbackAsk classId={classId} />
           <ChallengesCard classId={classId} staff={false} />
-          {done.length > 0 && <h2 className="section-title">Turned in</h2>}
-          {done.map((w) => (
-            <WorkRow key={w.id} w={w} />
-          ))}
-        </div>
+        </ClassHomework>
       )}
     </div>
-  );
-}
-
-function WorkRow({ w }: { w: WorkItem }) {
-  const late = !!w.dueAt && Date.parse(w.dueAt) < Date.now();
-  return (
-    <a className="card work-item" href={`#/assignment/${w.id}`}>
-      <div>
-        <strong>{w.title}</strong>
-        <div className="muted small">
-          <span className="cap">{w.kind}</span>
-          {w.dueAt ? ` · ${late ? 'Was due' : 'Due'} ${fmtDate(w.dueAt)}` : ''} · AI tutor: {AI_MODE_LABELS[w.aiMode]}
-        </div>
-      </div>
-      {w.state === 'submitted' ? (
-        w.finalPercent !== null ? (
-          <Badge tone={tone(w.finalPercent)}>{pct(w.finalPercent)}</Badge>
-        ) : (
-          <Badge tone="info">Turned in</Badge>
-        )
-      ) : late ? (
-        <Badge tone="bad">{w.state === 'started' ? 'Late, not finished' : 'Missing'}</Badge>
-      ) : w.state === 'started' ? (
-        <Badge tone="warn">In progress</Badge>
-      ) : (
-        <Badge>Not started</Badge>
-      )}
-    </a>
   );
 }
 
@@ -166,6 +113,7 @@ function useLockdown(on: boolean, assignmentId: string) {
 }
 
 export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }) {
+  const [chat, setChat] = useState(false);
   const { data, error, reload } = useLoad<StudentAssignment>(`/assignments/${assignmentId}`);
   useEvents((ev, d) => d.assignmentId === assignmentId && (ev === 'graded' || ev === 'reopened') && reload());
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -173,15 +121,16 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   // Writing activity per question, so the teacher can see what was typed and what was pasted (and from where).
   const activity = useRef<Record<string, { typed: number; pastes: { chars: number; text: string; at: string }[]; ms: number; last?: number }>>({});
   const act = (qid: string) => (activity.current[qid] ??= { typed: 0, pastes: [], ms: 0 });
-  const activityOut = () => Object.fromEntries(Object.entries(activity.current).map(([k, { last: _l, ...v }]) => [k, v]));
-  const dirty = useRef(false);
+  const activityFor = (keys: string[]) => Object.fromEntries(keys.flatMap((k) => (activity.current[k] ? [[k, (({ last: _l, ...v }) => v)(activity.current[k])]] : [])));
+  // What was changed here and the server hasn't confirmed. A copy stays on this device until it does.
+  const pending = useRef<{ answers: Record<string, string>; reflection?: string }>({ answers: {} });
+  const keepKey = `work:${assignmentId}`;
+  const outgoing = () => ({ ...pending.current, answers: { ...pending.current.answers }, activity: activityFor(Object.keys(pending.current.answers)) });
   const [saved, setSaved] = useState<string>('');
   const [nowMs, setNowMs] = useState(Date.now());
   const a = useAction();
   const answersRef = useRef(answers);
   answersRef.current = answers;
-  const reflectionRef = useRef(reflection);
-  reflectionRef.current = reflection;
   const [photos, setPhotos] = useState<WorkPhoto[]>([]);
   // The answer box the student was last in, so the math keys type into it.
   const [focus, setFocus] = useState<{ key: string; qid: string } | null>(null);
@@ -198,8 +147,12 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   }, [data?.photos]);
   useEffect(() => {
     if (data?.submission) {
-      setAnswers(data.submission.answers);
-      setReflection(data.submission.reflection);
+      if (data.submission.submittedAt) {
+        pending.current = { answers: {} };
+        forget(keepKey);
+      } else pending.current = kept<typeof pending.current>(keepKey) ?? { answers: {} };
+      setAnswers({ ...data.submission.answers, ...pending.current.answers });
+      setReflection(pending.current.reflection ?? data.submission.reflection);
       if (data.submission.activity) activity.current = { ...data.submission.activity, ...activity.current };
     }
   }, [data?.submission?.startedAt, data?.submission?.submittedAt]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -209,15 +162,28 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   // Save every few seconds while working, and straight away when the student leaves the page or the tab.
   useEffect(() => {
     if (!started || submitted) return;
+    let saving = false;
     const save = () => {
-      if (!dirty.current) return;
-      dirty.current = false;
-      api('PUT', `/assignments/${assignmentId}/draft`, { answers: answersRef.current, reflection: reflectionRef.current, activity: activityOut() })
-        .then(() => setSaved(`Saved ${new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`))
-        .catch(() => {
-          dirty.current = true;
-          setSaved('Not saved yet. Check your internet; it keeps trying.');
-        });
+      const sent = outgoing();
+      if (saving || (!Object.keys(sent.answers).length && sent.reflection === undefined)) return;
+      saving = true;
+      api<{ answers: Record<string, string> }>('PUT', `/assignments/${assignmentId}/draft`, sent)
+        .then((r) => {
+          const p = pending.current;
+          for (const [k, v] of Object.entries(sent.answers)) if (p.answers[k] === v) delete p.answers[k];
+          if (p.reflection === sent.reflection) delete p.reflection;
+          if (Object.keys(p.answers).length || p.reflection !== undefined) keep(keepKey, p);
+          else forget(keepKey);
+          // Another tab may have saved answers too. Show those, but never over something being typed here.
+          setAnswers({ ...r.answers, ...p.answers });
+          setSaved(`Saved ${new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`);
+        })
+        .catch((e: ApiError) => {
+          // Turned in from another tab: show that instead of asking for more work.
+          if (e.status === 409) return reload();
+          setSaved('Not saved online yet. Your work is safe on this device, and it keeps trying.');
+        })
+        .finally(() => (saving = false));
     };
     const t = setInterval(save, 4000);
     const hide = () => document.hidden && save();
@@ -227,6 +193,7 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
       document.removeEventListener('visibilitychange', hide);
       save();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [started, submitted, assignmentId]);
   useEffect(() => {
     if (!data?.timeLimitMin || !started || submitted) return;
@@ -238,8 +205,9 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   const deadline = data.timeLimitMin && data.submission ? Date.parse(data.submission.startedAt) + data.timeLimitMin * 60_000 : null;
   const left = deadline ? Math.max(0, deadline - nowMs) : null;
   const edit = (id: string, v: string) => {
-    dirty.current = true;
-    setAnswers({ ...answers, [id]: v });
+    pending.current.answers[id] = v;
+    keep(keepKey, pending.current);
+    setAnswers((cur) => ({ ...cur, [id]: v }));
   };
   const typeSymbol = (sym: string) => {
     const el = focusEl.current;
@@ -265,8 +233,11 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   };
   const submit = () =>
     a.run(async () => {
-      dirty.current = false;
-      await api('POST', `/assignments/${assignmentId}/submit`, { answers: answersRef.current, reflection: reflectionRef.current, activity: activityOut() });
+      await api('POST', `/assignments/${assignmentId}/submit`, outgoing()).catch((e: ApiError) => {
+        throw e.status === 0 ? new Error('This isn’t turned in yet, because TeachAID can’t be reached. Your answers are safe on this device. Check your internet, then turn it in again.') : e;
+      });
+      pending.current = { answers: {} };
+      forget(keepKey);
       reload();
       window.scrollTo(0, 0);
     });
@@ -277,15 +248,15 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   };
   const graded = submitted && !!data.grade && (!data.grade.needsReview || data.grade.status === 'reviewed');
   const released = graded && (!data.reviewOpensAt || Date.parse(data.reviewOpensAt) <= Date.now());
-  const showTutor = (data.aiMode !== 'off' && started) || graded;
+  // Once work is turned in, the page is about the result. The tutor opens only when the student asks for it.
+  const canChat = submitted ? released || (!graded && data.aiMode !== 'off') : data.aiMode !== 'off' && started;
+  const showTutor = canChat && (!submitted || chat);
   const locked = data.lockdown && started && !submitted;
   const hasEq = (data.tools ?? []).includes('equation');
 
   return (
     <div className={showTutor ? 'page work-layout' : 'page'}>
-      {showTutor && !graded && !submitted && (
-        <JumpToTutor />
-      )}
+      {showTutor && !submitted && <JumpToTutor />}
       {locked && <LockdownCover assignmentId={assignmentId} />}
       <div className="work-main">
         <h1>{data.title}</h1>
@@ -297,11 +268,6 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
         </div>
         <LateNote key={data.submission?.submittedAt ?? 'open'} assignmentId={assignmentId} />
         {data.instructions && <Md text={data.instructions} />}
-        {started && data.kind !== 'test' && !data.lockdown && (
-          <p>
-            <a href={`#/assignment/${assignmentId}/print`}>Print this</a>
-          </p>
-        )}
         {data.materials && <ReadingNotes assignmentId={assignmentId} text={data.materials} level={data.readingLevel} />}
         {!started ? (
           <div className="card">
@@ -390,12 +356,12 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
               );
             })}
             {data.revise && <VersionsCard key={`${data.submission?.submittedAt}-${data.revise.revising}`} path={`/assignments/${assignmentId}/versions`} questions={data.questions} answers={answers} />}
-            {!submitted && <StudentToolsCard tools={data.tools} tutorOn={showTutor && !released && !graded} />}
-            {data.aiMode !== 'off' && (
+            {!submitted && <StudentToolsCard tools={data.tools} tutorOn={showTutor} />}
+            {data.aiMode !== 'off' && (!submitted || reflection) && (
               <div className="card">
                 <strong>Reflection</strong>
                 <p className="muted small">In a sentence or two: how did the AI tutor help you, and what did you figure out yourself? This counts toward your AI-use score.</p>
-                <textarea rows={3} aria-label="Reflection" disabled={submitted} value={reflection} onChange={(e) => ((dirty.current = true), setReflection(e.target.value))} />
+                <textarea rows={3} aria-label="Reflection" disabled={submitted} value={reflection} onChange={(e) => ((pending.current.reflection = e.target.value), keep(keepKey, pending.current), setReflection(e.target.value))} />
               </div>
             )}
             {!submitted && (
@@ -403,26 +369,28 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
                 <button className="primary" disabled={a.busy} onClick={askSubmit}>
                   Turn in
                 </button>
-                <span className="muted small">{saved}</span>
+                <span className="muted small" role="status">{saved}</span>
               </div>
             )}
+            {submitted && canChat && (
+              <button aria-expanded={chat} onClick={() => setChat(!chat)}>
+                {chat ? 'Close the tutor' : released ? 'Go over my answers with the tutor' : 'See my tutor chat'}
+              </button>
+            )}
+            {graded && !released && <p className="muted small">You can go over your answers with the tutor after {fmtDate(data.reviewOpensAt)}, once everyone has handed in.</p>}
             <Err msg={a.error} />
           </>
         )}
-        {data.kind === 'homework' && !data.timeLimitMin && !submitted && !locked && <StepsCard assignmentId={assignmentId} dueAt={data.dueAt} />}
+        {started && data.kind !== 'test' && !data.lockdown && (
+          <p>
+            <a href={`#/assignment/${assignmentId}/print`}>Print this</a>
+          </p>
+        )}
+        {data.kind === 'homework' && !data.timeLimitMin && !submitted && !locked && <StepsCard assignmentId={assignmentId} />}
       </div>
       {showTutor && (
-        <div className="work-side">
-          {released ? (
-            <TutorPanel key="review" assignmentId={assignmentId} review />
-          ) : graded ? (
-            <div className="card">
-              <strong>Answer review</strong>
-              <p className="muted small">Your work is graded. The tutor can walk you through every answer after {fmtDate(data.reviewOpensAt)}, once everyone in the class has handed in.</p>
-            </div>
-          ) : (
-            <TutorPanel key="work" assignmentId={assignmentId} getDraft={() => answersRef.current} closed={submitted} />
-          )}
+        <div className="work-side" ref={submitted ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}>
+          {released ? <TutorPanel key="review" assignmentId={assignmentId} review /> : <TutorPanel key="work" assignmentId={assignmentId} getDraft={() => answersRef.current} closed={submitted} />}
         </div>
       )}
     </div>
@@ -468,8 +436,14 @@ function GradeCard({ grade }: { grade: GradeView | null }) {
           <div className="mid-num">{grade.aiScore === null ? 'No AI used' : `${Math.round(grade.aiScore)} / 100`}</div>
         </div>
       </div>
+      {grade.teacherComment && (
+        <div className="notice">
+          <strong>Your teacher:</strong> {grade.teacherComment}
+        </div>
+      )}
       {grade.aiDetail.length > 0 && (
-        <div className="criteria">
+        <details className="criteria">
+          <summary>How your AI use was marked</summary>
           {grade.aiDetail.map((c) => (
             <div key={c.key} className="criterion">
               <div className="row between">
@@ -482,18 +456,13 @@ function GradeCard({ grade }: { grade: GradeView | null }) {
               <div className="muted small">{c.note}</div>
             </div>
           ))}
-        </div>
+        </details>
       )}
       <LateMark grade={grade} />
       {grade.revision && (
         <p className="muted small">
           Revised {grade.revision.count === 1 ? 'once' : `${grade.revision.count} times`}. Before: {pct(grade.revision.before)}. This version by itself: {pct(grade.revision.own)}.
         </p>
-      )}
-      {grade.teacherComment && (
-        <div className="notice">
-          <strong>Teacher:</strong> {grade.teacherComment}
-        </div>
       )}
     </div>
   );

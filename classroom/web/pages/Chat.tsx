@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AI_MODE_HELP, AI_MODE_LABELS, type AiMode, type ChatAttachment, type ChatMessage, type Scenario } from '../../shared';
+import { AI_MODE_LABELS, type AiMode, type ChatAttachment, type ChatMessage, type Scenario } from '../../shared';
 import { api, useEvents } from '../api';
 import { canListen, canSpeak, speak, useDictation } from './Tools';
 import { Badge, Err, Md } from '../ui';
@@ -10,6 +10,7 @@ const FLAG_LABELS: Record<string, string> = {
   jailbreak: 'Tried to break rules',
   assigned_question: 'Pasted a question',
   evaluation_blocked: 'Marking blocked',
+  unsafe_blocked: 'Unsafe reply blocked',
   off_topic: 'Off topic',
   blocked_topic: 'Blocked topic',
   answer_leak_blocked: 'Answer blocked',
@@ -158,10 +159,10 @@ export function TutorPanel({ assignmentId, getDraft, closed, review, classId, sc
                 </label>
               )}
             </div>
-            <div className="muted small">{AI_MODE_HELP[s.mode]} It won't give answers or check your work until it is graded.</div>
+            <div className="muted small">It helps you think. It won’t give answers or check your work until it’s graded.</div>
           </>
         )}
-        {assignmentId && <div className="notice small">Your teacher can read this chat. {s.remaining} of {s.maxMessages} messages left.</div>}
+        {assignmentId && <div className="muted small">Your teacher can read this chat. {s.remaining} of {s.maxMessages} messages left.</div>}
       </div>
       <ChatLog messages={s.messages} viewer="student" tutorName={scenario ? scenario.character : s.character} />
       {s.paused ? (
@@ -170,11 +171,11 @@ export function TutorPanel({ assignmentId, getDraft, closed, review, classId, sc
         <div className="notice">The tutor is closed because you submitted.</div>
       ) : (
         <form className="tutor-form" onSubmit={send}>
-          <input placeholder={scenario ? (scenario.kind === 'debate' ? 'I think…' : 'Say or ask something') : s.kind === 'review' ? 'Ask about any question, e.g. explain number 1' : 'Ask how or why, not just what…'} value={text} onChange={(e) => (setText(e.target.value), setSpokenIn(false))} disabled={busy || s.remaining === 0} />
+          <input aria-label="Message" placeholder={scenario ? (scenario.kind === 'debate' ? 'I think…' : 'Say or ask something') : s.kind === 'review' ? 'Ask about any question, e.g. explain number 1' : 'Ask how or why, not just what…'} value={text} onChange={(e) => (setText(e.target.value), setSpokenIn(false))} disabled={busy || s.remaining === 0} />
           <button type="button" className={dict.on ? 'mic icon on' : 'mic icon'} onClick={dict.toggle} aria-pressed={dict.on} aria-label={dict.on ? 'Stop listening' : 'Speak your question'} title={canListen() ? 'Speak your question' : 'Speaking needs Chrome or Edge'} disabled={busy || s.remaining === 0}>
             <span className="mic-dot" aria-hidden />
           </button>
-          <button className="primary" disabled={busy || !text.trim() || s.remaining === 0}>
+          <button disabled={busy || !text.trim() || s.remaining === 0}>
             {busy ? '…' : scenario ? 'Send' : 'Ask'}
           </button>
         </form>

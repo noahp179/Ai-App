@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LITERACY } from '../../classroom/literacy';
 import { leadFor, spreadSteps } from '../../classroom/server/studentTools';
-import type { CalendarItem, ClubDetail, FeedbackRequest, OfficeSlot, ProjectGroupView, ProjectSummary, ReminderPrefs, VolunteerEntry, WorkStep } from '../../classroom/shared';
+import type { CalendarItem, ClubDetail, FeedbackRequest, MyWork, OfficeSlot, ProjectGroupView, ProjectSummary, ReminderPrefs, VolunteerEntry, WorkStep } from '../../classroom/shared';
 import { startKit, type Kit } from './classroom-kit';
 
 let k: Kit;
@@ -136,6 +136,8 @@ describe('group projects', () => {
     const task = v.tasks[0]!.id;
     for (const status of ['done', 'todo', 'done']) v = await k.call('PUT', `/project-tasks/${task}`, k.liam, { status });
     expect(v.members.map((m) => [m.name, m.done])).toEqual([['Ava Chen', 0], ['Liam Roy', 1]]);
+    expect(v.tasks[0]).toMatchObject({ status: 'done', ownerId: k.ids.liam, doneBy: 'Liam Roy', doneById: k.ids.liam });
+    expect(v.tasks[0]!.doneAt).toBeTruthy();
     v = await k.call('DELETE', `/project-tasks/${task}`, k.ava);
     expect(v.members.find((m) => m.name === 'Liam Roy')!.done).toBe(1);
     await k.call('POST', `/project-groups/${g.id}/files`, k.ava, { name: 'Notes', url: 'https://docs.google.com/x' });
@@ -147,6 +149,23 @@ describe('group projects', () => {
     await expect(k.call('GET', `/project-groups/${g.id}`, k.parent)).rejects.toThrow();
     expect((await calendar(k.ava)).some((i) => i.title === 'Field guide due')).toBe(true);
     await k.call('GET', `/project-groups/${g.id}`, k.teacher);
+  });
+  it('credits whoever finished a task, counts overdue ones, and puts each person’s tasks with their homework', async () => {
+    await k.call('POST', `/classes/${k.classId}/projects`, k.teacher, { title: 'Field guide', dueAt: '2027-01-10T20:00:00Z', size: 2 });
+    const group = async () => (await k.call<ProjectSummary[]>('GET', `/classes/${k.classId}/projects`, k.ava))[0]!.groups[0]!;
+    const { id } = await group();
+    const add = async (title: string, ownerId: string, dueOn = '') => (await k.call<ProjectGroupView>('POST', `/project-groups/${id}/tasks`, k.ava, { title, ownerId, dueOn })).tasks.find((t) => t.title === title)!.id;
+    const map = await add('Draw the map', k.ids.ava, '2026-12-19');
+    await add('Title page', '', '2026-12-30');
+    expect((await group()).overdue).toBe(1);
+    const mine = async (t: string) => (await k.call<MyWork>('GET', '/me/work', t)).projects;
+    expect(await mine(k.ava)).toMatchObject([{ groupId: id, title: 'Field guide', tasks: [{ title: 'Draw the map', status: 'todo', dueOn: '2026-12-19' }], open: 1 }]);
+    expect((await mine(k.liam)).flatMap((p) => p.tasks)).toEqual([]);
+    // Liam finishes Ava's task: the credit is his, and it is no longer overdue.
+    const v = await k.call<ProjectGroupView>('PUT', `/project-tasks/${map}`, k.liam, { status: 'done' });
+    expect(v.tasks.find((t) => t.id === map)).toMatchObject({ ownerId: k.ids.ava, doneBy: 'Liam Roy' });
+    expect((await group()).overdue).toBe(0);
+    expect((await k.call<ProjectGroupView>('PUT', `/project-tasks/${map}`, k.ava, { status: 'todo' })).tasks.find((t) => t.id === map)!.doneById).toBeNull();
   });
 });
 

@@ -5,11 +5,16 @@ import { generateQuestion, hasGenerator } from './learning';
 /** Days until the next review of a skill, by review step. Each good review moves one step further apart. */
 export const REVIEW_INTERVALS = [1, 3, 7, 14, 30];
 
+/** Making a date formatter is slow, and every page asks for local dates, so each time zone's is kept. */
+const formatters = new Map<string, Intl.DateTimeFormat>();
 /** The calendar date (YYYY-MM-DD) of an instant in a time zone. */
 export function localDate(at: Date | string, tz: string | null | undefined): string {
   const d = typeof at === 'string' ? new Date(at) : at;
+  const zone = tz || 'UTC';
   try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+    let f = formatters.get(zone);
+    if (!f) formatters.set(zone, (f = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' })));
+    return f.format(d);
   } catch {
     return d.toISOString().slice(0, 10);
   }
@@ -28,31 +33,6 @@ export function firstStep(mastery: number): number {
 export function nextStep(step: number, fraction: number): number {
   if (fraction >= 0.67) return Math.min(REVIEW_INTERVALS.length - 1, step + 1);
   return 0;
-}
-
-/** Minutes a student should plan for a piece of work. */
-export function estimateMinutes(kind: string, questionCount: number, timeLimit: number | null): number {
-  if (kind === 'test') return timeLimit ?? Math.max(20, questionCount * 5);
-  return Math.max(10, Math.min(60, questionCount * 5));
-}
-
-export interface PlanItem {
-  key: string;
-  kind: 'overdue' | 'due' | 'test_prep' | 'review' | 'practice' | 'study';
-  title: string;
-  detail: string;
-  className: string;
-  classId: string;
-  link: string;
-  minutes: number;
-  done: boolean;
-  /** Sort weight: lower comes first. */
-  rank: number;
-}
-
-/** Orders the day: catch-up first, then what's due soonest, then reviews, then the rest; done items sink. */
-export function orderPlan(items: PlanItem[]): PlanItem[] {
-  return [...items].sort((a, b) => Number(a.done) - Number(b.done) || a.rank - b.rank || a.title.localeCompare(b.title));
 }
 
 export const FACILITATOR_RULES = [

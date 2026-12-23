@@ -429,17 +429,10 @@ export function StudentToolsCard({ tools, tutorOn }: { tools: StudentTool[]; tut
       throw e;
     }
   };
-  return (
-    <section className="card tools-card">
-      <div className="row between wrap">
-        <strong>Tools</strong>
-        {tab && (
-          <button type="button" className="link" onClick={() => setTab(null)}>
-            Close
-          </button>
-        )}
-      </div>
-      {!tab ? (
+  if (!tab)
+    return (
+      <details className="fold tools-fold">
+        <summary>Tools: {tools.map((t) => TOOL_LABEL[t]!.toLowerCase()).join(', ')}</summary>
         <div className="row wrap">
           {tools.map((t) => (
             <button key={t} type="button" onClick={() => setTab(t)}>
@@ -447,16 +440,22 @@ export function StudentToolsCard({ tools, tutorOn }: { tools: StudentTool[]; tut
             </button>
           ))}
         </div>
-      ) : (
-        <>
+      </details>
+    );
+  return (
+    <section className="card tools-card">
+      <div className="row between wrap">
+        <strong>Tools</strong>
+        <button type="button" className="link" onClick={() => setTab(null)}>
+          Close
+        </button>
+      </div>
           <Tabs active={tab} onChange={(x) => setTab(x as StudentTool)} tabs={tools.map((t) => ({ id: t, label: TOOL_LABEL[t] }))} />
           {tab === 'whiteboard' && <Whiteboard onShare={share} canShare={tutorOn} />}
           {tab === 'graph' && <GraphTool onShare={share} canShare={tutorOn} />}
           {tab === 'equation' && <EquationTool />}
           {tutorOn && tab !== 'equation' && <p className="muted small no-margin">The tutor can look at it and ask about your thinking. It won't mark it or finish it for you, and your teacher can see what you share.</p>}
           <Err msg={err} />
-        </>
-      )}
     </section>
   );
 }
@@ -545,7 +544,7 @@ export function OralCheckCard({ assignmentId }: { assignmentId: string }) {
           </div>
           {c.status === 'open' && (
             <form className="oral-answer" onSubmit={send}>
-              <textarea rows={3} value={text} placeholder="Press Speak and explain out loud, or type here." onChange={(e) => (setText(e.target.value), setSpoken(false))} />
+              <textarea aria-label="Your answer" rows={3} value={text} placeholder="Press Speak and explain out loud, or type here." onChange={(e) => (setText(e.target.value), setSpoken(false))} />
               <div className="row between wrap">
                 <MicButton d={dict} label="Speak my answer" />
                 <button className="primary" disabled={busy || !text.trim()}>

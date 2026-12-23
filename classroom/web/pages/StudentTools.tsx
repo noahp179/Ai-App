@@ -2,8 +2,8 @@
 import { useState } from 'react';
 import { LITERACY } from '../../literacy';
 import type { FeedbackRequest, ReminderGroup, ReminderHow, ReminderPrefs, VolunteerEntry, WorkStep } from '../../shared';
-import { api, fmtDate, useLoad, noStop } from '../api';
-import { Badge, copyText, Err, Loading, Md, Tabs, useAction, sure } from '../ui';
+import { api, useLoad } from '../api';
+import { Badge, Err, Loading, Md, Table, Tabs, copyText, sure, useAction } from '../ui';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const today = () => {
@@ -88,7 +88,7 @@ export function RemindersCard({ parent }: { parent?: boolean }) {
 }
 
 // ---------- break it down ----------
-export function StepsCard({ assignmentId, dueAt }: { assignmentId: string; dueAt: string | null }) {
+export function StepsCard({ assignmentId }: { assignmentId: string }) {
   const { data, setData } = useLoad<WorkStep[]>(`/assignments/${assignmentId}/steps`);
   const [draft, setDraft] = useState<{ title: string; dueOn: string; done?: boolean }[] | null>(null);
   const a = useAction();
@@ -126,16 +126,12 @@ export function StepsCard({ assignmentId, dueAt }: { assignmentId: string; dueAt
     );
   if (!data.length)
     return (
-      <section className="card row between wrap">
-        <div>
-          <strong>Big project?</strong>
-          <div className="muted small">Split it into small steps, each with its own day{dueAt ? `, before ${noStop(fmtDate(dueAt))}` : ''}.</div>
-          <Err msg={a.error} />
-        </div>
-        <button disabled={a.busy} onClick={() => void a.run(async () => setDraft(await api('POST', `/assignments/${assignmentId}/steps/suggest`)))}>
-          {a.busy ? 'Planning…' : 'Break it down'}
+      <p>
+        <button className="link" disabled={a.busy} onClick={() => void a.run(async () => setDraft(await api('POST', `/assignments/${assignmentId}/steps/suggest`)))}>
+          {a.busy ? 'Planning…' : 'Split this into smaller steps'}
         </button>
-      </section>
+        <Err msg={a.error} />
+      </p>
     );
   const done = data.filter((s) => s.done).length;
   return (
@@ -251,7 +247,7 @@ export function FeedbackCard({ classId }: { classId: string }) {
             <span className="muted small">
               {r.answered} answered{r.closed ? ' · closed' : ''}{' '}
               {!r.closed && (
-                <button className="link" onClick={() => void a.run(async () => (await api('PUT', `/feedback/${r.id}`, { closed: true }), reload()))}>
+                <button className="link" onClick={() => sure('Stop collecting answers? Students can’t answer after that.', 'Stop collecting', () => a.run(async () => (await api('PUT', `/feedback/${r.id}`, { closed: true }), reload())))}>
                   Close
                 </button>
               )}
@@ -472,7 +468,7 @@ export function SchoolVolunteerTab({ isAdmin }: { isAdmin: boolean }) {
       </div>
       <p className="muted small">Supervisors confirm through a link the student sends them, with no sign-in. Their email is shown so you can check any entry you are unsure about.</p>
       <Err msg={a.error} />
-      <table className="table">
+      <Table className="table">
         <thead>
           <tr>
             <th>Student</th>
@@ -484,12 +480,17 @@ export function SchoolVolunteerTab({ isAdmin }: { isAdmin: boolean }) {
         <tbody>
           {data.students.map((s) => [
             <tr key={s.id}>
-              <td>{s.name}</td>
               <td>
+                {s.name}
+                <span className="phone-only muted">
+                  {s.confirmed} h confirmed{s.waiting ? `, ${s.waiting} h waiting` : ''}
+                </span>
+              </td>
+              <td className="phone-hide">
                 {s.confirmed} {s.confirmed >= data.goal && <Badge tone="good">Done</Badge>}
               </td>
-              <td>{s.waiting || '–'}</td>
-              <td>
+              <td className="phone-hide">{s.waiting || '–'}</td>
+              <td className="main">
                 {s.entries.length > 0 && (
                   <button className="link" aria-expanded={open === s.id} onClick={() => setOpen(open === s.id ? '' : s.id)}>
                     {open === s.id ? 'Hide' : 'See entries'}
@@ -513,7 +514,7 @@ export function SchoolVolunteerTab({ isAdmin }: { isAdmin: boolean }) {
             ),
           ])}
         </tbody>
-      </table>
+      </Table>
     </section>
   );
 }

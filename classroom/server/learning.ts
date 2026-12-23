@@ -359,7 +359,7 @@ export function summarize(states: SkillState[], firstName: string): string[] {
   if (weak.length) lines.push(`Needs work: ${weak.slice(0, 3).map((s) => plain(s)).join('; ')}.`);
   if (rising.length) lines.push(`Improving: ${rising.slice(0, 3).map(plain).join('; ')}.`);
   const asked = states.filter((s) => s.tutorQuestions > 0 && s.mastery < 70);
-  if (asked.length) lines.push(`Asked the tutor about ${asked.slice(0, 3).map(plain).join('; ')}, which are still below 70%. A quick check-in could help.`);
+  if (asked.length) lines.push(`Asking the tutor for help with: ${asked.slice(0, 3).map(plain).join('; ')}. A quick check-in could help.`);
   if (!weak.length) lines.push(`No weak spots right now.`);
   return lines;
 }

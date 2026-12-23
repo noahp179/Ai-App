@@ -1,9 +1,9 @@
 // Round 16: group projects, office hours, clubs and teams.
 import { useState } from 'react';
-import type { ClubDetail, ClubView, OfficeSlot, ProjectGroupView, ProjectSummary } from '../../shared';
+import type { ClubDetail, ClubView, OfficeSlot, ProjectSummary } from '../../shared';
 import { ago, api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Loading, Md, Tabs, useAction, sure } from '../ui';
-import { AddFile } from './AiLearning';
+import { Badge, Empty, Err, Loading, Tabs, useAction, sure } from '../ui';
+import { Flag } from '../status';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -12,7 +12,6 @@ const inDays = (n: number) => {
   while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1);
   return ymd(d);
 };
-const shortDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const longDay = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
 
@@ -30,7 +29,7 @@ export function ProjectsTab({ classId, staff }: { classId: string; staff: boolea
         <section key={p.id} className="card">
           <div className="row between">
             <h3>{p.title}</h3>
-            <span className="muted small">{p.dueAt ? `due ${fmtDate(p.dueAt)}` : ''}</span>
+            <span className="muted">{p.dueAt ? `Due ${fmtDate(p.dueAt)}` : ''}</span>
           </div>
           <div className="grid cards project-cards">
             {p.groups.map((g) => (
@@ -40,7 +39,8 @@ export function ProjectsTab({ classId, staff }: { classId: string; staff: boolea
                 <span className="meter good">
                   <span style={{ width: `${g.total ? (g.done / g.total) * 100 : 0}%` }} />
                 </span>
-                <span className="small">{g.total ? `${g.done} of ${g.total} tasks done` : 'No tasks yet'}</span>
+                <span>{g.total ? `${g.done} of ${g.total} tasks done` : 'No tasks yet'}</span>
+                {g.overdue > 0 && <Flag>{g.overdue} overdue</Flag>}
               </a>
             ))}
           </div>
@@ -116,189 +116,6 @@ function NewProject({ classId, onDone }: { classId: string; onDone: () => void }
       </div>
       <Err msg={a.error} />
     </section>
-  );
-}
-
-const COLS = [
-  { id: 'todo', label: 'To do' },
-  { id: 'doing', label: 'Doing' },
-  { id: 'done', label: 'Done' },
-] as const;
-
-export function ProjectPage({ groupId, meId, staff }: { groupId: string; meId: string; staff: boolean }) {
-  const { data, error, reload, setData } = useLoad<ProjectGroupView>(`/project-groups/${groupId}`);
-  useEvents((ev) => ev === 'project' && reload());
-  const [task, setTask] = useState('');
-  const [owner, setOwner] = useState(staff ? '' : meId);
-  const [due, setDue] = useState('');
-  const [msg, setMsg] = useState('');
-  const a = useAction();
-  if (!data) return <Loading page error={error} />;
-  const act = (method: string, path: string, body?: unknown) => a.run(async () => setData(await api<ProjectGroupView>(method, path, body)));
-  return (
-    <div className="page wide-page">
-      <a className="small" href={`#/class/${data.classId}/projects`}>
-        ← All group projects
-      </a>
-      <h1>
-        {data.project.title}: {data.name}
-      </h1>
-      <p className="muted">
-        {data.members.map((m) => m.name).join(', ')}
-        {data.project.dueAt ? ` · due ${fmtDate(data.project.dueAt)}` : ''}
-      </p>
-      {data.project.brief && <Md text={data.project.brief} />}
-      <Err msg={a.error} />
-      <div className="board">
-        {COLS.map((c, i) => (
-          <section key={c.id} className="board-col" aria-label={c.label}>
-            <h3>
-              {c.label} <span className="muted">{data.tasks.filter((t) => t.status === c.id).length}</span>
-            </h3>
-            {data.tasks
-              .filter((t) => t.status === c.id)
-              .map((t) => (
-                <div key={t.id} className="board-card">
-                  <strong>{t.title}</strong>
-                  <div className="row between">
-                    <select aria-label={`Who does ${t.title}`} className="auto-width small" value={t.ownerId ?? ''} onChange={(e) => void act('PUT', `/project-tasks/${t.id}`, { ownerId: e.target.value })}>
-                      <option value="">Anyone</option>
-                      {data.members.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                        </option>
-                      ))}
-                    </select>
-                    {t.dueOn && <span className={t.status !== 'done' && t.dueOn < ymd(new Date()) ? 'small bad-text' : 'muted small'}>{shortDay(t.dueOn)}</span>}
-                  </div>
-                  <div className="row tight board-move">
-                    {i > 0 && (
-                      <button className="small" aria-label={`Move ${t.title} to ${COLS[i - 1]!.label}`} onClick={() => void act('PUT', `/project-tasks/${t.id}`, { status: COLS[i - 1]!.id })}>
-                        ← {COLS[i - 1]!.label}
-                      </button>
-                    )}
-                    {i < 2 && (
-                      <button className="small" aria-label={`Move ${t.title} to ${COLS[i + 1]!.label}`} onClick={() => void act('PUT', `/project-tasks/${t.id}`, { status: COLS[i + 1]!.id })}>
-                        {COLS[i + 1]!.label} →
-                      </button>
-                    )}
-                    <button className="link small" aria-label={`Remove ${t.title}`} onClick={() => sure('Remove this task from the project?', 'Remove task', () => act('DELETE', `/project-tasks/${t.id}`))}>
-                      Remove
-                    </button>
-                  </div>
-                </div>
-              ))}
-          </section>
-        ))}
-      </div>
-      <form
-        className="card task-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void act('POST', `/project-groups/${groupId}/tasks`, { title: task, ownerId: owner, dueOn: due }).then(() => setTask(''));
-        }}
-      >
-        <input aria-label="New task" placeholder="Add a task" value={task} onChange={(e) => setTask(e.target.value)} />
-        <select aria-label="Who does it" value={owner} onChange={(e) => setOwner(e.target.value)}>
-          <option value="">Anyone</option>
-          {data.members.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-        </select>
-        <input aria-label="Task due" type="date" value={due} onChange={(e) => setDue(e.target.value)} />
-        <button className="primary" disabled={a.busy || !task.trim()}>
-          Add
-        </button>
-      </form>
-      <div className="even-grid">
-        <section className="card">
-          <h3>Group chat</h3>
-          <p className="muted small">Your teacher can read this chat.</p>
-          <div className="chat-log project-chat">
-            {data.messages.length === 0 && <p className="muted">No messages yet.</p>}
-            {data.messages.map((m) => (
-              <div key={m.id} className={`msg ${m.authorId === meId ? 'student' : 'peer'}`}>
-                <div className="muted small">
-                  {m.author} · {ago(m.at)}
-                </div>
-                {m.body}
-              </div>
-            ))}
-          </div>
-          <form
-            className="row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void act('POST', `/project-groups/${groupId}/messages`, { body: msg }).then(() => setMsg(''));
-            }}
-          >
-            <input aria-label="Message" value={msg} onChange={(e) => setMsg(e.target.value)} />
-            <button className="primary" disabled={a.busy || !msg.trim()}>
-              Send
-            </button>
-          </form>
-        </section>
-        <section className="card">
-          <h3>Shared files</h3>
-          <ul className="tight-list">
-            {data.files.map((f) => (
-              <li key={f.id}>
-                <a href={f.url} target="_blank" rel="noreferrer" download={f.url.startsWith('data:') ? f.name : undefined}>
-                  {f.name}
-                </a>{' '}
-                <span className="muted small">
-                  {f.addedBy}, {ago(f.at)}
-                </span>{' '}
-                <button className="link small" aria-label={`Remove ${f.name}`} onClick={() => sure('Remove this file from the project?', 'Remove file', () => act('DELETE', `/project-files/${f.id}`))}>
-                  Remove
-                </button>
-              </li>
-            ))}
-          </ul>
-          <AddFile maxMb={10} busy={a.busy} anyLink onFile={(name, url) => void act('POST', `/project-groups/${groupId}/files`, { name, url })} onLink={(url, name) => void act('POST', `/project-groups/${groupId}/files`, { name: name || url.replace(/^https?:\/\//, '').slice(0, 60), url })} onError={a.setError} />
-        </section>
-      </div>
-      <section className="card">
-        <h3>Who did what</h3>
-        <p className="muted small">Kept automatically. Nobody can edit it, and your teacher sees the same record.</p>
-        <table className="table stack">
-          <thead>
-            <tr>
-              <th>Student</th>
-              <th>Tasks finished</th>
-              <th>Files added</th>
-              <th>Messages</th>
-              <th>Last active</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.members.map((m) => (
-              <tr key={m.id}>
-                <td>
-                  <strong>{m.name}</strong>
-                </td>
-                <td data-label="Tasks finished">{m.done}</td>
-                <td data-label="Files added">{m.files}</td>
-                <td data-label="Messages">{m.messages}</td>
-                <td data-label="Last active">{m.lastAt ? ago(m.lastAt) : <Badge tone="warn">Not yet</Badge>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <details>
-          <summary>Everything, newest first</summary>
-          <ul className="tight-list">
-            {data.log.map((l, i) => (
-              <li key={i}>
-                {l.who} {l.text} <span className="muted small">{ago(l.at)}</span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      </section>
-    </div>
   );
 }
 
@@ -560,7 +377,7 @@ export function ClubPage({ id, staff }: { id: string; staff: boolean }) {
             {asked.map((m) => (
               <li key={m.id}>
                 <span className="grow">{m.name}</span>
-                <button className="primary small" onClick={() => void act('PUT', `/members/${m.id}`, { accept: true })}>
+                <button className="small" onClick={() => void act('PUT', `/members/${m.id}`, { accept: true })}>
                   Accept
                 </button>
                 <button className="small" onClick={() => void act('PUT', `/members/${m.id}`, { accept: false })}>

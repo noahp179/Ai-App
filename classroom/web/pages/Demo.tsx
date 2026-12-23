@@ -7,13 +7,14 @@ import type { Me } from '../../shared';
 import { api, setToken, useLoad, useRoute } from '../api';
 import { Err, Field, sure, useAction } from '../ui';
 
-type Who = 'teacher' | 'student' | 'parent';
+type Who = 'teacher' | 'student' | 'parent' | 'admin';
 export const DEMO_PEOPLE: { who: Who; label: string; email: string }[] = [
   { who: 'teacher', label: 'Teacher', email: 'teacher@demo.teachaid' },
   { who: 'student', label: 'Student', email: 'ava@demo.teachaid' },
   { who: 'parent', label: 'Parent', email: 'parent@demo.teachaid' },
+  { who: 'admin', label: 'Administrator', email: 'admin@demo.teachaid' },
 ];
-const whoOf = (me: Me): Who => (me.role === 'student' || me.role === 'parent' ? me.role : 'teacher');
+const whoOf = (me: Me): Who => me.role;
 
 export const demoSignIn = (email: string) => api<{ token: string; me: Me }>('POST', '/login', { email, password: 'teachaid-demo' });
 /** Everything on the page belongs to the person you were, so it starts again as the new one. */
@@ -79,6 +80,12 @@ function thingsToTry(who: Who, g: { assignment?: string | null; flagged?: string
       { id: 'p1', title: 'Check on your child', how: 'See how they’re doing and what’s due.', href: g.child ? `#/parent/${g.child}` : '#/' },
       { id: 'p2', title: 'Read this week’s summary', how: 'One page on the week. You can switch it to another language.', href: g.child ? `#/parent/${g.child}/digest` : '#/' },
       { id: 'p3', title: 'Sign a form', how: 'Sign a permission form without any paper.', href: '#/forms' },
+    ];
+  if (who === 'admin')
+    return [
+      { id: 'a1', title: 'Find any student', how: 'Search the whole school. Teachers can only see students in their own classes.', href: '#/school/people' },
+      { id: 'a2', title: 'See how the school is doing', how: 'Every class and teacher on one page.', href: '#/school/overview' },
+      { id: 'a3', title: 'Set the AI rules', how: 'Choose what the AI tutor may do. Every class starts from these.', href: '#/school/ai-policy' },
     ];
   return [
     { id: 't1', title: 'Catch a student cheating', how: 'Read a chat where a student asked the AI for the answer, and see what it said back.', href: g.flagged ? `#/${g.flagged}` : '#/' },
@@ -244,7 +251,6 @@ export function DemoStrip({ me }: { me: Me }) {
       <div className="demo-strip" role="region" aria-label="Demo">
         <label>
           <span className="demo-wide">Demo school. You are the</span>
-          <span className="demo-narrow">You are</span>
           <select aria-label="Who you are in the demo" value={who} disabled={a.busy} onChange={(e) => void change(e.target.value)}>
             {DEMO_PEOPLE.map((p) => (
               <option key={p.who} value={p.who}>
@@ -276,6 +282,7 @@ export function DemoWelcome({ onAuthed, onSignIn }: { onAuthed: (token: string, 
     teacher: 'Set work, watch the AI chats, see marks',
     student: 'Do homework with an AI tutor that won’t cheat for you',
     parent: 'See how your child is doing',
+    admin: 'Find anyone and see the whole school',
   };
   return (
     <div className="card auth-card demo-door">
@@ -293,7 +300,7 @@ export function DemoWelcome({ onAuthed, onSignIn }: { onAuthed: (token: string, 
               })
             }
           >
-            <strong>I’m a {p.label.toLowerCase()}</strong>
+            <strong>I’m {p.who === 'admin' ? 'an' : 'a'} {p.label.toLowerCase()}</strong>
             <span className="muted">{WHAT[p.who]}</span>
           </button>
         ))}

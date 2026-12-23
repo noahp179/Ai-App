@@ -2,7 +2,7 @@ import { ReportedAbsences } from './Family';
 import { useEffect, useState } from 'react';
 import type { CurriculumView, TodayPeriod } from '../../shared';
 import { api, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Loading, Md, useAction, sure } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, Table, sure, useAction } from '../ui';
 import { AddFile } from './AiLearning';
 import { SkillTags } from './Learning';
 
@@ -25,12 +25,12 @@ export function TodayCard({ staff }: { staff: boolean }) {
   const { data } = useLoad<{ date: string; periods: TodayPeriod[] }>('/me/today');
   const [open, setOpen] = useState<string | null>(null);
   if (!data) return null;
+  const clock = new Date().toTimeString().slice(0, 5);
+  // Only the class happening now, or the next one, gets the filled button.
+  const next = data.periods.find((p) => !p.attendanceTaken && p.ends > clock);
   return (
     <div className="card today-card">
-      <div className="row between">
-        <h3 className="no-margin">Today · {fmtLong(data.date)}</h3>
-        {staff && <span className="muted small">{data.periods.length ? `${data.periods.length} periods` : ''}</span>}
-      </div>
+      <h3>Today · {fmtLong(data.date)}</h3>
       {data.periods.length === 0 ? (
         <p className="muted small">No classes on the timetable today.</p>
       ) : (
@@ -56,7 +56,7 @@ export function TodayCard({ staff }: { staff: boolean }) {
                       {p.attendanceTaken ? (
                         <Badge tone={p.absent.length ? 'warn' : 'good'}>{p.absent.length ? `${p.absent.length} absent` : 'All here'}</Badge>
                       ) : (
-                        <button className="small primary" onClick={() => go(`class/${p.classId}/attendance`)}>
+                        <button className={p === next ? 'small primary' : 'small'} onClick={() => go(`class/${p.classId}/attendance`)}>
                           Take attendance
                         </button>
                       )}
@@ -231,7 +231,7 @@ export function LessonsTab({ classId }: { classId: string }) {
   return (
     <div>
       <div className="row between wrap toolbar">
-        <div className="row">
+        <div className="row two-weeks">
           <button onClick={() => setFrom(addDays(data.from, -14))}>← Earlier</button>
           <span className="muted small">
             {fmtShort(data.from)} to {fmtShort(data.to)}
@@ -335,16 +335,16 @@ function PeriodsEditor({ classId, onSaved }: { classId: string; onSaved: () => v
       <p className="muted small">When this class meets. These fill in the timetable, the Today view and the lesson planner.</p>
       {rows.map((r, i) => (
         <div key={i} className="row period-row">
-          <select value={r.weekday} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, weekday: Number(e.target.value) } : x)))}>
+          <select aria-label="Day" value={r.weekday} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, weekday: Number(e.target.value) } : x)))}>
             {[1, 2, 3, 4, 5, 6, 7].map((d) => (
               <option key={d} value={d}>
                 {DAY[d]}
               </option>
             ))}
           </select>
-          <input type="time" value={r.starts} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, starts: e.target.value } : x)))} />
-          <input type="time" value={r.ends} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, ends: e.target.value } : x)))} />
-          <input placeholder="Room" value={r.room} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, room: e.target.value } : x)))} />
+          <input aria-label="Starts" type="time" value={r.starts} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, starts: e.target.value } : x)))} />
+          <input aria-label="Ends" type="time" value={r.ends} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, ends: e.target.value } : x)))} />
+          <input aria-label="Room" placeholder="Room" value={r.room} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, room: e.target.value } : x)))} />
           <button className="link danger" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
             Remove
           </button>
@@ -393,7 +393,7 @@ export function TeachersCard({ classId, canManage }: { classId: string; canManag
             <option value="co">Co-teacher</option>
             <option value="sub">Substitute for one day</option>
           </select>
-          {f.role === 'sub' && <input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />}
+          {f.role === 'sub' && <input aria-label="Day they are covering" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />}
           <button className="primary" disabled={!f.email.trim() || a.busy} onClick={() => a.run(async () => (await api('POST', `/classes/${classId}/teachers`, f), setF({ ...f, email: '' }), reload()))}>
             Add
           </button>
@@ -454,11 +454,11 @@ export function SchoolAttendanceTab() {
       <div className="row toolbar">
         <input type="date" aria-label="Attendance day" value={data.date} onChange={(e) => setDate(e.target.value)} />
         <span className="muted small">
-          {fmtLong(data.date)} · {absent} absences · {data.classes.filter((k) => !k.taken).length} classes not taken yet
+          {fmtLong(data.date)} · {absent} absence{absent === 1 ? '' : 's'} · {data.classes.filter((k) => !k.taken).length} classes not taken yet
         </span>
       </div>
       <ReportedAbsences date={data.date} />
-      <table className="compact">
+      <Table className="compact">
         <thead>
           <tr>
             <th>Class</th>
@@ -474,14 +474,14 @@ export function SchoolAttendanceTab() {
               <td>
                 <strong>{k.name}</strong>
               </td>
-              <td>{k.teacherName}</td>
-              <td>{k.taken ? <Badge tone="good">Yes</Badge> : <Badge tone="warn">Not yet</Badge>}</td>
+              <td className="nowrap">{k.teacherName}</td>
+              <td className="main">{k.taken ? <Badge tone="good">Yes</Badge> : <Badge tone="warn">Not yet</Badge>}</td>
               <td>{k.absent.length ? k.absent.map((s) => s.name).join(', ') : <span className="muted">None</span>}</td>
               <td>{k.late.length ? k.late.join(', ') : <span className="muted">None</span>}</td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </div>
   );
 }

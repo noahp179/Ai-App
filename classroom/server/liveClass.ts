@@ -403,7 +403,7 @@ export function registerLiveClass(ctx: AppCtx) {
   // A request nobody answered is dropped after an hour, and a pass nobody closed stops blocking the next day.
   const openPass = (sid: string) =>
     db.get<Pass>("SELECT * FROM hall_passes WHERE student_id = ? AND ((status = 'requested' AND requested_at > ?) OR (status = 'out' AND out_at > ?)) ORDER BY requested_at DESC LIMIT 1", [sid, new Date(ms() - 3600_000).toISOString(), new Date(ms() - 8 * 3600_000).toISOString()]) ?? null;
-  const admins = (schoolId: string) => db.all<{ id: string }>("SELECT id FROM users WHERE school_id = ? AND role = 'admin'", [schoolId]).map((r) => r.id);
+  const admins = (schoolId: string) => db.all<{ id: string }>("SELECT id FROM users WHERE school_id = ? AND role = 'admin' AND password_hash != ''", [schoolId]).map((r) => r.id);
   const passChanged = (p: Pass) => {
     for (const id of new Set([p.student_id, ...staffOf(p.class_id), ...admins(p.school_id)])) ctx.publish(id, 'pass', { passId: p.id });
   };

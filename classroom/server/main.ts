@@ -6,6 +6,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { createClassroomServer } from './app';
+import { code } from './core';
 import { DemoStore } from './demoStore';
 import { FreeAi, freeModels } from './freeAi';
 import { createPublicDemo } from './publicDemo';
@@ -44,8 +45,18 @@ function publicDemo() {
   for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => void demo.close().then(() => process.exit(0)));
 }
 
+/** Anyone who finds a real site must not be able to open a school on it, so there is always a code. */
+function schoolCode(): string | undefined {
+  if (process.argv.includes('--seed-demo')) return undefined;
+  const given = env.TEACHAID_SCHOOL_CODE?.trim();
+  if (given) return given;
+  const made = code(10);
+  log(`To create a school, use this invite code: ${made}. It changes at every restart. Set TEACHAID_SCHOOL_CODE to choose your own.`);
+  return made;
+}
+
 function oneSchool() {
-  const { server, db, close, tickSchedule, backfillPractice } = createClassroomServer({ dbPath, staticDir, sso, log });
+  const { server, db, close, tickSchedule, backfillPractice } = createClassroomServer({ dbPath, staticDir, sso, log, schoolCode: schoolCode() });
   async function start() {
     if (process.argv.includes('--seed-demo')) {
       const r = await seedDemo(db);
