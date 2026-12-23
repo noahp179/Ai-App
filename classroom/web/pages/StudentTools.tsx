@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { LITERACY } from '../../literacy';
 import type { FeedbackRequest, ReminderGroup, ReminderHow, ReminderPrefs, VolunteerEntry, WorkStep } from '../../shared';
 import { api, useLoad } from '../api';
-import { Badge, copyText, Err, Loading, Md, Tabs, useAction, sure } from '../ui';
+import { Badge, Err, Loading, Md, Table, Tabs, copyText, sure, useAction } from '../ui';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const today = () => {
@@ -468,7 +468,7 @@ export function SchoolVolunteerTab({ isAdmin }: { isAdmin: boolean }) {
       </div>
       <p className="muted small">Supervisors confirm through a link the student sends them, with no sign-in. Their email is shown so you can check any entry you are unsure about.</p>
       <Err msg={a.error} />
-      <table className="table">
+      <Table className="table">
         <thead>
           <tr>
             <th>Student</th>
@@ -480,12 +480,17 @@ export function SchoolVolunteerTab({ isAdmin }: { isAdmin: boolean }) {
         <tbody>
           {data.students.map((s) => [
             <tr key={s.id}>
-              <td>{s.name}</td>
               <td>
+                {s.name}
+                <span className="phone-only muted">
+                  {s.confirmed} h confirmed{s.waiting ? `, ${s.waiting} h waiting` : ''}
+                </span>
+              </td>
+              <td className="phone-hide">
                 {s.confirmed} {s.confirmed >= data.goal && <Badge tone="good">Done</Badge>}
               </td>
-              <td>{s.waiting || '–'}</td>
-              <td>
+              <td className="phone-hide">{s.waiting || '–'}</td>
+              <td className="main">
                 {s.entries.length > 0 && (
                   <button className="link" aria-expanded={open === s.id} onClick={() => setOpen(open === s.id ? '' : s.id)}>
                     {open === s.id ? 'Hide' : 'See entries'}
@@ -509,7 +514,7 @@ export function SchoolVolunteerTab({ isAdmin }: { isAdmin: boolean }) {
             ),
           ])}
         </tbody>
-      </table>
+      </Table>
     </section>
   );
 }

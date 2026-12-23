@@ -6,38 +6,20 @@ import { useEffect, useRef, useState } from 'react';
 import { AI_MODE_LABELS, thinkingKey, type GradeView, type StudentAssignment, type WorkPhoto } from '../../shared';
 import { api, type ApiError, fmtDate, go, useEvents, useLoad } from '../api';
 import { forget, keep, kept } from '../keep';
-import { Badge, Empty, Err, Loading, Md, Tabs, pct, sure, tone, useAction } from '../ui';
+import { Err, Loading, Md, Tabs, pct, sure, useAction } from '../ui';
 import { TutorPanel } from './Chat';
 import { StudentMap } from './Learning';
 import { Stream } from './Stream';
 import { insertAt, MathKeys, PhotoWork } from './StudyTools';
 import { EssayCoach } from './Tutoring';
 import { MathPreview, OralCheckCard, StudentToolsCard } from './Tools';
+import { ClassHomework } from './Homework';
 import { GroupsTab } from './Study';
 import { FeedbackAsk, StepsCard } from './StudentTools';
 import { ProjectsTab } from './Together';
 
-interface WorkItem {
-  id: string;
-  title: string;
-  kind: string;
-  dueAt: string | null;
-  aiMode: keyof typeof AI_MODE_LABELS;
-  state: 'not_started' | 'started' | 'submitted' | 'excused';
-  /** Extra questions made from what this student missed. Nobody assigned them. */
-  practice: boolean;
-  finalPercent: number | null;
-}
-
 export function StudentClassPage({ classId, tab }: { classId: string; tab: string }) {
   const k = useLoad<{ name: string; subject: string; teacherName: string }>(`/classes/${classId}`);
-  const work = useLoad<WorkItem[]>(`/classes/${classId}/assignments`);
-  useEvents((ev) => (ev === 'assigned' || ev === 'graded' || ev === 'reopened') && work.reload());
-  // Soonest due first, with undated work after it. Finished work keeps the server's order, newest first.
-  const when = (w: WorkItem) => (w.dueAt ? Date.parse(w.dueAt) : Infinity);
-  const todo = (work.data ?? []).filter((w) => !w.practice && w.state !== 'submitted' && w.state !== 'excused').sort((x, y) => (when(x) === when(y) ? 0 : when(x) - when(y)));
-  const extra = (work.data ?? []).filter((w) => w.practice && w.state !== 'submitted');
-  const done = (work.data ?? []).filter((w) => w.state === 'submitted' || w.state === 'excused');
   return (
     <div className="page">
       <div className="page-head">
@@ -71,62 +53,12 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
       ) : tab === 'groups' ? (
         <GroupsTab classId={classId} staff={false} />
       ) : (
-        <div>
-          {!work.data && <Loading error={work.error} />}
-          {work.data && work.data.length === 0 && <Empty>No work assigned yet. New work shows up here and in your notifications.</Empty>}
-          {todo.length > 0 && <h2 className="section-title">To do</h2>}
-          {todo.map((w) => (
-            <WorkRow key={w.id} w={w} />
-          ))}
-          {work.data && work.data.length > 0 && todo.length === 0 && <Empty>You’re all caught up in this class.</Empty>}
+        <ClassHomework classId={classId}>
           <FeedbackAsk classId={classId} />
           <ChallengesCard classId={classId} staff={false} />
-          {extra.length > 0 && (
-            <details className="card more">
-              <summary>Extra practice, if you want it ({extra.length})</summary>
-              <p className="muted small">New questions on things you missed. It doesn’t count toward your grade.</p>
-              {extra.map((w) => (
-                <WorkRow key={w.id} w={w} />
-              ))}
-            </details>
-          )}
-          {done.length > 0 && <h2 className="section-title">Turned in</h2>}
-          {done.map((w) => (
-            <WorkRow key={w.id} w={w} />
-          ))}
-        </div>
+        </ClassHomework>
       )}
     </div>
-  );
-}
-
-function WorkRow({ w }: { w: WorkItem }) {
-  const late = !!w.dueAt && Date.parse(w.dueAt) < Date.now();
-  return (
-    <a className="card work-item" href={`#/assignment/${w.id}`}>
-      <div>
-        <strong>{w.title}</strong>
-        <div className="muted small">
-          <span className="cap">{w.kind}</span>
-          {w.dueAt ? ` · ${late ? 'Was due' : 'Due'} ${fmtDate(w.dueAt)}` : ''} · AI tutor: {AI_MODE_LABELS[w.aiMode]}
-        </div>
-      </div>
-      {w.state === 'excused' ? (
-        <Badge>Excused</Badge>
-      ) : w.state === 'submitted' ? (
-        w.finalPercent !== null ? (
-          <Badge tone={tone(w.finalPercent)}>{pct(w.finalPercent)}</Badge>
-        ) : (
-          <Badge tone="info">Turned in</Badge>
-        )
-      ) : late ? (
-        <Badge tone="bad">{w.state === 'started' ? 'Late, not finished' : 'Missing'}</Badge>
-      ) : w.state === 'started' ? (
-        <Badge tone="warn">In progress</Badge>
-      ) : (
-        <Badge>Not started</Badge>
-      )}
-    </a>
   );
 }
 

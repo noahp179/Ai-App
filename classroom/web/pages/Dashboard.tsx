@@ -88,7 +88,7 @@ export function TeacherDashboard({ title, myName }: { title: ReactNode; myName: 
   for (const r of data.toReview) piles.set(r.assignmentId, [...(piles.get(r.assignmentId) ?? []), r]);
   const worried = data.flagged.filter((f) => f.kinds.includes('safety'));
   const chats = data.flagged.filter((f) => !f.kinds.includes('safety'));
-  const words = (s: Dash['atRisk'][number]) => [s.average !== null && s.average < 60 && `${pct(s.average)} average`, s.missing > 0 && `${s.missing} missing`].filter(Boolean).join(', ');
+  const words = (s: Dash['atRisk'][number]) => [s.average !== null && s.average < 60 && `${pct(s.average)} average`, s.missing > 0 && `${s.missing} overdue`].filter(Boolean).join(', ');
 
   return (
     <>

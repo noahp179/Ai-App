@@ -118,7 +118,7 @@ export function SelfStudyPage({ classId }: { classId?: string }) {
         tabs={[{ id: 'general', label: 'General' }, ...(classes.data ?? []).map((x) => ({ id: x.classId, label: x.className }))]}
       />
       <div className="study-layout">
-        <div className="narrow">
+        <div>
           <TutorPanel key={classId ?? 'general'} assignmentId={null} classId={classId ?? null} />
         </div>
         {k && (
@@ -204,7 +204,7 @@ export function GroupsTab({ classId, staff }: { classId: string; staff: boolean 
         </section>
       )}
       {data.groups.length === 0 && !creating && <Empty>{staff ? 'No study groups yet.' : 'You are not in a study group yet.'}</Empty>}
-      <div className="group-grid">
+      <div className="grid cards">
         {data.groups.map((g) => (
           <a key={g.id} className="card group-card" href={`#/group/${g.id}`}>
             <div className="row between">

@@ -165,12 +165,51 @@ function WorkList({ data, link, empty }: { data: MyWork; link: boolean; empty: R
   );
 }
 
+interface ClassWork {
+  id: string;
+  title: string;
+  kind: string;
+  dueAt: string | null;
+  state: 'not_started' | 'started' | 'submitted' | 'excused';
+  /** Extra questions made from what this student missed. Nobody assigned them. */
+  practice: boolean;
+}
+
+/** The same list for one class, with the practice and excused work that the full list leaves out. */
+export function ClassHomework({ classId, children }: { classId: string; children: ReactNode }) {
+  const { data, error } = useMyWork();
+  const work = useLoad<ClassWork[]>(`/classes/${classId}/assignments`);
+  if (!data) return <Loading error={error} />;
+  const extra = (work.data ?? [])
+    .filter((w) => w.practice && w.state !== 'submitted')
+    .map((w): MyWorkItem => ({ ...w, classId, className: 'Practice', state: 'todo', started: w.state === 'started', percent: null, comment: '', gradedAt: null }));
+  const excused = (work.data ?? []).filter((w) => w.state === 'excused');
+  return (
+    <>
+      <WorkList data={{ ...data, items: data.items.filter((i) => i.classId === classId), projects: [] }} link empty="You’re all caught up in this class." />
+      {excused.length > 0 && <p className="muted">You don’t have to do {excused.map((w) => w.title).join(', ')}. Your teacher excused you.</p>}
+      {children}
+      {extra.length > 0 && (
+        <details className="card more">
+          <summary>Extra practice, if you want it ({extra.length})</summary>
+          <p className="muted small">New questions on things you missed. It doesn’t count toward your grade.</p>
+          <ul className="lines">
+            {extra.map((i) => (
+              <WorkLine key={i.id} i={i} link />
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
 /** Everything a student's teachers have assigned, from every class, in one list. */
 export function HomeworkPage() {
   const { data, error } = useMyWork();
   if (!data) return <Loading page error={error} />;
   return (
-    <div className="page roomy">
+    <div className="page">
       <h1>Homework</h1>
       <WorkList data={data} link empty="You’re all caught up. Nothing is due right now." />
     </div>
@@ -185,7 +224,7 @@ export function HomeworkCard() {
   const next = [...s.today, ...s.week, ...s.later];
   const tasks = data.projects.filter((p) => p.tasks.length > 0);
   return (
-    <section className="card home-homework roomy">
+    <section className="card home-homework">
       <div className="row between">
         <h2 className="no-margin">Due next</h2>
         <a className="tap" href="#/homework">
@@ -223,7 +262,7 @@ export function ParentHomeworkPage({ kids, error, childId }: { kids: ChildSummar
   const first = (name: string) => name.split(' ')[0]!;
   const label = (k: ChildSummary) => (kids.filter((x) => first(x.name) === first(k.name)).length > 1 ? k.name : first(k.name));
   return (
-    <div className="page roomy">
+    <div className="page">
       <h1>Homework</h1>
       {!kid && <Empty>No children linked yet. Add your child from your home page.</Empty>}
       {kids.length > 1 && <Tabs tabs={kids.map((k) => ({ id: k.id, label: label(k) }))} active={kid!.id} onChange={(id) => go(`homework/${id}`)} />}

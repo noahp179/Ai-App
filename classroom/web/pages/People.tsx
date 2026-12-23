@@ -43,6 +43,7 @@ export function PeopleTab({ find }: { find?: string }) {
   });
   const [asked, setAsked] = useState(q);
   const [open, setOpen] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => setAsked(q), 250);
     return () => clearTimeout(t);
@@ -53,7 +54,7 @@ export function PeopleTab({ find }: { find?: string }) {
       <div className="row wrap people-bar">
         <div className="seg" role="group" aria-label="Who to show">
           {KINDS.map((k) => (
-            <button key={k.id} className={kind === k.id ? 'active' : ''} aria-pressed={kind === k.id} onClick={() => (setKind(k.id), setOpen(null))}>
+            <button key={k.id} className={kind === k.id ? 'active' : ''} aria-pressed={kind === k.id} onClick={() => (setKind(k.id), setOpen(null), setAll(false))}>
               {k.label}
             </button>
           ))}
@@ -69,13 +70,15 @@ export function PeopleTab({ find }: { find?: string }) {
           <p className="muted small" role="status">
             {data.total > data.people.length ? `Showing ${data.people.length} of ${data.total}. Search to find someone.` : `${data.total} ${data.total === 1 ? 'person' : 'people'}`}
           </p>
-          <ul className="plain people-list">
-            {data.people.map((p) => (
-              <li key={p.id} className="card">
-                <div className="row between">
+          <ul className="lines people-list">
+            {data.people.slice(0, all ? undefined : 20).map((p) => (
+              <li key={p.id}>
+                <div className="person-line">
                   <div>
                     <strong>{p.name}</strong> {p.role === 'admin' && <Badge tone="info">School admin</Badge>} {p.removed && <Badge>Access removed</Badge>}
                     <div className="muted small">{p.email}</div>
+                  </div>
+                  <div>
                     {p.links.length > 0 && (
                       <div className="small people-links">
                         {p.links.map((l, i) => (l.href ? <a key={l.href} href={`#/${l.href}`}>{l.text}</a> : <span key={i}>{l.text}</span>))}
@@ -94,6 +97,11 @@ export function PeopleTab({ find }: { find?: string }) {
               </li>
             ))}
           </ul>
+          {!all && data.people.length > 20 && (
+            <button className="link" onClick={() => setAll(true)}>
+              Show {data.people.length - 20} more
+            </button>
+          )}
         </>
       )}
     </div>

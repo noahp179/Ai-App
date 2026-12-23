@@ -21,7 +21,7 @@ export function ProjectsTab({ classId, staff }: { classId: string; staff: boolea
   useEvents((ev) => ev === 'project' && reload());
   const a = useAction();
   return (
-    <div className="roomy">
+    <div>
       {staff && <NewProject classId={classId} onDone={reload} />}
       <Err msg={error ?? a.error} />
       {data?.length === 0 && <Empty>{staff ? 'No group projects yet.' : 'No group projects yet. When your teacher starts one, your group’s space shows up here.'}</Empty>}

@@ -2,7 +2,7 @@ import { ReportedAbsences } from './Family';
 import { useEffect, useState } from 'react';
 import type { CurriculumView, TodayPeriod } from '../../shared';
 import { api, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Loading, Md, useAction, sure } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, Table, sure, useAction } from '../ui';
 import { AddFile } from './AiLearning';
 import { SkillTags } from './Learning';
 
@@ -231,7 +231,7 @@ export function LessonsTab({ classId }: { classId: string }) {
   return (
     <div>
       <div className="row between wrap toolbar">
-        <div className="row">
+        <div className="row two-weeks">
           <button onClick={() => setFrom(addDays(data.from, -14))}>← Earlier</button>
           <span className="muted small">
             {fmtShort(data.from)} to {fmtShort(data.to)}
@@ -458,7 +458,7 @@ export function SchoolAttendanceTab() {
         </span>
       </div>
       <ReportedAbsences date={data.date} />
-      <table className="compact">
+      <Table className="compact">
         <thead>
           <tr>
             <th>Class</th>
@@ -474,14 +474,14 @@ export function SchoolAttendanceTab() {
               <td>
                 <strong>{k.name}</strong>
               </td>
-              <td>{k.teacherName}</td>
-              <td>{k.taken ? <Badge tone="good">Yes</Badge> : <Badge tone="warn">Not yet</Badge>}</td>
+              <td className="nowrap">{k.teacherName}</td>
+              <td className="main">{k.taken ? <Badge tone="good">Yes</Badge> : <Badge tone="warn">Not yet</Badge>}</td>
               <td>{k.absent.length ? k.absent.map((s) => s.name).join(', ') : <span className="muted">None</span>}</td>
               <td>{k.late.length ? k.late.join(', ') : <span className="muted">None</span>}</td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </div>
   );
 }

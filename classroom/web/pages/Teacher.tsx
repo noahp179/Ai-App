@@ -10,7 +10,7 @@ import { GroupsTab } from './Study';
 import { useState } from 'react';
 import { AI_MODE_LABELS, type Assignment, type ChatMessage, type LiveSession } from '../../shared';
 import { ago, api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Loading, Tabs, pct, tone, useAction, sure, GroupedTabs, type TabGroup } from '../ui';
+import { Badge, Empty, Err, GroupedTabs, Loading, type TabGroup, RowMore, Table, Tabs, pct, sure, tone, useAction, usePhone } from '../ui';
 import { ChatLog } from './Chat';
 import { Stream } from './Stream';
 import { ClassSkillsTab } from './Learning';
@@ -169,15 +169,15 @@ function AssignmentsTab({ classId }: { classId: string }) {
   return (
     <div className="table-wrap">
       <Err msg={a.error} />
-      <table>
+      <Table>
         <thead>
           <tr>
             <th>Title</th>
             <th className="phone-hide">Type</th>
             <th className="phone-hide">AI</th>
-            <th>Due</th>
+            <th className="phone-hide">Due</th>
             <th>Status</th>
-            <th>Turned in</th>
+            <th className="phone-hide">Submitted</th>
             <th />
           </tr>
         </thead>
@@ -186,28 +186,32 @@ function AssignmentsTab({ classId }: { classId: string }) {
             <tr key={x.id}>
               <td>
                 <a href={`#/assignment/${x.id}`}>{x.title}</a>
+                <span className="phone-only muted">{[x.dueAt && `Due ${fmtDate(x.dueAt)}`, x.status === 'published' && `${x.submitted} of ${x.assigned} submitted`, x.targetGroup && (x.targetGroup === '__individual__' ? 'auto-assigned' : `group ${x.targetGroup}`)].filter(Boolean).join(' · ')}</span>
               </td>
               <td className="cap phone-hide">{x.kind}</td>
-              <td className="phone-hide">{AI_MODE_LABELS[x.aiMode]}</td>
-              <td>{fmtDate(x.dueAt) || '–'}</td>
-              <td>
+              <td className="nowrap phone-hide">{AI_MODE_LABELS[x.aiMode]}</td>
+              <td className="nowrap phone-hide">{fmtDate(x.dueAt) || '–'}</td>
+              <td className="main">
                 {x.status === 'published' ? <Badge tone="good">Posted</Badge> : x.status === 'template' ? <Badge tone="info">Template</Badge> : x.publishAt ? <Badge tone="info">Posts {fmtDate(x.publishAt)}</Badge> : <Badge>Draft</Badge>}
-                {x.targetGroup && x.targetGroup !== '__individual__' && <Badge>Group {x.targetGroup}</Badge>}
-                {x.targetGroup === '__individual__' && <Badge>Auto-assigned</Badge>}
+                {x.targetGroup && <span className="phone-hide"><Badge>{x.targetGroup === '__individual__' ? 'Auto-assigned' : `Group ${x.targetGroup}`}</Badge></span>}
               </td>
-              <td>{x.status === 'published' ? `${x.submitted} / ${x.assigned}` : '–'}</td>
-              <td className="row">
-                <a href={`#/assignment/${x.id}/edit`}>Edit</a>
-                {x.status === 'draft' && (
-                  <button className="link" onClick={() => a.run(async () => (await api('POST', `/assignments/${x.id}/publish`), reload()))}>
-                    Post
-                  </button>
-                )}
+              <td className="nowrap phone-hide">{x.status === 'published' ? `${x.submitted} / ${x.assigned}` : '–'}</td>
+              <td className="phone-hide">
+                <div className="row">
+                  <a href={`#/assignment/${x.id}/edit`} aria-label={`Edit ${x.title}`}>
+                    Edit
+                  </a>
+                  {x.status === 'draft' && (
+                    <button className="link" aria-label={`Post ${x.title}`} onClick={() => a.run(async () => (await api('POST', `/assignments/${x.id}/publish`), reload()))}>
+                      Post
+                    </button>
+                  )}
+                </div>
               </td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </div>
   );
 }
@@ -354,6 +358,7 @@ function RulesTab({ classId }: { classId: string }) {
 function LiveTab({ classId, initial }: { classId: string; initial: string | null }) {
   const live = useLoad<LiveSession[]>(`/classes/${classId}/live`);
   const [open, setOpen] = useState<string | null>(initial);
+  const [all, setAll] = useState(false);
   const [n, setN] = useState(0);
   useEvents((ev, d) => {
     if ((ev === 'ai.message' || ev === 'safety') && d.classId === classId) {
@@ -363,13 +368,15 @@ function LiveTab({ classId, initial }: { classId: string; initial: string | null
   });
   const list = live.data ?? [];
   const current = list.find((s) => s.sessionId === open) ?? null;
+  // The list is sorted with flagged and recent chats first, so the rest can wait behind a button.
+  const shown = all ? list : list.slice(0, 12);
   return (
-    <div className="split">
+    <div className={current ? 'split picked' : 'split'}>
       <div className="split-left">
         <p className="muted small">Updates live. Sessions with flags are on top.</p>
         <Err msg={live.error} />
         {list.length === 0 && <Empty>No AI chats yet in this class.</Empty>}
-        {list.map((s) => {
+        {shown.map((s) => {
           const fresh = Date.now() - Date.parse(s.lastActiveAt) < 5 * 60_000;
           return (
             <button key={s.sessionId} className={open === s.sessionId ? 'session active' : 'session'} onClick={() => setOpen(s.sessionId)}>
@@ -388,8 +395,20 @@ function LiveTab({ classId, initial }: { classId: string; initial: string | null
             </button>
           );
         })}
+        {shown.length < list.length && (
+          <button className="link" onClick={() => setAll(true)}>
+            Show all {list.length} chats
+          </button>
+        )}
       </div>
-      <div className="split-right">{current ? <LiveChat key={current.sessionId} s={current} refresh={n} onChanged={live.reload} /> : <Empty>Pick a student to read their chat.</Empty>}</div>
+      <div className="split-right">
+        {current && (
+          <button className="link split-back" onClick={() => setOpen(null)}>
+            Back to all chats
+          </button>
+        )}
+        {current ? <LiveChat key={current.sessionId} s={current} refresh={n} onChanged={live.reload} /> : <Empty>Pick a student to read their chat.</Empty>}
+      </div>
     </div>
   );
 }
@@ -451,6 +470,7 @@ function Gradebook({ classId }: { classId: string }) {
   const [group, setGroup] = useState('');
   const [show, setShow] = useState<'final' | 'ai'>('final');
   const [picked, setPicked] = useState<string[]>([]);
+  const phone = usePhone();
   useEvents((ev) => ev === 'submitted' && reload());
   if (!data) return <Loading error={error} />;
   if (!data.assignments.length) return <Empty>Post an assignment to start the gradebook.</Empty>;
@@ -469,7 +489,7 @@ function Gradebook({ classId }: { classId: string }) {
           <div className="mid-num">{cs.aiAverage === null ? '–' : Math.round(cs.aiAverage)}</div>
         </div>
         <div className="card stat">
-          <div className="muted small">Missing</div>
+          <div className="muted small">Overdue</div>
           <div className="mid-num">{cs.missing}</div>
         </div>
         <div className="card stat">
@@ -493,11 +513,11 @@ function Gradebook({ classId }: { classId: string }) {
           <option value="final">Show final grades</option>
           <option value="ai">Show AI-use scores</option>
         </select>
-        <span className="muted small">Click any cell to open, grade or edit that student's work. Tick students to act on several at once.</span>
+        <span className="muted small">{phone ? 'Open a student to see each grade.' : 'Click any cell to open, grade or edit that student’s work.'} Tick students to act on several at once.</span>
       </div>
       {picked.length > 0 && <BulkBar classId={classId} studentIds={picked} assignments={data.assignments} onDone={reload} onClear={() => setPicked([])} />}
       <div className="table-wrap">
-        <table className="gradebook">
+        <Table fold className="gradebook">
           <thead>
             <tr>
               <th className="sticky-col">
@@ -513,7 +533,7 @@ function Gradebook({ classId }: { classId: string }) {
               </th>
               <th>Average</th>
               {data.assignments.map((a) => (
-                <th key={a.id} title={a.title}>
+                <th key={a.id} title={a.title} data-label={a.title}>
                   <a href={`#/assignment/${a.id}`}>{a.title}</a>
                   <div className="muted small normal">{a.dueAt ? new Date(a.dueAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''}</div>
                 </th>
@@ -526,19 +546,26 @@ function Gradebook({ classId }: { classId: string }) {
               return (
                 <tr key={s.id}>
                   <td className="sticky-col">
-                    <input
-                      type="checkbox"
-                      className="row-pick"
-                      aria-label={`Select ${s.name}`}
-                      checked={picked.includes(s.id)}
-                      onChange={(e) => setPicked((p) => (e.target.checked ? [...p, s.id] : p.filter((x) => x !== s.id)))}
-                    />
-                    <a href={`#/class/${classId}/student/${s.id}`}>{s.name}</a>
-                    {s.group && <span className="muted small"> · {s.group}</span>}
+                    <label className="hit">
+                      <input
+                        type="checkbox"
+                        className="row-pick"
+                        aria-label={`Select ${s.name}`}
+                        checked={picked.includes(s.id)}
+                        onChange={(e) => setPicked((p) => (e.target.checked ? [...p, s.id] : p.filter((x) => x !== s.id)))}
+                      />
+                    </label>
+                    <span>
+                      <a href={`#/class/${classId}/student/${s.id}`}>{s.name}</a>
+                      {s.group && <span className="muted small"> · {s.group}</span>}
+                    </span>
                   </td>
-                  <td>
-                    <strong>{show === 'ai' ? (st.aiAverage === null ? '–' : Math.round(st.aiAverage)) : pct(st.average)}</strong>
-                    {st.missing > 0 && <span className="muted small"> · {st.missing} missing</span>}
+                  <td className="main">
+                    <span>
+                      <strong>{show === 'ai' ? (st.aiAverage === null ? '–' : Math.round(st.aiAverage)) : pct(st.average)}</strong>
+                      {st.missing > 0 && <span className="muted small"> · {st.missing} overdue</span>}
+                    </span>
+                    <RowMore of={s.name} />
                   </td>
                   {data.assignments.map((a) => {
                     const c = data.cells[s.id]?.[a.id];
@@ -547,11 +574,13 @@ function Gradebook({ classId }: { classId: string }) {
                     let label: React.ReactNode;
                     if (c.state === 'excused') label = <Badge tone="info">Excused</Badge>;
                     else if (c.state === 'submitted') label = c.needsReview ? <Badge tone="warn">Grade</Badge> : <Badge tone={show === 'ai' ? 'plain' : tone(v)}>{show === 'ai' ? (v === null ? 'No AI' : Math.round(v)) : pct(v)}</Badge>;
-                    else label = <Badge tone={c.state === 'missing' ? 'bad' : 'plain'}>{c.state === 'started' ? 'Working' : c.state === 'missing' ? 'Missing' : 'Assigned'}</Badge>;
+                    else label = <Badge tone={c.state === 'missing' ? 'bad' : 'plain'}>{c.state === 'started' ? 'In progress' : c.state === 'missing' ? 'Overdue' : 'Not started'}</Badge>;
                     return (
-                      <td key={a.id} className="cell-link" onClick={() => go(`work/${a.id}/${s.id}`)}>
-                        {label}
-                        {c.late && <span className="late-dot" title="Turned in late" />}
+                      <td key={a.id} className="cell-link">
+                        <a href={`#/work/${a.id}/${s.id}`} aria-label={`${s.name}, ${a.title}`}>
+                          {label}
+                          {c.late && <span className="late-dot" title="Submitted late" />}
+                        </a>
                       </td>
                     );
                   })}
@@ -562,11 +591,13 @@ function Gradebook({ classId }: { classId: string }) {
               <td className="sticky-col">
                 <strong>Assignment average</strong>
               </td>
-              <td />
+              <td className="main">
+                <RowMore of="assignment averages" />
+              </td>
               {data.assignments.map((a) => {
                 const st = data.assignmentStats[a.id]!;
                 return (
-                  <td key={a.id}>
+                  <td key={a.id} className="avg-cell">
                     <strong>{show === 'ai' ? (st.aiAverage === null ? '–' : Math.round(st.aiAverage)) : pct(st.average)}</strong>
                     <div className="muted small">
                       {st.submitted}/{st.assigned} in
@@ -576,7 +607,7 @@ function Gradebook({ classId }: { classId: string }) {
               })}
             </tr>
           </tbody>
-        </table>
+        </Table>
       </div>
     </div>
   );
@@ -600,14 +631,14 @@ function StudentsTab({ k, reload }: { k: ClassDetail; reload: () => void }) {
         <Empty>No students yet.</Empty>
       ) : (
         <div className="table-wrap">
-          <table>
+          <Table fold>
             <thead>
               <tr>
                 <th>Name</th>
                 <th>Average</th>
                 <th>AI use</th>
-                <th>Turned in</th>
-                <th>Missing</th>
+                <th>Submitted</th>
+                <th>Overdue</th>
                 <th>Group</th>
                 <th />
               </tr>
@@ -629,7 +660,10 @@ function StudentsTab({ k, reload }: { k: ClassDetail; reload: () => void }) {
                       )}
                       <div className="muted small">{s.email}</div>
                     </td>
-                    <td>{st ? <Badge tone={tone(st.average)}>{pct(st.average)}</Badge> : '–'}</td>
+                    <td className="main">
+                      {st ? <Badge tone={tone(st.average)}>{pct(st.average)}</Badge> : '–'}
+                      <RowMore of={s.name} />
+                    </td>
                     <td>{st?.aiAverage === null || !st ? '–' : Math.round(st.aiAverage)}</td>
                     <td>{st ? `${st.submitted} / ${st.assigned}` : '–'}</td>
                     <td>{st?.missing ? <Badge tone="bad">{st.missing}</Badge> : '0'}</td>
@@ -655,7 +689,7 @@ function StudentsTab({ k, reload }: { k: ClassDetail; reload: () => void }) {
                 );
               })}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
     </div>

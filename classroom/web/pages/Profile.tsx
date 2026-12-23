@@ -1,7 +1,7 @@
 import { StudentPortfolioCard } from './Growth';
 import { AI_MODE_LABELS, type AiMode } from '../../shared';
 import { ago, fmtDate, go, useLoad } from '../api';
-import { Badge, Empty, Loading, pct, tone } from '../ui';
+import { Badge, Empty, Loading, PhoneFold, Table, pct, tone, usePhone } from '../ui';
 import { TeacherStudentMap, TeacherStudentProgress } from './Learning';
 import { AccommodationsCard } from './Supports';
 
@@ -118,29 +118,30 @@ function AttendanceSummary({ classId, studentId }: { classId: string; studentId:
 }
 
 const STATE: Record<string, { label: string; tone: 'plain' | 'good' | 'warn' | 'bad' | 'info' }> = {
-  assigned: { label: 'Assigned', tone: 'plain' },
-  started: { label: 'Working', tone: 'warn' },
-  submitted: { label: 'Turned in', tone: 'good' },
-  missing: { label: 'Missing', tone: 'bad' },
+  assigned: { label: 'Not started', tone: 'plain' },
+  started: { label: 'In progress', tone: 'warn' },
+  submitted: { label: 'Submitted', tone: 'good' },
+  missing: { label: 'Overdue', tone: 'bad' },
   excused: { label: 'Excused', tone: 'info' },
 };
 
 export function StudentProfilePage({ classId, studentId }: { classId: string; studentId: string }) {
+  const phone = usePhone();
   const { data, error } = useLoad<Profile>(`/classes/${classId}/students/${studentId}`);
   if (!data) return <Loading page error={error} />;
   const s = data.stats;
   return (
     <div className="page">
-      <div className="row between">
+      <div className="row between nowrap crumbs">
         <div className="muted small">
           <a href={`#/class/${classId}/students`}>{data.className}</a> · student
         </div>
         <div className="row">
-          <button disabled={!data.prev} onClick={() => go(`class/${classId}/student/${data.prev}`)}>
-            ← Previous
+          <button aria-label="Previous student" disabled={!data.prev} onClick={() => go(`class/${classId}/student/${data.prev}`)}>
+            ←<span className="wide-only"> Previous</span>
           </button>
-          <button disabled={!data.next} onClick={() => go(`class/${classId}/student/${data.next}`)}>
-            Next →
+          <button aria-label="Next student" disabled={!data.next} onClick={() => go(`class/${classId}/student/${data.next}`)}>
+            <span className="wide-only">Next </span>→
           </button>
         </div>
       </div>
@@ -161,13 +162,13 @@ export function StudentProfilePage({ classId, studentId }: { classId: string; st
           <div className="mid-num">{s.aiAverage === null ? '–' : Math.round(s.aiAverage)}</div>
         </div>
         <div className="card stat">
-          <div className="muted small">Turned in</div>
+          <div className="muted small">Submitted</div>
           <div className="mid-num">
             {s.submitted} / {s.assigned}
           </div>
         </div>
         <div className="card stat">
-          <div className="muted small">Missing · late · to grade</div>
+          <div className="muted small">Overdue · late · to grade</div>
           <div className="mid-num">
             {s.missing} · {s.late} · {s.toReview}
           </div>
@@ -177,19 +178,25 @@ export function StudentProfilePage({ classId, studentId }: { classId: string; st
         <Trend rows={data.rows} />
         <AttendanceSummary classId={classId} studentId={data.student.id} />
       </div>
-      <AccommodationsCard studentId={data.student.id} classId={classId} className={data.className} />
-      <TeacherStudentMap classId={classId} studentId={data.student.id} />
-      <TeacherStudentProgress classId={classId} studentId={data.student.id} />
+      <PhoneFold title="Accommodations">
+        <AccommodationsCard studentId={data.student.id} classId={classId} className={data.className} />
+      </PhoneFold>
+      <PhoneFold title="Learning map">
+        <TeacherStudentMap classId={classId} studentId={data.student.id} />
+      </PhoneFold>
+      <PhoneFold title="Points and badges">
+        <TeacherStudentProgress classId={classId} studentId={data.student.id} />
+      </PhoneFold>
       <h3>Assignments</h3>
-      <table>
+      <Table>
         <thead>
           <tr>
             <th>Assignment</th>
-            <th>Due</th>
-            <th>Status</th>
+            <th className="phone-hide">Due</th>
+            <th className="phone-hide">Status</th>
             <th>Grade</th>
-            <th>AI use</th>
-            <th />
+            <th className="phone-hide">AI use</th>
+            <th className="phone-hide" />
           </tr>
         </thead>
         <tbody>
@@ -197,48 +204,54 @@ export function StudentProfilePage({ classId, studentId }: { classId: string; st
             <tr key={r.assignmentId} className="click" onClick={() => go(`work/${r.assignmentId}/${data.student.id}`)}>
               <td>
                 <strong>{r.title}</strong>
-                <div className="muted small">
+                <div className="muted small phone-hide">
                   <span className="cap">{r.kind}</span> · AI: {AI_MODE_LABELS[r.aiMode]}
                 </div>
+                <span className="phone-only muted">{[r.dueAt && `Due ${fmtDate(r.dueAt)}`, r.aiScore !== null && `AI use ${Math.round(r.aiScore)}`].filter(Boolean).join(' · ')}</span>
               </td>
-              <td>{fmtDate(r.dueAt) || '–'}</td>
-              <td>
+              <td className="phone-hide">{fmtDate(r.dueAt) || '–'}</td>
+              <td className="phone-hide">
                 <Badge tone={STATE[r.state]?.tone ?? 'plain'}>{STATE[r.state]?.label ?? r.state}</Badge>
                 {r.late && <Badge tone="warn">Late</Badge>}
               </td>
-              <td>{r.needsReview ? <Badge tone="warn">To grade</Badge> : r.percent === null ? '–' : <Badge tone={tone(r.percent)}>{pct(r.percent)}</Badge>}</td>
-              <td>{r.aiScore === null ? '–' : Math.round(r.aiScore)}</td>
-              <td>
+              <td className="main">{r.needsReview ? <Badge tone="warn">To grade</Badge> : r.percent === null ? phone ? <Badge tone={STATE[r.state]?.tone ?? 'plain'}>{STATE[r.state]?.label ?? r.state}</Badge> : '–' : <Badge tone={tone(r.percent)}>{pct(r.percent)}</Badge>}</td>
+              <td className="phone-hide">{r.aiScore === null ? '–' : Math.round(r.aiScore)}</td>
+              <td className="phone-hide">
                 <a href={`#/work/${r.assignmentId}/${data.student.id}`}>Open</a>
               </td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
       <h3>AI tutor chats</h3>
       {data.sessions.length === 0 ? (
         <Empty>No AI chats in this class yet.</Empty>
       ) : (
-        <table>
+        <Table>
           <thead>
             <tr>
               <th>Assignment</th>
-              <th>Questions asked</th>
+              <th className="phone-hide">Questions asked</th>
               <th>Flags</th>
-              <th>Last active</th>
+              <th className="phone-hide">Last active</th>
             </tr>
           </thead>
           <tbody>
             {data.sessions.map((x) => (
               <tr key={x.sessionId} className="click" onClick={() => go(`class/${classId}/live/${x.sessionId}`)}>
-                <td>{x.assignmentTitle ?? 'AI tutor, outside assignments'}</td>
-                <td>{x.messageCount}</td>
-                <td>{x.flagCount ? <Badge tone="bad">{x.flagCount}</Badge> : '–'}</td>
-                <td>{ago(x.lastAt)}</td>
+                <td>
+                  {x.assignmentTitle ?? 'AI tutor, outside assignments'}
+                  <span className="phone-only muted">
+                    {x.messageCount} {x.messageCount === 1 ? 'question' : 'questions'} · {ago(x.lastAt)}
+                  </span>
+                </td>
+                <td className="phone-hide">{x.messageCount}</td>
+                <td className="main">{x.flagCount ? <Badge tone="bad">{phone ? `${x.flagCount} ${x.flagCount === 1 ? 'flag' : 'flags'}` : x.flagCount}</Badge> : phone ? '' : '–'}</td>
+                <td className="phone-hide">{ago(x.lastAt)}</td>
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       )}
       <StudentPortfolioCard studentId={studentId} />
     </div>

@@ -3,7 +3,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { ProjectGroupView } from '../../shared';
 import { ago, api, fmtDate, useEvents, useLoad } from '../api';
-import { Badge, Err, Loading, Md, sure, useAction, usePhone } from '../ui';
+import { Badge, Err, Loading, Md, Table, sure, useAction, usePhone } from '../ui';
 import { day, Flag, isOverdue, lateDay, TASK_STATUS, taskDay, TaskStatus, Untaken } from '../status';
 import { AddFile } from './AiLearning';
 
@@ -49,7 +49,7 @@ export function ProjectPage({ groupId, meId, staff }: { groupId: string; meId: s
   const [mine, others] = [people.filter((m) => m.id === meId), people.filter((m) => m.id !== meId)];
   const row = { data, meId, staff, busy: a.busy, act };
   return (
-    <div className="page roomy">
+    <div className="page">
       <a className="back" href={`#/class/${data.classId}/projects`}>
         ← Group projects
       </a>
@@ -264,7 +264,7 @@ function People({ groups, ...p }: Shared & { groups: { m: Member | null; tasks: 
       </div>
     );
   return (
-    <table className="table who keep">
+    <Table keep className="table who">
       <thead>
         <tr>
           <th>Task</th>
@@ -300,7 +300,7 @@ function People({ groups, ...p }: Shared & { groups: { m: Member | null; tasks: 
                   <Due t={t} data={p.data} />
                 </td>
                 <td>
-                  <div className="row tight end">
+                  <div className="row tight last">
                     <Next t={t} {...p} />
                     <button className="link small" aria-expanded={editing === t.id} aria-label={`Change ${t.title}`} onClick={() => toggle(t)}>
                       Change
@@ -317,7 +317,7 @@ function People({ groups, ...p }: Shared & { groups: { m: Member | null; tasks: 
           ))}
         </tbody>
       ))}
-    </table>
+    </Table>
   );
 }
 

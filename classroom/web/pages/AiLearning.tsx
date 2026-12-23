@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReadingLevel, ReadingVersions, ResubmitPolicy, Scenario, ShowMeView, SourceFile, SourceKind, StudentAssignment, TutorCharacter, WorkVersion } from '../../shared';
 import { api, fmtDate, go, useLoad, noStop } from '../api';
-import { Badge, Empty, Err, Field, Loading, Md, pct, useAction, sure } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, PhoneFold, pct, sure, useAction } from '../ui';
 import { TutorPanel } from './Chat';
 import { TutorStyleCard } from './Tutoring';
 
@@ -225,9 +225,15 @@ export function ClassTutorTab({ classId }: { classId: string }) {
     <div className="stack">
       <TutorStyleCard classId={classId} />
       <ClassSourcesCard classId={classId} canEdit />
-      <CharactersCard classId={classId} />
-      <ScenariosCard classId={classId} />
-      <ReadingLevelsCard classId={classId} />
+      <PhoneFold title="Tutor characters">
+        <CharactersCard classId={classId} />
+      </PhoneFold>
+      <PhoneFold title="Debates and role-plays">
+        <ScenariosCard classId={classId} />
+      </PhoneFold>
+      <PhoneFold title="Reading levels">
+        <ReadingLevelsCard classId={classId} />
+      </PhoneFold>
     </div>
   );
 }
@@ -385,8 +391,8 @@ function ReadingLevelsCard({ classId }: { classId: string }) {
       <p className="muted small">When an assignment has reading versions, each student gets the one that fits. “Automatic” follows their average in this class. Students never see a level name.</p>
       <div className="level-grid">
         {data.map((s) => (
-          <label key={s.id} className="row between">
-            <span className="ellipsis">{s.name}</span>
+          <label key={s.id} className="row between nowrap">
+            <span>{s.name}</span>
             <select className="auto-width" value={s.set} onChange={(e) => void a.run(async () => (await api('PUT', `/classes/${classId}/reading-levels/${s.id}`, { level: e.target.value }), reload()))}>
               <option value="auto">Automatic: {LEVEL[s.auto].toLowerCase()}</option>
               {(Object.keys(LEVEL) as ReadingLevel[]).map((l) => (

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, fmtDate, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Loading, Md, Tabs, pct, tone, useAction, sure } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, Table, Tabs, pct, sure, tone, useAction } from '../ui';
 
 // ---------- shapes returned by the server ----------
 
@@ -511,7 +511,7 @@ export function PeerReviewTeacherCard({ assignmentId, started }: { assignmentId:
       ) : (
         <>
           {msg && <p className="muted small">{msg}</p>}
-          <table>
+          <Table>
             <thead>
               <tr>
                 <th>Reviewer</th>
@@ -536,7 +536,7 @@ export function PeerReviewTeacherCard({ assignmentId, started }: { assignmentId:
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </>
       )}
       <Err msg={act.error ?? list.error} />
@@ -770,7 +770,7 @@ export function FlashcardsTeacherTab({ classId }: { classId: string }) {
             Add card
           </button>
         </div>
-        <table className="top-gap">
+        <Table className="top-gap">
           <tbody>
             {(cards.data ?? []).map((x) => (
               <tr key={x.id}>
@@ -787,7 +787,7 @@ export function FlashcardsTeacherTab({ classId }: { classId: string }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       </div>
     </>
   );
@@ -922,7 +922,7 @@ export function CheckinsPage() {
       {d.data.flagged.some((x) => x.seen) && (
         <details className="card">
           <summary>Followed up ({d.data.flagged.filter((x) => x.seen).length})</summary>
-          <table className="compact top-gap">
+          <Table className="compact top-gap">
             <tbody>
               {d.data.flagged
                 .filter((x) => x.seen)
@@ -937,7 +937,7 @@ export function CheckinsPage() {
                   </tr>
                 ))}
             </tbody>
-          </table>
+          </Table>
         </details>
       )}
       <Err msg={act.error} />

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { BellPeriod, Bookable, EmergencyBoard, EmergencyNow, SurveyGroup, SurveyQuestion, SurveyResults, SurveyView, TimetableSlot, TrainingLesson } from '../../shared';
 import { ago, api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Loading, Md, Tabs, useAction, sure } from '../ui';
+import { Badge, Empty, Err, Loading, Md, Table, Tabs, sure, useAction, usePhone } from '../ui';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -123,7 +123,7 @@ export function EmergencyTab() {
               <Badge tone={count(null) ? 'warn' : 'plain'}>{count(null)} no answer</Badge>
             </span>
           </div>
-          <table className="table">
+          <Table className="table">
             <tbody>
               {b.staff.map((s) => (
                 <tr key={s.id}>
@@ -134,7 +134,7 @@ export function EmergencyTab() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </section>
         <section className="card">
           <h3>Post an update</h3>
@@ -531,7 +531,7 @@ export function TrainingPage({ id }: { id?: string }) {
         {data.record.length === 0 ? (
           <p className="muted">Finished lessons are listed here.</p>
         ) : (
-          <table className="table">
+          <Table keep className="table">
             <tbody>
               {data.record.map((r, i) => (
                 <tr key={i}>
@@ -541,7 +541,7 @@ export function TrainingPage({ id }: { id?: string }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         )}
       </section>
     </div>
@@ -602,7 +602,7 @@ export function SchoolTrainingTab() {
       <section className="card">
         <h3>Lessons</h3>
         <Err msg={a.error} />
-        <table className="table">
+        <Table className="table">
           <thead>
             <tr>
               <th>Lesson</th>
@@ -626,17 +626,19 @@ export function SchoolTrainingTab() {
                   {data.staff.filter((s) => s.done.includes(l.id)).length} of {data.staff.length}
                 </td>
                 <td>
-                  <input type="checkbox" aria-label={`Require ${l.title}`} checked={l.required} onChange={(e) => put(l.id, { required: e.target.checked, dueOn: inDays(21) })} />
+                  <label className="hit">
+                    <input type="checkbox" aria-label={`Require ${l.title}`} checked={l.required} onChange={(e) => put(l.id, { required: e.target.checked, dueOn: inDays(21) })} />
+                  </label>
                 </td>
                 <td>{l.required && <input type="date" aria-label={`Due day for ${l.title}`} className="auto-width" value={l.dueOn ?? ''} onChange={(e) => put(l.id, { required: true, dueOn: e.target.value })} />}</td>
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       </section>
       <section className="card">
         <h3>Staff</h3>
-        <table className="table">
+        <Table className="table">
           <thead>
             <tr>
               <th>Name</th>
@@ -656,7 +658,7 @@ export function SchoolTrainingTab() {
               );
             })}
           </tbody>
-        </table>
+        </Table>
       </section>
       <section className="card">
         <h3>Add your own lesson</h3>
@@ -693,6 +695,38 @@ function WeekGrid({ bells, slots, sub }: { bells: BellPeriod[]; slots: Timetable
   const rows = [...bells];
   for (const s of slots) if (!rows.some((b) => b.starts < s.ends && s.starts < b.ends)) rows.push({ name: '', starts: s.starts, ends: s.ends });
   rows.sort((a, b) => a.starts.localeCompare(b.starts));
+  const phone = usePhone();
+  const now = new Date().getDay();
+  const [day, setDay] = useState(now >= 1 && now <= 5 ? now : 1);
+  // A week does not fit across a phone, so it shows one day at a time.
+  if (phone) {
+    const today = slots.filter((s) => s.weekday === day).sort((a, b) => a.starts.localeCompare(b.starts));
+    return (
+      <div className="day-table">
+        <div className="seg" role="group" aria-label="Day">
+          {[1, 2, 3, 4, 5].map((d) => (
+            <button key={d} className={d === day ? 'active' : ''} aria-pressed={d === day} aria-label={WEEK[d]} onClick={() => setDay(d)}>
+              {WEEK[d]!.slice(0, 3)}
+            </button>
+          ))}
+        </div>
+        {today.length === 0 && <Empty>No classes on {WEEK[day]}.</Empty>}
+        {today.length > 0 && (
+          <ul className="lines">
+            {today.map((s) => (
+              <li key={s.classId + s.starts} className="line">
+                <strong>{s.className}</strong>
+                <span className="muted">
+                  {clock(s.starts)} to {clock(s.ends)}
+                </span>
+                <span>{sub(s)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="week-grid">
       <div />
@@ -889,12 +923,12 @@ export function BookingsPage({ isAdmin }: { isAdmin: boolean }) {
       {data && data.bells.length > 0 && data.items.length === 0 && <Empty>Nothing to book yet.</Empty>}
       {data && data.bells.length > 0 && data.items.length > 0 && (
         <div className="card table-wrap">
-          <table className="table booking">
+          <Table className="table booking">
             <thead>
               <tr>
                 <th />
                 {data.bells.map((b) => (
-                  <th key={b.starts}>
+                  <th key={b.starts} data-label={`${b.name}, ${clock(b.starts)}`}>
                     {b.name}
                     <div className="muted small">{clock(b.starts)}</div>
                   </th>
@@ -936,7 +970,7 @@ export function BookingsPage({ isAdmin }: { isAdmin: boolean }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
       {pick && data && (

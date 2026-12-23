@@ -13,7 +13,7 @@ export function TeacherHomeworkPage() {
   useEvents((ev) => (ev === 'submitted' || ev === 'graded') && reload());
   if (!data) return <Loading page error={error} />;
   return (
-    <div className="page roomy">
+    <div className="page">
       <div className="page-head">
         <h1>Homework</h1>
         <NewAssignment classes={data} primary />

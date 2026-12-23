@@ -3,7 +3,7 @@ import { CounsellorSetting } from './Growth';
 import { useEffect, useState } from 'react';
 import type { AiUsageView, SchoolOverview } from '../../shared';
 import { api, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Loading, pct, tone, useAction, GroupedTabs, type TabGroup } from '../ui';
+import { Badge, Empty, Err, Field, GroupedTabs, Loading, type TabGroup, RowMore, Table, pct, tone, useAction } from '../ui';
 import { MarksSettings } from './Marks';
 import { SchoolAttendanceTab } from './Daily';
 import { SchoolLibraryTab } from './AiLearning';
@@ -164,6 +164,9 @@ const byStudent = (rows: SchoolOverview['atRisk']) => {
 };
 
 function SupportList({ rows, limit }: { rows: SchoolOverview['atRisk']; limit?: number }) {
+  const [all, setAll] = useState(false);
+  const people = byStudent(rows);
+  const shown = people.slice(0, limit ?? (all ? undefined : 10));
   return (
     <section>
       <h2 className="section-title">Students who may need support</h2>
@@ -171,19 +174,22 @@ function SupportList({ rows, limit }: { rows: SchoolOverview['atRisk']; limit?: 
         <Empty>No students are below 60% or missing 2 or more pieces of work.</Empty>
       ) : (
         <ul className="plain card support-list">
-          {byStudent(rows)
-            .slice(0, limit)
-            .map((all) => (
-            <li key={all[0]!.studentId}>
-              <a href={`#/class/${all[0]!.classId}/student/${all[0]!.studentId}`}>
+          {shown.map((one) => (
+            <li key={one[0]!.studentId}>
+              <a href={`#/class/${one[0]!.classId}/student/${one[0]!.studentId}`}>
                 <span>
-                  <strong>{all[0]!.name}</strong>
-                  <span className="muted small">{all.map((r) => `${r.className} ${pct(r.average)}${r.missing > 0 ? `, ${r.missing} missing` : ''}`).join(' · ')}</span>
+                  <strong>{one[0]!.name}</strong>
+                  <span className="muted small">{one.map((r) => `${r.className} ${pct(r.average)}${r.missing > 0 ? `, ${r.missing} overdue` : ''}`).join(' · ')}</span>
                 </span>
               </a>
             </li>
           ))}
         </ul>
+      )}
+      {!limit && shown.length < people.length && (
+        <button className="link" onClick={() => setAll(true)}>
+          Show all {people.length}
+        </button>
       )}
     </section>
   );
@@ -211,7 +217,7 @@ function OverviewTab() {
         ))}
       </div>
       <h2 className="section-title">Classes</h2>
-      <table className="compact">
+      <Table fold className="compact">
         <thead>
           <tr>
             <th>Class</th>
@@ -219,7 +225,7 @@ function OverviewTab() {
             <th>Students</th>
             <th>Average</th>
             <th>AI-use score</th>
-            <th>Missing work</th>
+            <th>Overdue work</th>
             <th>Flagged chats (7 days)</th>
             <th>Posted (30 days)</th>
           </tr>
@@ -230,10 +236,11 @@ function OverviewTab() {
               <td>
                 <strong>{k.name}</strong>
               </td>
-              <td>{k.teacherName}</td>
+              <td className="nowrap">{k.teacherName}</td>
               <td>{k.students}</td>
-              <td>
+              <td className="main">
                 <Badge tone={tone(k.average)}>{pct(k.average)}</Badge>
+                <RowMore of={k.name} />
               </td>
               <td>{k.aiAverage === null ? '–' : Math.round(k.aiAverage)}</td>
               <td>{k.missing > 0 ? <Badge tone="bad">{k.missing}</Badge> : 0}</td>
@@ -242,7 +249,7 @@ function OverviewTab() {
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
       <div className="split even">
         <div className="card">
           <h3>Student AI use, last 14 days</h3>
@@ -279,7 +286,7 @@ function OverviewTab() {
         </div>
         <div className="card">
           <h3>Teachers</h3>
-          <table className="compact">
+          <Table className="compact">
             <thead>
               <tr>
                 <th>Teacher</th>
@@ -291,14 +298,19 @@ function OverviewTab() {
             <tbody>
               {data.teachers.map((x) => (
                 <tr key={x.id}>
-                  <td>{x.name}</td>
-                  <td>{x.classes}</td>
-                  <td>{x.posted30d}</td>
-                  <td>{x.toGrade > 0 ? <Badge tone="warn">{x.toGrade}</Badge> : 0}</td>
+                  <td>
+                    {x.name}
+                    <span className="phone-only muted">
+                      {x.classes} {x.classes === 1 ? 'class' : 'classes'}, {x.posted30d} posted in 30 days, {x.toGrade} to grade
+                    </span>
+                  </td>
+                  <td className="phone-hide">{x.classes}</td>
+                  <td className="phone-hide">{x.posted30d}</td>
+                  <td className="phone-hide">{x.toGrade > 0 ? <Badge tone="warn">{x.toGrade}</Badge> : 0}</td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       </div>
       <SupportList rows={data.atRisk} />
@@ -365,7 +377,7 @@ function AiUsageTab() {
             ))}
           </div>
           <h3>By feature</h3>
-          <table className="compact">
+          <Table keep className="compact">
             <tbody>
               {data.byFeature.map((x) => (
                 <tr key={x.feature}>
@@ -377,11 +389,11 @@ function AiUsageTab() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
         <div className="card">
           <h3>By class</h3>
-          <table className="compact">
+          <Table keep className="compact">
             <tbody>
               {data.byClass.map((x) => (
                 <tr key={x.classId ?? 'none'}>
@@ -393,7 +405,7 @@ function AiUsageTab() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
           {data.topStudents.length > 0 && (
             <>
               <h3>Heaviest tutor users this month</h3>

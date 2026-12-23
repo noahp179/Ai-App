@@ -468,7 +468,7 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
       </div>
     );
   return (
-    <div className="page roomy">
+    <div className="page">
       <h1>Hi, {greetName(me.name)}</h1>
       <Err msg={error} />
       {none && (

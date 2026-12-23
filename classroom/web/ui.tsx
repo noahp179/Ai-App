@@ -1,4 +1,5 @@
-import { lazy, useEffect, useRef, useState, useSyncExternalStore, type ComponentType, type InputHTMLAttributes, type ReactNode } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { lazy, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ComponentType, type InputHTMLAttributes, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -6,21 +7,30 @@ import remarkGfm from 'remark-gfm';
 export function Md({ text }: { text: string }) {
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ table: ({ children }) => <Table>{children}</Table> }}>
+        {text}
+      </ReactMarkdown>
     </div>
   );
 }
 
+/** A row of tabs. When they would not fit on a phone they become one menu, so none is cut off. */
 export function Tabs({ tabs, active, onChange }: { tabs: { id: string; label: ReactNode }[]; active: string; onChange: (id: string) => void }) {
-  const bar = useRef<HTMLDivElement>(null);
-  // On a long tab bar, keep the open tab in sight.
-  useEffect(() => {
-    const el = bar.current;
-    const tab = el?.querySelector<HTMLElement>('.tab.active');
-    if (el && tab && (tab.offsetLeft + tab.offsetWidth > el.scrollLeft + el.clientWidth || tab.offsetLeft < el.scrollLeft)) el.scrollLeft = tab.offsetLeft - 40;
-  }, [active]);
+  const phone = usePhone();
+  const words = tabs.map((t) => (typeof t.label === 'string' ? t.label : ''));
+  // 32px of padding for each tab, and about 9px for each letter.
+  if (phone && words.every(Boolean) && tabs.length * 32 + words.join('').length * 9 > 330)
+    return (
+      <select className="tab-menu" aria-label="Section" value={active} onChange={(e) => onChange(e.target.value)}>
+        {tabs.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.label}
+          </option>
+        ))}
+      </select>
+    );
   return (
-    <div className="tabs" role="tablist" ref={bar}>
+    <div className="tabs" role="tablist">
       {tabs.map((t) => (
         <button key={t.id} role="tab" aria-selected={t.id === active} className={t.id === active ? 'tab active' : 'tab'} onClick={() => onChange(t.id)}>
           {t.label}
@@ -36,9 +46,30 @@ export interface TabGroup {
   tabs: { id: string; label: string }[];
 }
 
-/** Tabs in two short rows for pages with many sections: pick an area, then a page inside it. */
+/** Tabs in two short rows for pages with many sections: pick an area, then a page inside it. On a phone, one menu holds them all. */
 export function GroupedTabs({ groups, active, onChange }: { groups: TabGroup[]; active: string; onChange: (id: string) => void }) {
+  const phone = usePhone();
   const group = groups.find((g) => g.tabs.some((t) => t.id === active)) ?? groups[0]!;
+  if (phone)
+    return (
+      <select className="tab-menu" aria-label="Section" value={active} onChange={(e) => onChange(e.target.value)}>
+        {groups.map((g) =>
+          g.tabs.length === 1 ? (
+            <option key={g.id} value={g.tabs[0]!.id}>
+              {g.label}
+            </option>
+          ) : (
+            <optgroup key={g.id} label={g.label}>
+              {g.tabs.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </optgroup>
+          ),
+        )}
+      </select>
+    );
   return (
     <>
       <Tabs tabs={groups} active={group.id} onChange={(id) => onChange(groups.find((g) => g.id === id)!.tabs[0]!.id)} />
@@ -66,6 +97,49 @@ export const usePhone = () =>
     },
     () => matchMedia(PHONE).matches,
   );
+
+/**
+ * Every table. On a phone each row becomes a short block: the first cell is its title, a cell marked `main` sits beside
+ * the title, and the rest are labelled from the column headings (or a heading's `data-label`). With `fold`, the rest
+ * stay closed until the row's RowMore button is pressed. With `keep`, a table small enough for a phone stays a table.
+ */
+export function Table({ fold, keep, className = '', ...rest }: ComponentProps<'table'> & { fold?: boolean; keep?: boolean }) {
+  const ref = useRef<HTMLTableElement>(null);
+  useLayoutEffect(() => {
+    const t = ref.current!;
+    const heads = [...(t.tHead?.rows[0]?.cells ?? [])].map((h) => h.dataset.label ?? h.textContent?.trim() ?? '');
+    for (const body of t.tBodies)
+      for (const row of body.rows) {
+        let i = 0;
+        for (const cell of row.cells) {
+          if (i > 0 && cell.colSpan === 1 && heads[i]) cell.dataset.label = heads[i];
+          i += cell.colSpan;
+        }
+      }
+  });
+  return <table ref={ref} className={[className, keep ? 'keep' : 'stack', fold && 'fold-rows'].filter(Boolean).join(' ')} {...rest} />;
+}
+
+/** A card that starts closed on a phone, so a long page opens as a short list of its parts. */
+export function PhoneFold({ title, children }: { title: string; children: ReactNode }) {
+  if (!usePhone()) return children;
+  return (
+    <details className="card more phone-fold">
+      <summary>{title}</summary>
+      {children}
+    </details>
+  );
+}
+
+/** Opens the rest of a folded row on a phone. It goes in the row's `main` cell. */
+export function RowMore({ of }: { of: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <button type="button" className="row-more" aria-expanded={open} aria-label={`More about ${of}`} onClick={() => setOpen(!open)}>
+      <ChevronDown size={20} aria-hidden />
+    </button>
+  );
+}
 
 export function Badge({ tone = 'plain', children }: { tone?: 'plain' | 'good' | 'warn' | 'bad' | 'info'; children: ReactNode }) {
   return <span className={`badge ${tone}`}>{children}</span>;

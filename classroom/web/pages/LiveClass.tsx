@@ -3,7 +3,7 @@ import { FeedbackCard } from './StudentTools';
 import { useEffect, useRef, useState } from 'react';
 import type { FocusRoster, FocusSession, HallPass, LiveNow, QuestionBank, QuizView, SeatingPlan, SubPlanClass } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Loading, Md, sure, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, Table, sure, useAction } from '../ui';
 
 const clock = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, '0')}`;
 /** Re-renders every so often, for timers. */
@@ -200,7 +200,7 @@ export function SchoolPassesTab() {
         <Empty>No passes yet today.</Empty>
       ) : (
         <div className="table-wrap">
-          <table>
+          <Table>
             <thead>
               <tr>
                 <th>Student</th>
@@ -223,7 +223,7 @@ export function SchoolPassesTab() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
     </div>

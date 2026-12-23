@@ -114,9 +114,9 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
           {data.target.excused ? (
             <Badge tone="info">Excused</Badge>
           ) : sub?.submittedAt ? (
-            <Badge tone="good">Turned in {fmtDate(sub.submittedAt)}</Badge>
+            <Badge tone="good">Submitted {fmtDate(sub.submittedAt)}</Badge>
           ) : sub ? (
-            <Badge tone="warn">Started {fmtDate(sub.startedAt)}, not turned in</Badge>
+            <Badge tone="warn">Started {fmtDate(sub.startedAt)}, not submitted</Badge>
           ) : (
             <Badge>Not started</Badge>
           )}

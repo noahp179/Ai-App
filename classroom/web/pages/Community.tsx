@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { AiMode, ClassSummary, Me, StudentTool } from '../../shared';
 import { AI_MODE_LABELS, STUDENT_TOOLS } from '../../shared';
 import { api, fmtDate, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Loading, Md, Tabs, pct, tone, useAction, sure } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, RowMore, Table, Tabs, pct, sure, tone, useAction } from '../ui';
 
 // ---------- shared shapes ----------
 
@@ -259,35 +259,42 @@ export function InterviewsTeacherPage() {
       <p className="muted">Offer times and parents of your students book them. You get a notification for every booking or cancellation.</p>
       <div className="card">
         <h3 className="no-margin">Add times</h3>
-        <div className="row wrap top-gap">
-          <label className="row">
+        <div className="form-grid top-gap">
+          <label>
             Day <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </label>
-          <label className="row">
+          <label>
             From <input type="time" value={from} onChange={(e) => setFrom(e.target.value)} />
           </label>
-          <label className="row">
-            to <input type="time" value={to} onChange={(e) => setTo(e.target.value)} />
+          <label>
+            To <input type="time" value={to} onChange={(e) => setTo(e.target.value)} />
           </label>
-          <label className="row">
-            <select aria-label="Length of each interview" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
+          <label>
+            Length
+            <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
               {[5, 10, 15, 20, 30].map((m) => (
                 <option key={m} value={m}>
-                  {m} minutes each
+                  {m} minutes
                 </option>
               ))}
             </select>
           </label>
-          <label className="row">
-            <select aria-label="Break between interviews" value={gap} onChange={(e) => setGap(Number(e.target.value))}>
+          <label>
+            Break between
+            <select value={gap} onChange={(e) => setGap(Number(e.target.value))}>
               {[0, 5, 10].map((m) => (
                 <option key={m} value={m}>
-                  {m ? `${m} min break between` : 'No break'}
+                  {m ? `${m} minutes` : 'No break'}
                 </option>
               ))}
             </select>
           </label>
-          <input className="grow-input" aria-label="Room or video link" placeholder="Room or video link" value={location} onChange={(e) => setLocation(e.target.value)} />
+          <label>
+            Room or video link
+            <input placeholder="Room 204" value={location} onChange={(e) => setLocation(e.target.value)} />
+          </label>
+        </div>
+        <div className="row">
           <button className="primary" disabled={act.busy} onClick={() => act.run(async () => (await api('POST', '/interviews/slots', { date, from, to, minutes, gap, location }), slots.reload()))}>
             Add times
           </button>
@@ -303,7 +310,7 @@ export function InterviewsTeacherPage() {
       {[...days.entries()].map(([d, list]) => (
         <div key={d} className="card">
           <h3 className="no-margin">{d}</h3>
-          <table className="compact top-gap">
+          <Table className="compact top-gap">
             <tbody>
               {list.map((s) => (
                 <tr key={s.id} className={s.booked ? '' : 'dim-row'}>
@@ -313,7 +320,7 @@ export function InterviewsTeacherPage() {
                   <td>{s.booked ? `${s.parentName}, parent of ${s.studentName}` : <span className="muted">Open</span>}</td>
                   <td className="small">{s.note}</td>
                   <td className="muted small">{s.location}</td>
-                  <td>
+                  <td className="main">
                     <button className="link" onClick={() => { const remove = () => act.run(async () => (await api('DELETE', `/interviews/slots/${s.id}`), slots.reload())); if (s.booked) sure(`Cancel ${s.parentName}’s interview at ${timeOf(s.startsAt)}? They will be told.`, 'Cancel interview', remove); else void remove(); }}>
                       {s.booked ? 'Cancel' : 'Remove'}
                     </button>
@@ -321,7 +328,7 @@ export function InterviewsTeacherPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       ))}
     </div>
@@ -591,7 +598,7 @@ function FormDetail({ formId }: { formId: string }) {
           { id: 'done', label: `Done (${x.students.length - x.counts.waiting})` },
         ]}
       />
-      <table>
+      <Table fold>
         <thead>
           <tr>
             <th>Student</th>
@@ -609,18 +616,18 @@ function FormDetail({ formId }: { formId: string }) {
                 {!s.parents && <div className="muted small">No parent linked</div>}
               </td>
               <td className="small">{s.classes}</td>
-              {x.needsConsent && <td>{s.answer === 'yes' ? <Badge tone="good">Yes</Badge> : s.answer === 'no' ? <Badge tone="bad">No</Badge> : <span className="muted">Waiting</span>}</td>}
+              {x.needsConsent && <td className="main">{s.answer === 'yes' ? <Badge tone="good">Yes</Badge> : s.answer === 'no' ? <Badge tone="bad">No</Badge> : <span className="muted">Waiting</span>} <RowMore of={s.name} /></td>}
               {x.needsConsent && (
                 <td className="small">
                   {s.signedName}
                   {s.respondedAt && <div className="muted">{fmtDate(s.respondedAt)}</div>}
                 </td>
               )}
-              {x.feeCents > 0 && <td>{s.paid ? <Badge tone="good">Paid</Badge> : s.answer === 'no' ? <span className="muted">Not going</span> : <span className="muted">Not paid</span>}</td>}
+              {x.feeCents > 0 && <td className={x.needsConsent ? undefined : 'main'}>{s.paid ? <Badge tone="good">Paid</Badge> : s.answer === 'no' ? <span className="muted">Not going</span> : <span className="muted">Not paid</span>}</td>}
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
       <Err msg={act.error} />
     </div>
   );
@@ -1024,7 +1031,7 @@ export function DistrictPage() {
           <div className="mid-num">{money(sum((x) => x.spendCents))}</div>
         </div>
       </div>
-      <table>
+      <Table>
         <thead>
           <tr>
             <th>School</th>
@@ -1050,7 +1057,7 @@ export function DistrictPage() {
               </td>
               <td>{x.students}</td>
               <td>{pct(x.activePct)}</td>
-              <td>
+              <td className="main">
                 <Badge tone={tone(x.average)}>{pct(x.average)}</Badge>
               </td>
               <td>{x.aiScore === null ? '–' : Math.round(x.aiScore)}</td>
@@ -1069,7 +1076,7 @@ export function DistrictPage() {
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
       <p className="muted small">“Answer-seeking” is the share of student tutor messages that asked for answers or tried to trick the tutor. The tutor refused all of them.</p>
     </div>
   );
@@ -1165,7 +1172,7 @@ export function SyncTab() {
               {!!result.summary.errors && <Badge tone="bad">{result.summary.errors} problems</Badge>}
             </div>
           </div>
-          <table className="compact top-gap">
+          <Table className="compact top-gap">
             <tbody>
               {result.changes.slice(0, 200).map((ch, i) => (
                 <tr key={i}>
@@ -1179,13 +1186,13 @@ export function SyncTab() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
       <div className="card">
         <h3 className="no-margin">Class codes</h3>
         <p className="muted small">Set each class's code from the school system, for example SBI2D-01. Classes without a code are never changed by the sync.</p>
-        <table className="compact">
+        <Table className="compact">
           <tbody>
             {d.data.classes.map((k) => (
               <tr key={k.id}>
@@ -1206,12 +1213,12 @@ export function SyncTab() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       </div>
       {d.data.runs.length > 0 && (
         <div className="card">
           <h3 className="no-margin">History</h3>
-          <table className="compact top-gap">
+          <Table className="compact top-gap">
             <tbody>
               {d.data.runs.map((r) => (
                 <tr key={r.id}>
@@ -1225,7 +1232,7 @@ export function SyncTab() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
     </>

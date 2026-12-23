@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ClassSummary, CurriculumView } from '../../shared';
 import { api, fmtDate, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, useAction, sure } from '../ui';
+import { Badge, Empty, Err, Field, Table, sure, useAction } from '../ui';
 
 // ---------- grading assistant ----------
 interface Suggestion {
@@ -285,7 +285,7 @@ export function UnitPlannerTab({ classId }: { classId: string }) {
       {preview && (
         <section className="card">
           <h3>Plan preview</h3>
-          <table>
+          <Table>
             <thead>
               <tr>
                 <th>Assignment</th>
@@ -308,7 +308,7 @@ export function UnitPlannerTab({ classId }: { classId: string }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </section>
       )}
       {made && (

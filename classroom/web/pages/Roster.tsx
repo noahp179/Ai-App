@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { api } from '../api';
-import { Badge, Err, useAction } from '../ui';
+import { Badge, Err, Table, useAction } from '../ui';
 
 type Row = { line: number; name: string; email: string; group: string; error: string | null; status: 'error' | 'already' | 'enroll' | 'new'; password: string | null };
 
@@ -72,7 +72,7 @@ export function RosterImport({ classId, onDone }: { classId: string; onDone: () 
             {count('error') > 0 && <Badge tone="bad">{count('error')} {count('error') === 1 ? 'line' : 'lines'} to fix</Badge>}
           </div>
           <div className="table-wrap">
-            <table className="compact">
+            <Table className="compact">
               <thead>
                 <tr>
                   <th>Line</th>
@@ -105,7 +105,7 @@ export function RosterImport({ classId, onDone }: { classId: string; onDone: () 
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           </div>
           {applied ? (
             <p className="ok small">Done. Give each new student their temporary password, or they can use Sign in with Google or Microsoft. This is the only time the passwords are shown.</p>

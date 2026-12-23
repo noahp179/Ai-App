@@ -2,7 +2,7 @@ import { PeerReviewTeacherCard } from './Growth';
 import { useEffect, useState } from 'react';
 import { type Assignment, type GradeView } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Loading, pct, tone, useAction } from '../ui';
+import { Badge, Empty, Err, Loading, Table, pct, tone, useAction } from '../ui';
 import { InsightsCard } from './Learning';
 import { GradingAssistant, ShareButton } from './TeacherTools';
 import { MisconceptionsCard } from './Tutoring';
@@ -17,6 +17,8 @@ interface SubRow {
   submittedAt: string | null;
   grade: GradeView | null;
 }
+
+const status = (s: SubRow) => (s.submittedAt ? `Submitted ${fmtDate(s.submittedAt).replace(/, [^,]*$/, '')}` : s.startedAt ? 'In progress' : 'Not started');
 
 export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }) {
   const a = useLoad<Assignment>(`/assignments/${assignmentId}`);
@@ -45,7 +47,7 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
           <div className="muted">
             {[
               x.dueAt && `Due ${fmtDate(x.dueAt)}`,
-              x.status === 'published' && subs.data && `${rows.filter((s) => s.submittedAt).length} of ${rows.length} turned in`,
+              x.status === 'published' && subs.data && `${rows.filter((s) => s.submittedAt).length} of ${rows.length} submitted`,
               avg !== null && `${pct(avg)} average`,
               aiAvg !== null && `AI-use score ${Math.round(aiAvg)}`,
             ]
@@ -74,11 +76,11 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
         <Empty>{x.status === 'template' ? 'This is a template. Auto-assign rules post copies of it.' : 'This is a draft. Post it to assign it.'}</Empty>
       ) : (
         <>
-          <table>
+          <Table>
             <thead>
               <tr>
                 <th>Student</th>
-                <th>Status</th>
+                <th className="phone-hide">Status</th>
                 <th className="phone-hide">Work</th>
                 <th className="phone-hide">AI use</th>
                 <th>Final</th>
@@ -90,11 +92,12 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
                 <tr key={s.studentId}>
                   <td>
                     <a href={`#/work/${x.id}/${s.studentId}`}>{s.studentName}</a>
+                    <span className="phone-only muted">{status(s)}</span>
                   </td>
-                  <td>{s.submittedAt ? `Turned in ${fmtDate(s.submittedAt).replace(/, [^,]*$/, '')}` : s.startedAt ? 'Working' : 'Not started'}</td>
+                  <td className="phone-hide">{status(s)}</td>
                   <td className="phone-hide">{s.grade ? `${s.grade.workScore} / ${s.grade.workMax}` : '–'}</td>
                   <td className="phone-hide">{s.grade ? (s.grade.aiScore === null ? 'No AI' : Math.round(s.grade.aiScore)) : '–'}</td>
-                  <td>
+                  <td className="main">
                     {s.grade && (
                       <Badge tone={s.grade.needsReview ? 'warn' : tone(s.grade.finalPercent)}>{s.grade.needsReview ? 'To grade' : pct(s.grade.finalPercent)}</Badge>
                     )}
@@ -103,7 +106,7 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
           <GradingAssistant assignmentId={x.id} waiting={waiting.length} onDone={() => subs.reload()} />
           <details className="fold section-fold">
             <summary>

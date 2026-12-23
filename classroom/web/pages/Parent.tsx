@@ -7,7 +7,7 @@ import { AppFrame, type NavGroup } from '../Nav';
 import { AccountPage } from './Account';
 import type { ChildSummary, DigestView, Me } from '../../shared';
 import { api, greetName, useLoad, useRoute } from '../api';
-import { Badge, Empty, Err, Field, Loading, pct, tone, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Table, pct, tone, useAction } from '../ui';
 import { ReportCardLinks, ReportCardPage } from './Marks';
 import { MessagesPage, useUnreadMessages } from './Messages';
 import { AbsencesPage, AlertsPage, LunchBusPage, NewsPage, ParentEventsPage } from './Family';
@@ -146,9 +146,9 @@ function ChildCard({ child }: { child: ChildSummary }) {
         <h2 className="no-margin">
           <a href={`#/parent/${child.id}`}>{child.name}</a>
         </h2>
-        {missing > 0 && <Badge tone="bad">{missing} missing</Badge>}
+        {missing > 0 && <Badge tone="bad">{missing} overdue</Badge>}
       </div>
-      <table className="compact stack">
+      <Table className="compact">
         <thead>
           <tr>
             <th>Class</th>
@@ -163,15 +163,15 @@ function ChildCard({ child }: { child: ChildSummary }) {
               <td>
                 <strong>{k.name}</strong>
               </td>
-              <td data-label="Teacher">{k.teacherName}</td>
-              <td data-label="Average">
+              <td className="nowrap">{k.teacherName}</td>
+              <td className="main">
                 <Badge tone={tone(k.average)}>{pct(k.average)}</Badge>
               </td>
-              <td className="small" data-label="Latest grade">{k.recent[0] ? `${k.recent[0].title}: ${pct(k.recent[0].percent)}` : <span className="muted">None yet</span>}</td>
+              <td className="small">{k.recent[0] ? `${k.recent[0].title}: ${pct(k.recent[0].percent)}` : <span className="muted">None yet</span>}</td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
       <div className="row between wrap">
         <div>
           <h4>Coming up</h4>
@@ -224,7 +224,7 @@ function ChildPage({ child, error }: { child: ChildSummary | null; error: string
           </div>
           {k.missing.length > 0 && (
             <p className="error small">
-              Missing: {k.missing.map((m) => `${m.title}${m.dueAt ? ` (due ${fmtDay(m.dueAt)})` : ''}`).join(', ')}
+              Overdue: {k.missing.map((m) => `${m.title}${m.dueAt ? ` (due ${fmtDay(m.dueAt)})` : ''}`).join(', ')}
             </p>
           )}
           {k.skills.filter((x) => !/^No weak spots/.test(x)).length > 0 && (
@@ -242,7 +242,7 @@ function ChildPage({ child, error }: { child: ChildSummary | null; error: string
           {k.recent.length === 0 ? (
             <p className="muted small">No grades yet.</p>
           ) : (
-            <table className="compact stack">
+            <Table className="compact">
               <thead>
                 <tr>
                   <th>Work</th>
@@ -257,19 +257,19 @@ function ChildPage({ child, error }: { child: ChildSummary | null; error: string
                     <td>
                       <strong>{r.title}</strong>
                     </td>
-                    <td data-label="Grade">
+                    <td className="main">
                       <Badge tone={tone(r.percent)}>{pct(r.percent)}</Badge>
                     </td>
                     {k.recent.some((x) => x.comment) && (
-                      <td className="small" data-label={r.comment ? 'Teacher comment' : undefined}>
+                      <td className="small">
                         {r.comment}
                       </td>
                     )}
-                    <td className="small muted" data-label="Graded">{fmtDay(r.gradedAt)}</td>
+                    <td className="small muted">{fmtDay(r.gradedAt)}</td>
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           )}
         </div>
       ))}
@@ -289,7 +289,7 @@ function DigestPage({ studentId, name }: { studentId: string; name: string }) {
   const [n, setN] = useState(0);
   const { data, error } = useLoad<DigestView & { language?: string; translatedBy?: string }>(`/parent/digest/${studentId}${week ? `?week=${week}` : ''}`, [n]);
   return (
-    <div className="page">
+    <div className="page narrow-page">
       <div className="row between">
         <h1>{name ? `${name.split(' ')[0]}'s weekly summary` : 'Weekly summary'}</h1>
         {data && (
