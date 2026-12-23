@@ -168,10 +168,9 @@ export function StudentProfilePage({ classId, studentId }: { classId: string; st
           </div>
         </div>
         <div className="card stat">
-          <div className="muted small">Overdue · late · to grade</div>
-          <div className="mid-num">
-            {s.missing} · {s.late} · {s.toReview}
-          </div>
+          <div className="muted small">Overdue</div>
+          <div className="mid-num">{s.missing}</div>
+          {s.late + s.toReview > 0 && <div className="muted small">{[s.late > 0 && `${s.late} handed in late`, s.toReview > 0 && `${s.toReview} to grade`].filter(Boolean).join(', ')}</div>}
         </div>
       </div>
       <div className="profile-insights">

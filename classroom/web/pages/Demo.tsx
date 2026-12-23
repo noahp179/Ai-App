@@ -12,7 +12,7 @@ export const DEMO_PEOPLE: { who: Who; label: string; email: string }[] = [
   { who: 'teacher', label: 'Teacher', email: 'teacher@demo.teachaid' },
   { who: 'student', label: 'Student', email: 'ava@demo.teachaid' },
   { who: 'parent', label: 'Parent', email: 'parent@demo.teachaid' },
-  { who: 'admin', label: 'Administrator', email: 'admin@demo.teachaid' },
+  { who: 'admin', label: 'Admin', email: 'admin@demo.teachaid' },
 ];
 const whoOf = (me: Me): Who => me.role;
 
