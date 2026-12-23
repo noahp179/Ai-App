@@ -1192,7 +1192,7 @@ export function SyncTab() {
                 <td>
                   <strong>{k.name}</strong>
                   <div className="muted small">
-                    {k.teacher} · {k.students} students
+                    {k.teacher} · {k.students} student{k.students === 1 ? '' : 's'}
                   </div>
                 </td>
                 <td>

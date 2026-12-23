@@ -13,7 +13,7 @@ interface PrepItem {
 interface PrepClass {
   classId: string;
   className: string;
-  test: { title: string; at: string; assignmentId: string | null };
+  test: { title: string; at: string; allDay: boolean; assignmentId: string | null };
   weak: { code: string; description: string; mastery: number | null }[];
   plan: { date: string; items: PrepItem[] }[];
 }
@@ -151,7 +151,7 @@ function ExamPrepTab() {
             <div>
               <h3 className="no-margin">{k.test.title}</h3>
               <div className="muted small">
-                {k.className} · {fmtDate(k.test.at)}
+                {k.className} · {k.test.allDay ? fmtDate(k.test.at).replace(/, [^,]*$/, '') : fmtDate(k.test.at)}
               </div>
             </div>
             <PracticeTestButton classId={k.classId} />

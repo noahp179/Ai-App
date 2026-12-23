@@ -5502,9 +5502,9 @@ export function createClassroomServer(opts: ClassroomOptions) {
        ORDER BY due LIMIT 1`,
       [studentId, classId, now(opts), horizon],
     );
-    const e = db.get<{ id: string; title: string; starts_at: string }>("SELECT id, title, starts_at FROM class_events WHERE class_id = ? AND kind = 'test' AND starts_at > ? AND starts_at <= ? ORDER BY starts_at LIMIT 1", [classId, now(opts), horizon]);
-    if (a && (!e || a.due <= e.starts_at)) return { title: a.title, at: a.due, assignmentId: a.id };
-    return e ? { title: e.title, at: e.starts_at, assignmentId: null } : null;
+    const e = db.get<{ id: string; title: string; starts_at: string; all_day: number }>("SELECT id, title, starts_at, all_day FROM class_events WHERE class_id = ? AND kind = 'test' AND starts_at > ? AND starts_at <= ? ORDER BY starts_at LIMIT 1", [classId, now(opts), horizon]);
+    if (a && (!e || a.due <= e.starts_at)) return { title: a.title, at: a.due, allDay: false, assignmentId: a.id };
+    return e ? { title: e.title, at: e.starts_at, allDay: !!e.all_day, assignmentId: null } : null;
   };
   route('GET', '/me/exam-prep', (c) => {
     const u = requireStudent(c);
