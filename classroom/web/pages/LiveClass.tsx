@@ -1,9 +1,11 @@
 // Round 14, live classroom: quiz game, focus mode, seating plans and groups, substitute plan and hall passes.
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useOn } from '../useOn';
 import { FeedbackCard } from './StudentTools';
 import { useEffect, useRef, useState } from 'react';
 import type { FocusRoster, FocusSession, HallPass, LiveNow, QuestionBank, QuizView, SeatingPlan, SubPlanClass } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Loading, Md, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, Table, sure, useAction } from '../ui';
 
 const clock = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, '0')}`;
 /** Re-renders every so often, for timers. */
@@ -200,7 +202,7 @@ export function SchoolPassesTab() {
         <Empty>No passes yet today.</Empty>
       ) : (
         <div className="table-wrap">
-          <table>
+          <Table>
             <thead>
               <tr>
                 <th>Student</th>
@@ -223,7 +225,7 @@ export function SchoolPassesTab() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
     </div>
@@ -327,7 +329,7 @@ export function FocusModeCard({ classId }: { classId: string }) {
               ))}
             </select>
           </Field>
-          <button className="primary" disabled={a.busy} onClick={() => a.run(async () => (await api('POST', `/classes/${classId}/focus-mode`, { assignmentId: target, minutes }), reload()))}>
+          <button disabled={a.busy} onClick={() => a.run(async () => (await api('POST', `/classes/${classId}/focus-mode`, { assignmentId: target, minutes }), reload()))}>
             Start focus mode
           </button>
         </div>
@@ -415,7 +417,7 @@ export function QuizStartCard({ classId }: { classId: string }) {
               ))}
             </select>
           </Field>
-          <button className="primary" disabled={a.busy || !usable.length} onClick={() => a.run(async () => go(`quiz/${(await api<{ id: string }>('POST', `/classes/${classId}/quizzes`, { bankId: bankId || usable[0]!.id, count, seconds })).id}`))}>
+          <button disabled={a.busy || !usable.length} onClick={() => a.run(async () => go(`quiz/${(await api<{ id: string }>('POST', `/classes/${classId}/quizzes`, { bankId: bankId || usable[0]!.id, count, seconds })).id}`))}>
             Open the lobby
           </button>
         </div>
@@ -463,7 +465,7 @@ export function QuizPage({ quizId }: { quizId: string }) {
         </div>
         {g.isHost ? (
           <div className="row">
-            {g.state !== 'done' && <button onClick={() => post('end')}>End quiz</button>}
+            {g.state !== 'done' && <button onClick={() => sure('End the quiz for everyone now? It can’t be restarted.', 'End quiz', () => post('end'))}>End quiz</button>}
             {g.state !== 'done' && (
               <button className="primary" disabled={a.busy || (g.state === 'lobby' && g.players.length === 0)} onClick={() => post('next')}>
                 {g.state === 'lobby' ? 'Start' : g.state === 'question' ? 'Show the answer' : g.index + 1 >= g.total ? 'Final scores' : 'Next question'}
@@ -582,10 +584,11 @@ const short = (n: string) => {
 };
 export function RoomTab({ classId }: { classId: string }) {
   const { data, error } = useLoad<Room>(`/classes/${classId}/room`);
+  const on = useOn();
   if (!data) return <Loading error={error} />;
   return (
     <div className="stack">
-      <QuizStartCard classId={classId} />
+      {on('quizzes') && <QuizStartCard classId={classId} />}
       <FocusModeCard classId={classId} />
       <FeedbackCard classId={classId} />
       <div className="room-grid">
@@ -627,7 +630,7 @@ function NamePicker({ students }: { students: Room['students'] }) {
         {show || 'Ready'}
       </div>
       <div className="row between">
-        <button className="primary" disabled={spin || !here.length} onClick={pick}>
+        <button disabled={spin || !here.length} onClick={pick}>
           Pick someone
         </button>
         <span className="muted small">
@@ -660,7 +663,7 @@ function GroupMaker({ classId, students }: { classId: string; students: Room['st
             <option value="random">Random</option>
           </select>
         </Field>
-        <button className="primary" disabled={a.busy} onClick={() => a.run(async () => (setSaved(false), setGroups((await api<{ groups: { id: string; name: string }[][] }>('POST', `/classes/${classId}/make-groups`, { size, mode, skip: away })).groups)))}>
+        <button disabled={a.busy} onClick={() => a.run(async () => (setSaved(false), setGroups((await api<{ groups: { id: string; name: string }[][] }>('POST', `/classes/${classId}/make-groups`, { size, mode, skip: away })).groups)))}>
           {groups.length ? 'Shuffle again' : 'Make groups'}
         </button>
       </div>
@@ -763,7 +766,7 @@ function SeatGrid({ plan, name, away, held, onSeat }: { plan: SeatingPlan; name:
           const id = plan.seats[at];
           const cls = `seat ${id ? '' : 'free'} ${id && away?.(id) ? 'away' : ''} ${id && held === id ? 'held' : ''}`;
           return onSeat ? (
-            <button key={at} className={cls} onClick={() => onSeat(at)} aria-label={id ? name(id) : 'Empty seat'}>
+            <button key={at} className={cls} onClick={() => onSeat(at)} aria-label={id ? `${short(name(id))}, ${name(id)}` : 'Empty seat'}>
               {id ? short(name(id)) : ''}
             </button>
           ) : (
@@ -789,7 +792,7 @@ function RoutinesCard({ classId, initial }: { classId: string; initial: string }
       </div>
       <textarea rows={4} className="mt" aria-label="Notes and routines" placeholder="Phones go in the bin at the door. Sam can help with the projector. Ask Mr. Okafor in room 210 if you need anything." value={text} onChange={(e) => (setSaved(false), setText(e.target.value))} />
       <div className="row mt">
-        <button className="primary" disabled={a.busy} onClick={() => a.run(async () => (await api('PUT', `/classes/${classId}/routines`, { routines: text }), setSaved(true)))}>
+        <button disabled={a.busy} onClick={() => a.run(async () => (await api('PUT', `/classes/${classId}/routines`, { routines: text }), setSaved(true)))}>
           Save
         </button>
         {saved && <span className="ok">Saved</span>}
@@ -800,43 +803,53 @@ function RoutinesCard({ classId, initial }: { classId: string; initial: string }
 }
 
 // ---------- substitute plan ----------
-export function SubPlanPage() {
-  const [date, setDate] = useState('');
-  const { data, error } = useLoad<{ date: string; teacherName: string; classes: SubPlanClass[] }>(`/me/sub-plan${date ? `?date=${date}` : ''}`);
+type SubPlanDay = { date: string; dayLabel: string; closed: string; past: boolean; teacherName: string; classes: SubPlanClass[] };
+const shiftDay = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+
+/** Everything a substitute needs for one day. Teachers can write a plan for just that day; it prints as it reads. */
+export function SubPlanPage({ day }: { day?: string }) {
+  const { data, error, reload } = useLoad<SubPlanDay>(`/me/sub-plan${day ? `?date=${day}` : ''}`);
   if (!data) return <Loading page error={error} />;
   const t = (hm: string) => new Date(`2026-01-01T${hm}`).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const long = new Date(`${data.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  const writes = data.classes.some((k) => k.canEdit);
   return (
-    <div className="page print-page">
-      <div className="card no-print print-tools">
-        <div className="row wrap between">
-          <label className="row">
-            Day
-            <input type="date" value={data.date} onChange={(e) => setDate(e.target.value)} />
-          </label>
-          <div className="row">
-            <span className="muted small">Add a substitute under a class’s Students tab and they see this in TeachAID too.</span>
-            <button className="primary" onClick={() => window.print()}>
-              Print or save as PDF
-            </button>
-          </div>
+    <div className="page print-page sub-plan-page">
+      <h1 className="no-print">Substitute plan</h1>
+      {writes && !data.past && <p className="muted no-print">Pick a day and write what the substitute should do. It changes that day only. Your lessons stay as they are.</p>}
+      <div className="row between wrap toolbar no-print">
+        <div className="row day-step">
+          <button aria-label="Day before" onClick={() => go(`sub-plan/${shiftDay(data.date, -1)}`)}>
+            <ChevronLeft size={20} />
+          </button>
+          <input type="date" aria-label="Day" value={data.date} onChange={(e) => e.target.value && go(`sub-plan/${e.target.value}`)} />
+          <button aria-label="Day after" onClick={() => go(`sub-plan/${shiftDay(data.date, 1)}`)}>
+            <ChevronRight size={20} />
+          </button>
         </div>
+        {data.classes.length > 0 && <button onClick={() => window.print()}>Print or save as PDF</button>}
       </div>
       <article className="paper sub-plan">
         <header>
-          <h1>Substitute plan for {data.teacherName}</h1>
-          <div>{new Date(`${data.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</div>
+          <h2 className="paper-title">{data.teacherName}</h2>
+          <div>
+            {long}
+            {data.dayLabel && `, ${data.dayLabel}`}
+          </div>
         </header>
-        {data.classes.length === 0 && <p>No classes meet on this day.</p>}
+        {data.classes.length === 0 && <p>{data.closed ? `No school: ${data.closed}.` : 'No classes meet on this day.'}</p>}
         {data.classes.map((k) => {
           const helped = k.students.filter((s) => s.supports);
           return (
             <section key={`${k.classId}-${k.starts}`}>
               <h2>
-                {t(k.starts)} to {t(k.ends)}: {k.className}
-                {k.room && `, room ${k.room}`}
+                {k.className}
+                <span className="sub-when">
+                  {t(k.starts)} to {t(k.ends)}
+                  {k.room && `, room ${k.room}`}
+                </span>
               </h2>
-              <h3>Lesson{k.lesson ? `: ${k.lesson.title}` : ''}</h3>
-              {k.lesson ? <Md text={k.lesson.plan || 'No written plan.'} /> : <p>No lesson plan saved for today. Students can work on what’s due.</p>}
+              <DayPlan k={k} day={data.date} past={data.past} onSaved={reload} />
               {!!k.lesson?.files.length && (
                 <p>
                   Files:{' '}
@@ -886,5 +899,50 @@ export function SubPlanPage() {
         })}
       </article>
     </div>
+  );
+}
+
+/** The plan for one class on one day: written for the substitute if there is one, otherwise the usual lesson. */
+function DayPlan({ k, day, past, onSaved }: { k: SubPlanClass; day: string; past: boolean; onSaved: () => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const a = useAction();
+  const usual = k.lesson ? [k.lesson.title, k.lesson.plan].filter(Boolean).join('\n\n') : '';
+  const url = `/classes/${k.classId}/sub-plan/${day}`;
+  const save = () => a.run(async () => (await api('PUT', url, { plan: text }), setText(null), onSaved()));
+  if (text !== null)
+    return (
+      <div className="no-print">
+        <Field label={`What should the substitute do in ${k.className}?`} hint="Write it in order, with times. Say where to find anything they need.">
+          <textarea rows={8} autoFocus value={text} placeholder={'1. Take attendance (5 min)\n2. Students read pages 40 to 45 (20 min)\n3. Questions 1 to 6 in notebooks (30 min)'} onChange={(e) => setText(e.target.value)} />
+        </Field>
+        <Err msg={a.error} />
+        <div className="row wrap">
+          <button className="primary" disabled={a.busy || !text.trim()} onClick={save}>
+            Save plan
+          </button>
+          <button disabled={a.busy} onClick={() => setText(null)}>
+            Cancel
+          </button>
+          {usual && text !== usual && !text.trim() && <button onClick={() => setText(usual)}>Start from my lesson</button>}
+        </div>
+      </div>
+    );
+  return (
+    <>
+      <h3>{k.subPlan ? 'Plan for this day' : `Lesson${k.lesson ? `: ${k.lesson.title}` : ''}`}</h3>
+      {k.subPlan ? <Md text={k.subPlan.text} /> : k.lesson ? <Md text={k.lesson.plan || 'No written plan.'} /> : <p>No lesson is planned for this day. Students can work on what’s due.</p>}
+      {k.canEdit && !past && (
+        <div className="row wrap no-print day-plan-tools">
+          <button onClick={() => setText(k.subPlan?.text ?? '')}>{k.subPlan ? 'Change plan' : 'Write a plan for this day'}</button>
+          {k.subPlan && (
+            <button className="link danger" onClick={() => sure('Remove this plan? The substitute will see your usual lesson instead.', 'Remove plan', () => a.run(async () => (await api('DELETE', url), onSaved())))}>
+              Remove
+            </button>
+          )}
+          {k.coveredBy ? <span className="muted small">{k.coveredBy} is covering and sees this.</span> : <a href={`#/class/${k.classId}/roster`}>Choose a substitute</a>}
+        </div>
+      )}
+      <Err msg={a.error} />
+    </>
   );
 }

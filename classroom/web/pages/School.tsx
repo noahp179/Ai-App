@@ -1,21 +1,26 @@
-import { ResetPassword } from './Account';
 import { AiPolicyBuilder, PaymentSettings, SyncTab } from './Community';
 import { CounsellorSetting } from './Growth';
 import { useEffect, useState } from 'react';
 import type { AiUsageView, SchoolOverview } from '../../shared';
 import { api, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Loading, pct, tone, useAction, GroupedTabs, type TabGroup } from '../ui';
+import { Badge, Empty, Err, Field, GroupedTabs, Loading, type TabGroup, RowMore, Table, pct, tone, useAction } from '../ui';
 import { MarksSettings } from './Marks';
 import { SchoolAttendanceTab } from './Daily';
 import { SchoolLibraryTab } from './AiLearning';
-import { EmergencyTab, SchoolSurveysTab, SchoolTimetableTab, SchoolTrainingTab } from './SchoolLife';
+import { EmergencyTab, SchoolSurveysTab, SchoolTrainingTab } from './SchoolLife';
+import { SchoolTimetableTab } from './Timetable';
 import { SchoolFamiliesTab, SchoolLunchBusTab } from './Family';
 import { SchoolVolunteerTab } from './StudentTools';
 import { SchoolPassesTab } from './LiveClass';
 import { QualityTab } from './Tutoring';
 import { MessagesPage } from './Messages';
+import { PeopleTab } from './People';
+import { FillClassesTab } from './FillClasses';
+import { FeaturesTab } from './Features';
+import { useOn } from '../useOn';
 
 interface School {
+  publicDemo?: boolean;
   name: string;
   teacherCode: string | null;
   isAdmin: boolean;
@@ -26,13 +31,14 @@ interface School {
 
 const SCHOOL_TABS: TabGroup[] = [
   { id: 'overview-area', label: 'Overview', tabs: [{ id: 'overview', label: 'Overview' }] },
+  { id: 'people-area', label: 'People', tabs: [{ id: 'people', label: 'People' }] },
   {
     id: 'safety',
     label: 'Safety',
     tabs: [
       { id: 'attendance', label: 'Attendance' },
       { id: 'emergency', label: 'Emergency alerts' },
-      { id: 'passes', label: 'Hall passes' },
+      { id: 'passes', label: 'Hall passes', part: 'passes' },
       { id: 'messages', label: 'Message log' },
     ],
   },
@@ -41,9 +47,9 @@ const SCHOOL_TABS: TabGroup[] = [
     label: 'Families',
     tabs: [
       { id: 'families', label: 'Parents and guardians' },
-      { id: 'lunch-bus', label: 'Cafeteria and buses' },
-      { id: 'volunteer', label: 'Volunteer hours' },
-      { id: 'surveys', label: 'Surveys' },
+      { id: 'lunch-bus', label: 'Cafeteria and buses', part: 'lunchBus' },
+      { id: 'volunteer', label: 'Volunteer hours', part: 'volunteer' },
+      { id: 'surveys', label: 'Surveys', part: 'surveys' },
     ],
   },
   {
@@ -51,7 +57,8 @@ const SCHOOL_TABS: TabGroup[] = [
     label: 'Staff and timetable',
     tabs: [
       { id: 'timetable', label: 'Timetable' },
-      { id: 'training', label: 'Staff training' },
+      { id: 'fill-classes', label: 'Fill classes' },
+      { id: 'training', label: 'Staff training', part: 'training' },
     ],
   },
   {
@@ -69,6 +76,7 @@ const SCHOOL_TABS: TabGroup[] = [
     label: 'Settings',
     tabs: [
       { id: 'settings', label: 'School settings' },
+      { id: 'features', label: 'Features' },
       { id: 'sync', label: 'Class lists' },
       { id: 'sign-in', label: 'Sign-in' },
     ],
@@ -76,16 +84,19 @@ const SCHOOL_TABS: TabGroup[] = [
 ];
 
 export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; tab: string; extra?: string; meId: string }) {
-  if (!isAdmin) return <SettingsPage meId={meId} />;
+  const on = useOn();
+  if (!isAdmin) return <SettingsPage />;
   const t = SCHOOL_TABS.some((g) => g.tabs.some((x) => x.id === tab)) ? tab : 'overview';
   return (
     <div className="page">
-      <h1>School</h1>
+      <h1>{SCHOOL_TABS.flatMap((g) => g.tabs).find((x) => x.id === t)!.label}</h1>
       <GroupedTabs active={t} onChange={(x) => go(`school/${x}`)} groups={SCHOOL_TABS} />
       {t === 'overview' && <OverviewTab />}
+      {t === 'people' && <PeopleTab key={extra} find={extra} />}
       {t === 'attendance' && <SchoolAttendanceTab />}
       {t === 'emergency' && <EmergencyTab />}
       {t === 'timetable' && <SchoolTimetableTab />}
+      {t === 'fill-classes' && <FillClassesTab />}
       {t === 'surveys' && <SchoolSurveysTab />}
       {t === 'training' && <SchoolTrainingTab />}
       {t === 'families' && <SchoolFamiliesTab />}
@@ -98,14 +109,15 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
       {t === 'quality' && <QualityTab />}
       {t === 'ai-policy' && <AiPolicyBuilder />}
       {t === 'sync' && <SyncTab />}
+      {t === 'features' && <FeaturesTab />}
       {t === 'sign-in' && <SignInTab />}
       {t === 'settings' && (
-        <>
-          <SettingsPage embedded meId={meId} />
+        <div className="settings">
+          <SettingsPage embedded />
           <MarksSettings />
-          <CounsellorSetting />
-          <PaymentSettings />
-        </>
+          {on('moods') && <CounsellorSetting />}
+          {on('forms') && <PaymentSettings />}
+        </div>
       )}
     </div>
   );
@@ -119,6 +131,45 @@ const KIND_LABEL: Record<string, string> = {
 };
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const shortDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+/** One row per student, even when they are struggling in more than one class. */
+const byStudent = (rows: SchoolOverview['atRisk']) => {
+  const all = new Map<string, SchoolOverview['atRisk']>();
+  for (const r of rows) all.set(r.studentId, [...(all.get(r.studentId) ?? []), r]);
+  return [...all.values()];
+};
+
+function SupportList({ rows }: { rows: SchoolOverview['atRisk'] }) {
+  const [all, setAll] = useState(false);
+  const people = byStudent(rows);
+  const shown = people.slice(0, all ? undefined : 10);
+  return (
+    <section>
+      <h2 className="section-title">Students who may need support</h2>
+      {rows.length === 0 ? (
+        <Empty>No students are below 60% or missing 2 or more pieces of work.</Empty>
+      ) : (
+        <ul className="plain card support-list">
+          {shown.map((one) => (
+            <li key={one[0]!.studentId}>
+              <a href={`#/class/${one[0]!.classId}/student/${one[0]!.studentId}`}>
+                <span>
+                  <strong>{one[0]!.name}</strong>
+                  <span className="muted small">{one.map((r) => `${r.className} ${pct(r.average)}${r.missing > 0 ? `, ${r.missing} overdue` : ''}`).join(' · ')}</span>
+                </span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+      {shown.length < people.length && (
+        <button className="link" onClick={() => setAll(true)}>
+          Show all {people.length}
+        </button>
+      )}
+    </section>
+  );
+}
 
 function OverviewTab() {
   const { data, error } = useLoad<SchoolOverview>('/school/overview');
@@ -142,7 +193,7 @@ function OverviewTab() {
         ))}
       </div>
       <h2 className="section-title">Classes</h2>
-      <table className="compact">
+      <Table fold className="compact">
         <thead>
           <tr>
             <th>Class</th>
@@ -150,7 +201,7 @@ function OverviewTab() {
             <th>Students</th>
             <th>Average</th>
             <th>AI-use score</th>
-            <th>Missing work</th>
+            <th>Overdue work</th>
             <th>Flagged chats (7 days)</th>
             <th>Posted (30 days)</th>
           </tr>
@@ -161,10 +212,11 @@ function OverviewTab() {
               <td>
                 <strong>{k.name}</strong>
               </td>
-              <td>{k.teacherName}</td>
+              <td className="nowrap">{k.teacherName}</td>
               <td>{k.students}</td>
-              <td>
+              <td className="main">
                 <Badge tone={tone(k.average)}>{pct(k.average)}</Badge>
+                <RowMore of={k.name} />
               </td>
               <td>{k.aiAverage === null ? '–' : Math.round(k.aiAverage)}</td>
               <td>{k.missing > 0 ? <Badge tone="bad">{k.missing}</Badge> : 0}</td>
@@ -173,7 +225,7 @@ function OverviewTab() {
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
       <div className="split even">
         <div className="card">
           <h3>Student AI use, last 14 days</h3>
@@ -210,7 +262,7 @@ function OverviewTab() {
         </div>
         <div className="card">
           <h3>Teachers</h3>
-          <table className="compact">
+          <Table className="compact">
             <thead>
               <tr>
                 <th>Teacher</th>
@@ -222,45 +274,22 @@ function OverviewTab() {
             <tbody>
               {data.teachers.map((x) => (
                 <tr key={x.id}>
-                  <td>{x.name}</td>
-                  <td>{x.classes}</td>
-                  <td>{x.posted30d}</td>
-                  <td>{x.toGrade > 0 ? <Badge tone="warn">{x.toGrade}</Badge> : 0}</td>
+                  <td>
+                    {x.name}
+                    <span className="phone-only muted">
+                      {x.classes} {x.classes === 1 ? 'class' : 'classes'}, {x.posted30d} posted in 30 days, {x.toGrade} to grade
+                    </span>
+                  </td>
+                  <td className="phone-hide">{x.classes}</td>
+                  <td className="phone-hide">{x.posted30d}</td>
+                  <td className="phone-hide">{x.toGrade > 0 ? <Badge tone="warn">{x.toGrade}</Badge> : 0}</td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       </div>
-      <h2 className="section-title">Students who may need support</h2>
-      {data.atRisk.length === 0 ? (
-        <Empty>No students are below 60% or missing 3 or more pieces of work.</Empty>
-      ) : (
-        <table className="compact">
-          <thead>
-            <tr>
-              <th>Student</th>
-              <th>Class</th>
-              <th>Average</th>
-              <th>Missing</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.atRisk.map((r) => (
-              <tr key={`${r.studentId}${r.classId}`}>
-                <td>
-                  <a href={`#/class/${r.classId}/student/${r.studentId}`}>{r.name}</a>
-                </td>
-                <td>{r.className}</td>
-                <td>
-                  <Badge tone={tone(r.average)}>{pct(r.average)}</Badge>
-                </td>
-                <td>{r.missing}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      <SupportList rows={data.atRisk} />
     </div>
   );
 }
@@ -324,7 +353,7 @@ function AiUsageTab() {
             ))}
           </div>
           <h3>By feature</h3>
-          <table className="compact">
+          <Table keep className="compact">
             <tbody>
               {data.byFeature.map((x) => (
                 <tr key={x.feature}>
@@ -336,11 +365,11 @@ function AiUsageTab() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
         <div className="card">
           <h3>By class</h3>
-          <table className="compact">
+          <Table keep className="compact">
             <tbody>
               {data.byClass.map((x) => (
                 <tr key={x.classId ?? 'none'}>
@@ -352,7 +381,7 @@ function AiUsageTab() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
           {data.topStudents.length > 0 && (
             <>
               <h3>Heaviest tutor users this month</h3>
@@ -451,7 +480,7 @@ function SignInTab() {
   );
 }
 
-function SettingsPage({ embedded, meId }: { embedded?: boolean; meId: string }) {
+function SettingsPage({ embedded }: { embedded?: boolean }) {
   const { data, error, reload } = useLoad<School>('/school');
   const [ai, setAi] = useState({ provider: 'demo', model: '', baseUrl: '', key: '' });
   const [name, setName] = useState('');
@@ -486,57 +515,62 @@ function SettingsPage({ embedded, meId }: { embedded?: boolean; meId: string }) 
             <span className="muted small">Share this with teachers at your school so they can create accounts.</span>
           </p>
         )}
-        <h4>Staff</h4>
-        <ul className="plain">
-          {data.teachers.map((t) => (
-            <li key={t.id}>
-              {t.name} <span className="muted">· {t.email} · {t.role === 'admin' ? 'school admin' : 'teacher'}</span> {data.isAdmin && t.id !== meId && <ResetPassword id={t.id} name={t.name} />}
-            </li>
-          ))}
-        </ul>
-      </div>
-      <div className="card narrow">
-        <h3>AI provider</h3>
-        <p className="muted">
-          Every student chat goes through TeachAID's server using the school's key. Students never see the key. The demo tutor gives scripted hints so you can try everything without a key.
-        </p>
-        <Field label="Provider">
-          <select disabled={!data.isAdmin} value={ai.provider} onChange={(e) => setAi({ ...ai, provider: e.target.value, model: data.providers.find((p) => p.id === e.target.value)?.defaultModel ?? '' })}>
-            {data.providers.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        {ai.provider !== 'demo' && (
+        {!embedded && (
           <>
-            <Field label="Model" hint="For example claude-sonnet-5-5 or a model name from your OpenAI account.">
-              <input disabled={!data.isAdmin} value={ai.model} onChange={(e) => setAi({ ...ai, model: e.target.value })} />
-            </Field>
-            {(ai.provider === 'openai_compatible' || ai.provider === 'ollama') && (
-              <Field label="Server address">
-                <input disabled={!data.isAdmin} placeholder="http://127.0.0.1:11434" value={ai.baseUrl} onChange={(e) => setAi({ ...ai, baseUrl: e.target.value })} />
-              </Field>
-            )}
-            <Field label="API key" hint={data.ai.hasKey ? 'A key is saved. Leave blank to keep it.' : provider?.needsKey ? 'Required.' : 'Optional.'}>
-              <input disabled={!data.isAdmin} type="password" value={ai.key} onChange={(e) => setAi({ ...ai, key: e.target.value })} />
-            </Field>
+            <h4>Staff</h4>
+            <ul className="plain">
+              {data.teachers.map((t) => (
+                <li key={t.id}>
+                  {t.name} <span className="muted">· {t.email} · {t.role === 'admin' ? 'school admin' : 'teacher'}</span>
+                </li>
+              ))}
+            </ul>
           </>
         )}
-        <Err msg={a.error} />
-        <div className="row">
-          {data.isAdmin && (
-            <button className="primary" disabled={a.busy} onClick={save}>
-              Save
-            </button>
-          )}
-          <button disabled={a.busy} onClick={() => a.run(async () => setTest(await api('POST', '/school/test-ai')))}>
-            Test the AI
-          </button>
-        </div>
-        {test && <p className={test.ok ? 'ok' : 'error'}>{test.reply}</p>}
       </div>
+      {data.isAdmin && (
+        <div className="card narrow">
+          <h3>AI provider</h3>
+          {data.publicDemo && <p className="notice">In this demo the AI is already set up, so these choices aren’t saved. A real school picks its own provider and adds its key here.</p>}
+          <p className="muted">
+            Every student chat goes through TeachAID's server using the school's key. Students never see the key. The demo tutor gives scripted hints so you can try everything without a key.
+          </p>
+          <Field label="Provider">
+            <select disabled={data.publicDemo} value={ai.provider} onChange={(e) => setAi({ ...ai, provider: e.target.value, model: data.providers.find((p) => p.id === e.target.value)?.defaultModel ?? '' })}>
+              {data.providers.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {ai.provider !== 'demo' && (
+            <>
+              <Field label="Model" hint="For example claude-sonnet-5-5 or a model name from your OpenAI account.">
+                <input disabled={data.publicDemo} value={ai.model} onChange={(e) => setAi({ ...ai, model: e.target.value })} />
+              </Field>
+              {(ai.provider === 'openai_compatible' || ai.provider === 'ollama') && (
+                <Field label="Server address">
+                  <input disabled={data.publicDemo} placeholder="http://127.0.0.1:11434" value={ai.baseUrl} onChange={(e) => setAi({ ...ai, baseUrl: e.target.value })} />
+                </Field>
+              )}
+              <Field label="API key" hint={data.ai.hasKey ? 'A key is saved. Leave blank to keep it.' : provider?.needsKey ? 'Required.' : 'Optional.'}>
+                <input disabled={data.publicDemo} type="password" value={ai.key} onChange={(e) => setAi({ ...ai, key: e.target.value })} />
+              </Field>
+            </>
+          )}
+          <Err msg={a.error} />
+          <div className="row">
+            <button className="primary" disabled={a.busy} onClick={save}>
+              Save school and AI
+            </button>
+            <button disabled={a.busy} onClick={() => a.run(async () => setTest(await api('POST', '/school/test-ai')))}>
+              Test the AI
+            </button>
+          </div>
+          {test && <p className={test.ok ? 'ok' : 'error'}>{test.reply}</p>}
+        </div>
+      )}
     </div>
   );
 }

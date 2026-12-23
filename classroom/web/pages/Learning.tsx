@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { AssignmentInsights, ClassSkillRow, CurriculumView, ExpectationView, IntegrityView, LearningMap, ProgressView, SkillView } from '../../shared';
 import { api, fmtDate, go, useLoad } from '../api';
 import { ExitTicketButton, MisconceptionsCard } from './Tutoring';
-import { Badge, Empty, Err, Field, Loading, pct, tone, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Table, pct, tone, useAction } from '../ui';
 
 const level = (m: number) => (m >= 80 ? 'Strong' : m >= 60 ? 'Getting there' : 'Needs work');
 
@@ -80,7 +80,7 @@ export function LearningMapView({ map, viewer, studentId }: { map: LearningMap; 
               <span>
                 {p.title} <span className="muted small">· {fmtDate(p.createdAt)}</span>
               </span>
-              {p.status === 'graded' ? <Badge tone={tone(p.percent)}>{pct(p.percent)}</Badge> : p.status === 'turned_in' ? <Badge tone="info">Turned in</Badge> : <Badge>To do</Badge>}
+              {p.status === 'graded' ? <Badge tone={tone(p.percent)}>{pct(p.percent)}</Badge> : p.status === 'turned_in' ? <Badge tone="info">Submitted</Badge> : <Badge>Not started</Badge>}
             </a>
           ))}
         </div>
@@ -170,14 +170,16 @@ export function ClassSkillsTab({ classId }: { classId: string }) {
           {strands.map((strand) => (
             <section key={strand} className="card">
               <h3>{strand}</h3>
-              <table className="skills-table">
+              <Table className="skills-table">
                 <tbody>
                   {x.skills
                     .filter((s) => (s.strand || 'Other') === strand)
                     .map((s) => (
                       <tr key={s.code}>
                         <td className="pick">
-                          <input type="checkbox" aria-label={`Pick ${s.code}`} checked={picked.includes(s.code)} onChange={() => toggle(s.code)} />
+                          <label className="hit">
+                            <input type="checkbox" aria-label={`Pick ${s.code}`} checked={picked.includes(s.code)} onChange={() => toggle(s.code)} />
+                          </label>
                         </td>
                         <td>
                           <strong>{s.code}</strong> {s.description}
@@ -197,7 +199,7 @@ export function ClassSkillsTab({ classId }: { classId: string }) {
                       </tr>
                     ))}
                 </tbody>
-              </table>
+              </Table>
             </section>
           ))}
         </>
@@ -371,9 +373,11 @@ export function SkillTags({ exps, value, onChange }: { exps: ExpectationView[]; 
 }
 
 /** Class insights for one assignment: what went wrong, who to check in with, what to reteach. */
-export function InsightsCard({ assignmentId, classId }: { assignmentId: string; classId: string }) {
+export function InsightsCard({ assignmentId, classId, onChecks }: { assignmentId: string; classId: string; onChecks?: (n: number) => void }) {
   const { data, error } = useLoad<AssignmentInsights>(`/assignments/${assignmentId}/insights`);
   const integrity = useLoad<IntegrityView[]>(`/assignments/${assignmentId}/integrity`);
+  const checks = integrity.data?.length ?? 0;
+  useEffect(() => onChecks?.(checks), [checks, onChecks]);
   if (!data) return <Loading error={error} />;
   return (
     <section className="card insights">
@@ -388,7 +392,7 @@ export function InsightsCard({ assignmentId, classId }: { assignmentId: string; 
         <div className="insight-grid">
           <div>
             <h4>By question</h4>
-            <table className="compact">
+            <Table className="compact">
               <thead>
                 <tr>
                   <th>#</th>
@@ -412,7 +416,7 @@ export function InsightsCard({ assignmentId, classId }: { assignmentId: string; 
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           </div>
           <div className="stack">
             {data.reteach.length > 0 && (
@@ -533,7 +537,7 @@ export function ProgressPanel({ p, compact }: { p: ProgressView; compact?: boole
               <div key={i} className="row between">
                 <span>{e.label}</span>
                 <span className="row tight">
-                  <span className="muted small">{fmtDate(e.at)}</span>
+                  <span className="muted small">{new Date(e.at).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</span>
                   <Badge tone="good">+{e.points}</Badge>
                 </span>
               </div>

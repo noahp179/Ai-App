@@ -442,7 +442,7 @@ function CopyCourseCard({ classId, name }: { classId: string; name: string }) {
             Make the copy
           </button>
         ) : (
-          <button className="primary" disabled={a.busy || !startOn} onClick={() => a.run(async () => setPlan(await api<CourseCopyPreview>('POST', `/classes/${classId}/copy`, body)))}>
+          <button disabled={a.busy || !startOn} onClick={() => a.run(async () => setPlan(await api<CourseCopyPreview>('POST', `/classes/${classId}/copy`, body)))}>
             Preview the new dates
           </button>
         )}

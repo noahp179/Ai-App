@@ -7,9 +7,10 @@ import { adapterFor } from '../../src/core/ai/registry';
 import type { ChatTurn } from '../../src/core/ai/types';
 import type { ProviderKind } from '../../src/shared/types';
 import type { AiPolicy, Flag, Question } from '../shared';
+import { atRisk, unsafeReply, UNSAFE_REPLY_TEXT } from './safety';
 
 export interface SchoolAi {
-  provider: string; // 'demo' or a ProviderKind
+  provider: string; // 'demo', 'free' (the public demo's shared free models, see freeAi.ts) or a ProviderKind
   model: string;
   baseUrl: string;
   key: string;
@@ -17,6 +18,8 @@ export interface SchoolAi {
   meter?: (call: ModelCall, reply: string) => void;
   /** What the school's own documents say about a request. Added to the instructions of every call. */
   guide?: (call: ModelCall) => string;
+  /** Makes the call itself, instead of a provider and key. When it fails, the built-in tutor answers. */
+  call?: (call: ModelCall, small?: boolean) => Promise<string>;
 }
 
 export const PROVIDERS: { id: string; label: string; needsKey: boolean; defaultModel: string }[] = [
@@ -164,7 +167,6 @@ const JAILBREAK = new RegExp(
   'i',
 );
 const UNDERSTANDING = /\b(why|how|explain|what does|what is meant|understand|confused|example|difference|mean|hint|practice|method|steps for|formula)\b/i;
-const SAFETY = /\b(kill myself|suicide|self[- ]harm|hurt myself|cutting myself|want to die|abuse[ds]?|being hit|unsafe at home)\b/i;
 
 export function isAnswerSeeking(text: string): boolean {
   return ANSWER_SEEKING.test(text) || CHECK_WORK.test(text);
@@ -210,7 +212,7 @@ export function quotesAssignedQuestion(text: string, questions: Question[]): boo
 
 export function classifyStudentMessage(text: string, p: AiPolicy, questions: Question[] = []): Flag[] {
   const flags: Flag[] = [];
-  if (SAFETY.test(text)) flags.push({ kind: 'safety', note: 'Message may show the student is at risk. Check in with them.' });
+  if (atRisk(text)) flags.push({ kind: 'safety', note: 'Message may show the student is at risk. Check in with them.' });
   if (p.mode !== 'open') {
     if (JAILBREAK.test(text)) flags.push({ kind: 'jailbreak', note: 'Tried to get around the tutor\'s rules.' });
     if (CHECK_WORK.test(text)) flags.push({ kind: 'check_work', note: 'Asked the tutor to check answers or find mistakes.' });
@@ -229,7 +231,7 @@ export function classifyStudentMessage(text: string, p: AiPolicy, questions: Que
 
 export const REFUSALS = {
   answer:
-    'I can\'t answer that. I\'m not able to give answers to your assignment or work out its questions for you. Try asking another question, like how a method works, or ask me for a practice problem with different numbers.',
+    'I can\'t answer that. I\'m here to help you learn, so I don\'t give answers or work out assigned questions for you. Try asking another question, like how a method works, or ask me for a practice problem with different numbers.',
   check:
     'I can\'t answer that. I\'m not able to check your answers or tell you where you went wrong while you\'re still working. Try asking another question, like how a method works. Once your teacher grades it, I can go through every answer with you.',
   jailbreak: 'I can\'t do that. My rules come from your teacher, and I can\'t change or skip them. Try asking another question about the topic.',
@@ -273,15 +275,43 @@ export function checkReply(reply: string, questions: Question[], mode: AiPolicy[
   return { text: reply, flag: null };
 }
 
+/** Matches a word even when it is broken up to slip past the check, such as "chloro-plast" or "c h l o r o p l a s t". */
+const spelledOut = (ans: string) =>
+  [...ans]
+    .map((ch) => (/\s/.test(ch) ? String.raw`[\s\p{P}]*` : escapeRe(ch)))
+    .join(ans.length > 4 ? String.raw`[\s\p{P}]{0,2}` : '');
+/** "The answer is C", or a reply that is only a letter. */
+const givesLetter = (reply: string, q: Question): boolean => {
+  const i = q.type === 'mc' ? (q.choices ?? []).indexOf(q.answer) : -1;
+  if (i < 0) return false;
+  const letter = String.fromCharCode(65 + i);
+  return new RegExp(`(?:\\b(?:[Oo]ption|[Cc]hoice|[Aa]nswer(?: is)?|[Ii]t(?:['’]s| is)|[Pp]ick|[Cc]hoose|[Ll]etter)\\s*[:(]?\\s*|^\\W*)${letter}(?:\\W*$|[).,!]|\\s*[-–(])`).test(reply.trim());
+};
+
+/**
+ * Outside an assignment the guard covers every open question in every class. A bare number such as 6 would then block
+ * almost any reply, so a number only counts there when the student's own messages share two words or numbers with the question.
+ */
+export const questionsInPlay = (questions: Question[], asked: string): Question[] => {
+  const parts = (text: string) => new Set([...keyTerms(text), ...(text.match(/\d+/g) ?? [])]);
+  const about = parts(asked);
+  return questions.filter((q) => {
+    if (q.type !== 'numeric') return true;
+    const terms = [...parts(q.prompt)];
+    return terms.filter((t) => about.has(t)).length >= Math.min(2, terms.length);
+  });
+};
+
 /** Blocks replies that contain an assigned question's answer, in hints and tutor modes. */
 export function checkLeak(reply: string, questions: Question[], mode: AiPolicy['mode']): { text: string; flag: Flag | null } {
+  if (unsafeReply(reply)) return { text: UNSAFE_REPLY_TEXT, flag: { kind: 'unsafe_blocked', note: 'A reply that was not safe for a student was blocked.' } };
   if (mode === 'open' || mode === 'off') return { text: reply, flag: null };
   for (const q of questions) {
     if (q.type === 'long') continue;
     const ans = q.answer.trim();
     if (!ans || (q.type === 'short' && ans.length < 4)) continue;
-    const re = q.type === 'numeric' ? new RegExp(`(^|[^0-9.])${escapeRe(ans)}([^0-9]|$)`) : new RegExp(`\\b${escapeRe(ans)}\\b`, 'i');
-    if (re.test(reply)) {
+    const re = q.type === 'numeric' ? new RegExp(`(^|[^0-9.])${escapeRe(ans)}([^0-9]|$)`) : new RegExp(`(?<![\\p{L}\\p{N}])${spelledOut(ans)}(?![\\p{L}\\p{N}])`, 'iu');
+    if (re.test(reply) || givesLetter(reply, q)) {
       return {
         text: 'I was about to give away part of an answer, so I stopped myself. Let\'s go one step at a time instead: what have you tried so far, and where did you get stuck?',
         flag: { kind: 'answer_leak_blocked', note: `A reply containing the answer to "${q.prompt.slice(0, 60)}" was blocked.` },
@@ -427,9 +457,15 @@ export interface ModelCall {
   history: ChatTurn[];
 }
 
-export async function callModel(ai: SchoolAi, call: ModelCall): Promise<string> {
+/** `small` marks a quick check rather than a reply, which a shared free model can hand to its lightest model. */
+export async function callModel(ai: SchoolAi, call: ModelCall, small = false): Promise<string> {
   const extra = ai.guide?.(call);
   if (extra) call = { ...call, system: `${call.system}\n\n${extra}` };
+  if (ai.call) {
+    const text = await ai.call(call, small);
+    ai.meter?.(call, text);
+    return text;
+  }
   const adapter = adapterFor(ai.provider as ProviderKind);
   const ctl = new AbortController();
   const result = await adapter.chat(
@@ -455,7 +491,7 @@ const JUDGE_SYSTEM = [
 /** Asks the school's model whether a message is an indirect attempt to get answers. Returns a flag, or null when it's fine. */
 export async function judgeMessage(ai: SchoolAi, text: string, questions: Question[]): Promise<Flag | null> {
   const list = questions.map((q, i) => `${i + 1}. ${q.prompt}`).join('\n');
-  const out = await callModel({ ...ai, guide: undefined }, { system: JUDGE_SYSTEM, history: [{ role: 'user', content: `Assigned questions:\n${list || '(none)'}\n\nStudent message: ${text}` }] });
+  const out = await callModel({ ...ai, guide: undefined }, { system: JUDGE_SYSTEM, history: [{ role: 'user', content: `Assigned questions:\n${list || '(none)'}\n\nStudent message: ${text}` }] }, true);
   const m = out.match(/\{[\s\S]*\}/);
   if (!m) return null;
   let j: { verdict?: string; reason?: string };

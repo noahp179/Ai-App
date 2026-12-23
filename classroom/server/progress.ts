@@ -103,7 +103,7 @@ export function computeProgress(input: ProgressInput): ProgressView {
     if (n < 10) events.push({ at, points: 5, label: 'Asked the tutor a good question' });
     perDay.set(d, n + 1);
   }
-  for (const d of new Set(input.activeDays)) events.push({ at: `${d}T23:59:00.000Z`, points: 10, label: 'Studied today' });
+  for (const d of new Set(input.activeDays)) events.push({ at: `${d}T12:00:00.000Z`, points: 10, label: 'Studied that day' });
   for (const at of input.mastered) events.push({ at, points: 25, label: 'Mastered a curriculum skill' });
 
   const xp = events.reduce((t, e) => t + e.points, 0);

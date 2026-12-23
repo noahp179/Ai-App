@@ -25,7 +25,7 @@ export function MessagesPage({ threadId, me, admin = false }: { threadId?: strin
         {admin && (
           <>
             <p className="muted small">Every conversation at the school, kept for safety. You can read them but not reply unless you're in them.</p>
-            <input placeholder="Search by name or subject" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input aria-label="Search by name or subject" placeholder="Search by name or subject" value={q} onChange={(e) => setQ(e.target.value)} />
           </>
         )}
         <Err msg={list.error} />
@@ -118,7 +118,7 @@ function Thread({ id, me, admin, onChange }: { id: string; me: { id: string }; a
         <p className="muted small">You're reading this as the school admin.</p>
       ) : (
         <div className="reply">
-          <textarea
+          <textarea aria-label="Write a reply"
             rows={3}
             placeholder="Write a reply"
             value={text}

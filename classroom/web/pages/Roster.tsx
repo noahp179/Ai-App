@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { api } from '../api';
-import { Badge, Err, useAction } from '../ui';
+import { Badge, Err, Table, useAction, students } from '../ui';
 
 type Row = { line: number; name: string; email: string; group: string; error: string | null; status: 'error' | 'already' | 'enroll' | 'new'; password: string | null };
 
@@ -39,7 +39,7 @@ export function RosterImport({ classId, onDone }: { classId: string; onDone: () 
           <p className="muted small">
             Paste the list from your school's student system, or upload the CSV file. Each line needs a name and an email; a group or period is optional. Students sign in with their school Google or Microsoft account, or with the temporary password shown after import.
           </p>
-          <textarea rows={6} placeholder={SAMPLE} value={csv} onChange={(e) => { setCsv(e.target.value); setRows(null); }} />
+          <textarea aria-label="Class list" rows={6} placeholder={SAMPLE} value={csv} onChange={(e) => { setCsv(e.target.value); setRows(null); }} />
           <div className="row">
             <button className="primary" disabled={!csv.trim() || a.busy} onClick={() => preview()}>
               Check the list
@@ -72,7 +72,7 @@ export function RosterImport({ classId, onDone }: { classId: string; onDone: () 
             {count('error') > 0 && <Badge tone="bad">{count('error')} {count('error') === 1 ? 'line' : 'lines'} to fix</Badge>}
           </div>
           <div className="table-wrap">
-            <table className="compact">
+            <Table className="compact">
               <thead>
                 <tr>
                   <th>Line</th>
@@ -105,7 +105,7 @@ export function RosterImport({ classId, onDone }: { classId: string; onDone: () 
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           </div>
           {applied ? (
             <p className="ok small">Done. Give each new student their temporary password, or they can use Sign in with Google or Microsoft. This is the only time the passwords are shown.</p>
@@ -127,7 +127,7 @@ export function RosterImport({ classId, onDone }: { classId: string; onDone: () 
                     })
                   }
                 >
-                  Add {count('new') + count('enroll')} students
+                  Add {students(count('new') + count('enroll'))}
                 </button>
                 {count('error') > 0 && <span className="muted small">Lines with a problem are skipped.</span>}
               </div>

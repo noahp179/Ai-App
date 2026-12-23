@@ -52,7 +52,7 @@ export function openAiAdapter(kind: 'openai' | 'openai_compatible'): ProviderAda
             : { role: m.role, content: m.content },
         ),
       ];
-      const body: Record<string, unknown> = { model: req.model, messages, stream: req.stream };
+      const body: Record<string, unknown> = { ...(rt.options.body as Record<string, unknown> | undefined), model: req.model, messages, stream: req.stream };
       if (req.stream && official) body.stream_options = { include_usage: true };
       if (req.maxTokens) body[official ? 'max_completion_tokens' : 'max_tokens'] = req.maxTokens;
       if (req.temperature !== null) body.temperature = req.temperature;

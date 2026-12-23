@@ -530,6 +530,52 @@ const STEPS: { version: number; sql: string }[] = [
       CREATE INDEX bookings_day ON bookings(item_id, day);
     `,
   },
+  {
+    // Round 20: school feature switches, AI level per class, plans for a substitute on one day, and timetables that
+    // are not a Monday-to-Friday week.
+    version: 24,
+    sql: `
+      -- JSON list of the features this school has turned off. Empty means everything is on.
+      ALTER TABLE schools ADD COLUMN features_off TEXT NOT NULL DEFAULT '[]';
+      -- 0 means the timetable is a normal week. 2 to 10 means Day 1, Day 2 and so on, counted from cycle_start.
+      ALTER TABLE schools ADD COLUMN cycle_days INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE schools ADD COLUMN cycle_start TEXT NOT NULL DEFAULT '';
+      -- The class teacher's own choice. Empty means the class follows the school's recommendation.
+      ALTER TABLE classes ADD COLUMN ai_level TEXT NOT NULL DEFAULT '' CHECK (ai_level IN ('', 'off', 'hints', 'tutor', 'open'));
+      -- The part of the year a class runs. NULL means all year.
+      ALTER TABLE classes ADD COLUMN term_id TEXT REFERENCES terms(id) ON DELETE SET NULL;
+      ALTER TABLE bell_periods ADD COLUMN is_break INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE no_school (
+        id TEXT PRIMARY KEY,
+        school_id TEXT NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        starts_on TEXT NOT NULL,
+        ends_on TEXT NOT NULL
+      );
+      CREATE INDEX no_school_by_school ON no_school(school_id, starts_on);
+      CREATE TABLE sub_plans (
+        class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+        date TEXT NOT NULL,
+        plan TEXT NOT NULL,
+        updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (class_id, date)
+      );
+      -- The same table, allowing up to ten timetable days instead of seven.
+      CREATE TABLE class_periods_new (
+        id TEXT PRIMARY KEY,
+        class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+        weekday INTEGER NOT NULL CHECK (weekday BETWEEN 1 AND 10),
+        starts TEXT NOT NULL,
+        ends TEXT NOT NULL,
+        room TEXT NOT NULL DEFAULT ''
+      );
+      INSERT INTO class_periods_new (id, class_id, weekday, starts, ends, room) SELECT id, class_id, weekday, starts, ends, room FROM class_periods;
+      DROP TABLE class_periods;
+      ALTER TABLE class_periods_new RENAME TO class_periods;
+      CREATE INDEX class_periods_by_class ON class_periods(class_id, weekday);
+    `,
+  },
 ];
 
 export function migrateRound3(db: Db): void {

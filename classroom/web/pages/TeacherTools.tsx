@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ClassSummary, CurriculumView } from '../../shared';
 import { api, fmtDate, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, useAction, sure } from '../ui';
+import { Badge, Empty, Err, Field, Table, sure, useAction } from '../ui';
 
 // ---------- grading assistant ----------
 interface Suggestion {
@@ -46,11 +46,11 @@ export function GradingAssistant({ assignmentId, waiting, onDone }: { assignment
         <div>
           <h3>Grading assistant</h3>
           <div className="muted small">
-            {items ? `${items.length} written answers with suggested points and feedback. Change anything, then accept.` : !waiting ? 'Every written answer is graded.' : `${waiting} submission${waiting === 1 ? '' : 's'} have written answers waiting for you.`}
+            {items ? `${items.length} written answer${items.length === 1 ? '' : 's'} with suggested points and feedback. Change anything, then accept.` : !waiting ? 'Every written answer is graded.' : `${waiting} ${waiting === 1 ? 'student has' : 'students have'} written answers waiting for you.`}
           </div>
         </div>
         {!items && !waiting ? null : !items ? (
-          <button className="primary" disabled={a.busy} onClick={load}>
+          <button disabled={a.busy} onClick={load}>
             {a.busy ? 'Reading answers…' : 'Suggest grades'}
           </button>
         ) : (
@@ -131,7 +131,7 @@ export function LibraryPage({ meId, isAdmin }: { meId: string; isAdmin: boolean 
       <h1>School library</h1>
       <p className="muted">Assignments and tests your colleagues have shared. Copy one into your class as a draft, then change anything before posting.</p>
       <div className="row wrap toolbar">
-        <input className="search wide" placeholder="Search titles, subjects or questions" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input aria-label="Search titles, subjects or questions" className="search wide" placeholder="Search titles, subjects or questions" value={q} onChange={(e) => setQ(e.target.value)} />
         <span className="muted small">{lib.data ? `${lib.data.length} shared` : ''}</span>
       </div>
       <Err msg={lib.error ?? a.error} />
@@ -181,7 +181,6 @@ export function LibraryPage({ meId, isAdmin }: { meId: string; isAdmin: boolean 
                 ))}
               </select>
               <button
-                className="primary"
                 disabled={!target[x.id] || a.busy}
                 onClick={() =>
                   a.run(async () => {
@@ -286,7 +285,7 @@ export function UnitPlannerTab({ classId }: { classId: string }) {
       {preview && (
         <section className="card">
           <h3>Plan preview</h3>
-          <table>
+          <Table>
             <thead>
               <tr>
                 <th>Assignment</th>
@@ -309,7 +308,7 @@ export function UnitPlannerTab({ classId }: { classId: string }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </section>
       )}
       {made && (

@@ -1,8 +1,9 @@
 import { VersionsCard } from './AiLearning';
 import { CommentBank, LateMark } from './TeacherTime';
 import { useEffect, useState } from 'react';
-import { AI_MODE_LABELS, thinkingKey, type Assignment, type ChatMessage, type GradeView, type WorkPhoto, type WritingView } from '../../shared';
+import { thinkingKey, type Assignment, type ChatMessage, type GradeView, type WorkPhoto, type WritingView } from '../../shared';
 import { api, ago, fmtDate, go, useLoad } from '../api';
+import { Restored, useKeptForm } from '../keep';
 import { Badge, Err, Loading, Md, pct, useAction } from '../ui';
 import { ChatLog } from './Chat';
 import { PhotoWork } from './StudyTools';
@@ -43,11 +44,13 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
   const [due, setDue] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
   const [saved, setSaved] = useState('');
+  const [shown, setShown] = useState<WorkView | null>(null);
   const a = useAction();
+  const save = useAction();
   const accs = useClassAccommodations(data?.classId ?? null);
   useEffect(() => {
     if (!data) return;
-    setEarned(Object.fromEntries((data.grade?.workDetail ?? []).map((r) => [r.questionId, String(r.earned)])));
+    setEarned(Object.fromEntries((data.grade?.workDetail ?? []).map((r) => [r.questionId, r.needsReview ? '' : String(r.earned)])));
     setRubric(Object.fromEntries((data.grade?.workDetail ?? []).filter((r) => r.rubric).map((r) => [r.questionId, r.rubric!])));
     setAi(data.grade?.aiScore === null || data.grade?.aiScore === undefined ? '' : String(Math.round(data.grade.aiScore)));
     setComment(data.grade?.teacherComment ?? '');
@@ -56,7 +59,16 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
     setDue(toLocal(data.target.dueAt));
     setEditing(false);
     setConfirmClear(false);
+    setShown(data);
   }, [data]);
+  // A comment half written when the teacher moves on to the next student comes back with that student.
+  const mine = useKeptForm(
+    data ? `grade:${data.assignment.id}:${data.student.id}` : 'grade',
+    data && shown === data ? { earned, rubric, ai, comment, answers, reflection } : null,
+    (v) => (setEarned(v.earned), setRubric(v.rubric), setAi(v.ai), setComment(v.comment), setAnswers(v.answers), setReflection(v.reflection)),
+    data,
+  );
+  const [chat, setChat] = useState(false);
   if (!data) return <Loading page error={error} />;
   const x = data.assignment;
   const sub = data.submission;
@@ -66,56 +78,64 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
     reload();
   };
   const saveGrade = () =>
-    a.run(async () => {
+    save.run(async () => {
       await api('PUT', `/submissions/${sub!.id}/grade`, { earned, rubric, aiScore: ai === '' ? null : Number(ai), teacherComment: comment });
+      mine.done();
       done('Grade saved.');
     });
   const saveAnswers = () =>
     a.run(async () => {
       await api('PUT', `/assignments/${x.id}/students/${data.student.id}/submission`, { answers, reflection });
+      mine.done();
       done(sub ? 'Answers saved and re-graded.' : 'Submission entered and graded.');
     });
   const late = sub?.submittedAt && data.target.dueAt && sub.submittedAt > data.target.dueAt;
 
   return (
-    <div className="page work-layout">
+    <div className={chat ? 'page work-layout' : 'page grade-page'}>
       <div className="work-main">
-        <div className="row between">
-          <div className="muted small">
-            <a href={`#/class/${data.classId}/grades`}>Gradebook</a> · <a href={`#/assignment/${x.id}`}>{x.title}</a> ·{' '}
-            <a href={`#/class/${data.classId}/student/${data.student.id}`}>All of {data.student.name.split(' ')[0]}'s work</a>
-          </div>
-          <div className="row">
-            <button disabled={!data.prev} onClick={() => go(`work/${x.id}/${data.prev}`)}>
-              ← Previous student
+        <div className="row between nowrap">
+          <a href={`#/assignment/${x.id}`}>← {x.title}</a>
+          <div className="row nowrap">
+            <button aria-label="Previous student" disabled={!data.prev} onClick={() => go(`work/${x.id}/${data.prev}`)}>
+              ←<span className="wide-only"> Previous</span>
             </button>
-            <button disabled={!data.next} onClick={() => go(`work/${x.id}/${data.next}`)}>
-              Next student →
+            <button aria-label="Next student" disabled={!data.next} onClick={() => go(`work/${x.id}/${data.next}`)}>
+              <span className="wide-only">Next </span>→
             </button>
           </div>
         </div>
         <h1>{data.student.name}</h1>
-        <div className="muted">
-          {x.title} · <span className="cap">{x.kind}</span> · AI: {AI_MODE_LABELS[x.aiMode]}
-          {data.student.group ? ` · group ${data.student.group}` : ''}
-          {data.target.reason !== 'class' ? ` · auto-assigned (${data.target.reason})` : ''}
-        </div>
+        {(data.student.group || data.target.reason !== 'class') && (
+          <div className="muted">
+            {[data.student.group && `Group ${data.student.group}`, data.target.reason !== 'class' && `auto-assigned (${data.target.reason})`].filter(Boolean).join(' · ')}
+          </div>
+        )}
         <div className="row wrap status-row">
           {data.target.excused ? (
             <Badge tone="info">Excused</Badge>
           ) : sub?.submittedAt ? (
-            <Badge tone="good">Turned in {fmtDate(sub.submittedAt)}</Badge>
+            <Badge tone="good">Submitted {fmtDate(sub.submittedAt)}</Badge>
           ) : sub ? (
-            <Badge tone="warn">Started {fmtDate(sub.startedAt)}, not turned in</Badge>
+            <Badge tone="warn">Started {fmtDate(sub.startedAt)}, not submitted</Badge>
           ) : (
             <Badge>Not started</Badge>
           )}
           {late && <Badge tone="warn">Late</Badge>}
           {data.target.dueAt && <span className="muted small">Due {fmtDate(data.target.dueAt)}{data.target.dueOverride ? ' (extended)' : ''}</span>}
-          {sub && <span className="muted small">{sub.pasteCount} paste{sub.pasteCount === 1 ? '' : 's'} into answers</span>}
+          {!!sub?.pasteCount && <span className="muted small">{sub.pasteCount} paste{sub.pasteCount === 1 ? '' : 's'} into answers</span>}
           {accs.get(data.student.id) && <Badge tone="info">Accommodations: {describeAcc(accs.get(data.student.id)!) || accs.get(data.student.id)!.notes}</Badge>}
         </div>
-        {saved && <div className="alert">{saved}</div>}
+        <div className="row wrap grade-links">
+          <a href={`#/class/${data.classId}/student/${data.student.id}`}>All of {data.student.name.split(' ')[0]}’s work</a>
+          {(data.chat.length > 0 || data.reviewChat.length > 0) && (
+            <button className="link" aria-expanded={chat} onClick={() => setChat(!chat)}>
+              {chat ? 'Close the tutor chat' : 'See the tutor chat'}
+            </button>
+          )}
+        </div>
+        {saved && <div className="alert" role="status">{saved}</div>}
+        <Restored on={mine.restored} undo={mine.undo} />
         {x.lockdown && sub && <FocusCard assignmentId={x.id} studentId={data.student.id} />}
         {x.oralCheck && sub?.submittedAt && <OralCheckTeacherCard assignmentId={x.id} studentId={data.student.id} />}
         <Err msg={a.error ?? error} />
@@ -184,9 +204,9 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
                     ))}
                   </select>
                 ) : q.type === 'long' ? (
-                  <textarea rows={4} value={answers[q.id] ?? ''} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })} />
+                  <textarea aria-label="Answer" rows={4} value={answers[q.id] ?? ''} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })} />
                 ) : (
-                  <input value={answers[q.id] ?? ''} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })} />
+                  <input aria-label="Answer" value={answers[q.id] ?? ''} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })} />
                 )
               ) : (
                 <div className="answer">{sub?.answers[q.id] || <span className="muted">No answer</span>}</div>
@@ -220,7 +240,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
         {(editing || sub?.reflection) && (
           <div className="card">
             <strong>Student reflection</strong>
-            {editing ? <textarea rows={2} value={reflection} onChange={(e) => setReflection(e.target.value)} /> : <p>{sub?.reflection}</p>}
+            {editing ? <textarea aria-label="Student reflection" rows={2} value={reflection} onChange={(e) => setReflection(e.target.value)} /> : <p>{sub?.reflection}</p>}
           </div>
         )}
 
@@ -228,6 +248,8 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
           <div className="card">
             <h3>Grade</h3>
             {g.aiDetail.length > 0 && (
+              <details className="fold">
+                <summary>How AI use was marked</summary>
               <div className="criteria">
                 {g.aiDetail.map((c) => (
                   <div key={c.key} className="criterion">
@@ -244,6 +266,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
                   </div>
                 ))}
               </div>
+              </details>
             )}
             <div className="form-grid">
               <label>
@@ -258,16 +281,19 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
                 <CommentBank value={comment} onChange={setComment} />
               </div>
             </div>
+            <Err msg={save.error} />
             <div className="row wrap">
-              <button className="primary" disabled={a.busy} onClick={saveGrade}>
+              <button className={data.next ? '' : 'primary'} disabled={save.busy} onClick={saveGrade}>
                 Save grade
               </button>
               {data.next && (
                 <button
-                  disabled={a.busy}
+                  className="primary"
+                  disabled={save.busy}
                   onClick={() =>
-                    a.run(async () => {
+                    save.run(async () => {
                       await api('PUT', `/submissions/${sub!.id}/grade`, { earned, rubric, aiScore: ai === '' ? null : Number(ai), teacherComment: comment });
+                      mine.done();
                       setSaved('');
                       go(`work/${x.id}/${data.next}`);
                     })
@@ -283,8 +309,8 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
           </div>
         )}
 
-        <div className="card">
-          <h3>Due date and attempt</h3>
+        <details className="card more">
+          <summary>Extension, excuse or a new attempt</summary>
           <div className="row wrap">
             <label className="inline-field">
               Due for this student
@@ -323,7 +349,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
                 </button>
               ))}
           </div>
-        </div>
+        </details>
 
         {data.edits.length > 0 && (
           <div className="card">
@@ -338,14 +364,15 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
           </div>
         )}
       </div>
+      {chat && (
       <div className="work-side">
-        <div className="card">
+        {data.chat.length > 0 && <div className="card">
           <div className="row between">
-            <strong>AI chat for this assignment</strong>
+            <strong>Tutor chat for this assignment</strong>
             {data.sessionId && <a className="small" href={`#/class/${data.classId}/live/${data.sessionId}`}>Open in live monitor</a>}
           </div>
-          {data.chat.length ? <ChatLog messages={data.chat} viewer="teacher" /> : <p className="muted small">{x.aiMode === 'off' ? 'AI was off for this assignment.' : 'The student did not use the AI tutor.'}</p>}
-        </div>
+          <ChatLog messages={data.chat} viewer="teacher" />
+        </div>}
         {data.reviewChat.length > 0 && (
           <div className="card">
             <strong>Answer review chat</strong>
@@ -354,6 +381,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

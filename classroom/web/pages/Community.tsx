@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import type { AiMode, ClassSummary, Me, StudentTool } from '../../shared';
+import type { AiMode, ClassAiLevel, ClassSummary, Me, StudentTool } from '../../shared';
 import { AI_MODE_LABELS, STUDENT_TOOLS } from '../../shared';
 import { api, fmtDate, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Loading, Md, Tabs, pct, tone, useAction, sure } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, RowMore, Table, Tabs, pct, sure, tone, useAction } from '../ui';
 
 // ---------- shared shapes ----------
 
@@ -121,34 +121,35 @@ function TargetPicker({ isAdmin, classIds, setClassIds, grades, setGrades }: { i
 
 // ---------- announcements ----------
 
-export function AnnouncementsBar() {
+/** News this person hasn't hidden yet. Their own posts are left out, because they already know. */
+export function useNews(myName?: string) {
   const list = useLoad<Announcement[]>('/announcements');
   const [hidden, setHidden] = useState<string[]>(() => JSON.parse(localStorage.getItem('teachaid.hiddenAnn') ?? '[]') as string[]);
-  const shown = (list.data ?? []).filter((a) => !hidden.includes(a.id)).slice(0, 3);
-  if (!shown.length) return null;
   const hide = (id: string) => {
     void api('POST', `/announcements/${id}/read`).catch(() => {});
     const next = [...hidden, id];
     setHidden(next);
     localStorage.setItem('teachaid.hiddenAnn', JSON.stringify(next.slice(-100)));
   };
+  return { news: (list.data ?? []).filter((a) => !hidden.includes(a.id) && a.author !== myName), hide };
+}
+
+/** News at the top of a home page, one line each. */
+export function AnnouncementsBar() {
+  const { news, hide } = useNews();
+  return news.slice(0, 3).map((a) => <NewsLine key={a.id} a={a} onHide={() => hide(a.id)} />);
+}
+
+export function NewsLine({ a, onHide }: { a: Announcement; onHide: () => void }) {
   return (
-    <div className="ann-bar">
-      {shown.map((a) => (
-        <div key={a.id} className={a.pinned ? 'ann pinned' : 'ann'}>
-          <div className="ann-head">
-            <span className="ann-icon">📣</span>
-            <strong>{a.title}</strong>
-            <span className="muted small">
-              {a.author} · {fmtDate(a.createdAt)}
-            </span>
-            <button className="link ann-x" onClick={() => hide(a.id)} aria-label="Hide">
-              Hide
-            </button>
-          </div>
-          {a.body && <div className="ann-body">{a.body}</div>}
-        </div>
-      ))}
+    <div className={a.pinned ? 'news-line pinned' : 'news-line'}>
+      <div>
+        <strong>{a.title}</strong>
+        {a.body && <div className="small pre">{a.body}</div>}
+      </div>
+      <button className="link" aria-label={`Hide ${a.title}`} onClick={onHide}>
+        Hide
+      </button>
     </div>
   );
 }
@@ -221,7 +222,7 @@ export function AnnouncementsPage({ me }: { me: Me }) {
                 {AUDIENCE_LABELS[a.audience] ?? a.audience}
                 {a.grades.length ? ` · grade ${a.grades.join(', ')}` : ''}
                 {a.classes.length ? ` · ${a.classes.map((k) => k.name).join(', ')}` : ''} · {a.author} · {fmtDate(a.createdAt)} · reached {a.reach}
-                {a.expiresOn ? ` · until ${a.expiresOn}` : ''}
+                {a.expiresOn ? ` · until ${fmtDate(`${a.expiresOn}T12:00:00`).replace(/, [^,]*$/, '')}` : ''}
               </div>
             </div>
             <button className="link" onClick={() => sure('Remove this announcement for everyone who got it?', 'Remove it', () => act.run(async () => (await api('DELETE', `/announcements/${a.id}`), list.reload())))}>
@@ -258,35 +259,42 @@ export function InterviewsTeacherPage() {
       <p className="muted">Offer times and parents of your students book them. You get a notification for every booking or cancellation.</p>
       <div className="card">
         <h3 className="no-margin">Add times</h3>
-        <div className="row wrap top-gap">
-          <label className="row">
+        <div className="form-grid top-gap">
+          <label>
             Day <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </label>
-          <label className="row">
+          <label>
             From <input type="time" value={from} onChange={(e) => setFrom(e.target.value)} />
           </label>
-          <label className="row">
-            to <input type="time" value={to} onChange={(e) => setTo(e.target.value)} />
+          <label>
+            To <input type="time" value={to} onChange={(e) => setTo(e.target.value)} />
           </label>
-          <label className="row">
+          <label>
+            Length
             <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
               {[5, 10, 15, 20, 30].map((m) => (
                 <option key={m} value={m}>
-                  {m} minutes each
+                  {m} minutes
                 </option>
               ))}
             </select>
           </label>
-          <label className="row">
+          <label>
+            Break between
             <select value={gap} onChange={(e) => setGap(Number(e.target.value))}>
               {[0, 5, 10].map((m) => (
                 <option key={m} value={m}>
-                  {m ? `${m} min break between` : 'No break'}
+                  {m ? `${m} minutes` : 'No break'}
                 </option>
               ))}
             </select>
           </label>
-          <input className="grow-input" aria-label="Room or video link" placeholder="Room or video link" value={location} onChange={(e) => setLocation(e.target.value)} />
+          <label>
+            Room or video link
+            <input placeholder="Room 204" value={location} onChange={(e) => setLocation(e.target.value)} />
+          </label>
+        </div>
+        <div className="row">
           <button className="primary" disabled={act.busy} onClick={() => act.run(async () => (await api('POST', '/interviews/slots', { date, from, to, minutes, gap, location }), slots.reload()))}>
             Add times
           </button>
@@ -302,7 +310,7 @@ export function InterviewsTeacherPage() {
       {[...days.entries()].map(([d, list]) => (
         <div key={d} className="card">
           <h3 className="no-margin">{d}</h3>
-          <table className="compact top-gap">
+          <Table className="compact top-gap">
             <tbody>
               {list.map((s) => (
                 <tr key={s.id} className={s.booked ? '' : 'dim-row'}>
@@ -312,15 +320,15 @@ export function InterviewsTeacherPage() {
                   <td>{s.booked ? `${s.parentName}, parent of ${s.studentName}` : <span className="muted">Open</span>}</td>
                   <td className="small">{s.note}</td>
                   <td className="muted small">{s.location}</td>
-                  <td>
-                    <button className="link" onClick={() => act.run(async () => (await api('DELETE', `/interviews/slots/${s.id}`), slots.reload()))}>
+                  <td className="main">
+                    <button className="link" onClick={() => { const remove = () => act.run(async () => (await api('DELETE', `/interviews/slots/${s.id}`), slots.reload())); if (s.booked) sure(`Cancel ${s.parentName}’s interview at ${timeOf(s.startsAt)}? They will be told.`, 'Cancel interview', remove); else void remove(); }}>
                       {s.booked ? 'Cancel' : 'Remove'}
                     </button>
                   </td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       ))}
     </div>
@@ -351,7 +359,7 @@ export function InterviewsParentPage() {
                   About {b.studentName} · {b.minutes} minutes{b.location ? ` · ${b.location}` : ''}
                 </div>
               </div>
-              <button onClick={() => act.run(async () => (await api('POST', `/interviews/slots/${b.id}/cancel`), d.reload()))}>Cancel</button>
+              <button onClick={() => sure(`Cancel your ${timeOf(b.startsAt)} interview with ${b.teacherName}? Someone else can then take the time.`, 'Cancel interview', () => act.run(async () => (await api('POST', `/interviews/slots/${b.id}/cancel`), d.reload())))}>Cancel</button>
             </div>
           ))}
         </div>
@@ -552,7 +560,7 @@ function FormDetail({ formId }: { formId: string }) {
           >
             Remind parents who haven't answered
           </button>
-          <button onClick={() => act.run(async () => (await api('PUT', `/forms/${formId}/close`, { closed: !x.closed }), f.reload()))}>{x.closed ? 'Reopen' : 'Close form'}</button>
+          <button onClick={() => (x.closed ? act.run(async () => (await api('PUT', `/forms/${formId}/close`, { closed: false }), f.reload())) : sure('Close this form? Families can’t answer or pay until you reopen it.', 'Close form', () => act.run(async () => (await api('PUT', `/forms/${formId}/close`, { closed: true }), f.reload()))))}>{x.closed ? 'Reopen' : 'Close form'}</button>
         </div>
       </div>
       {msg && <p className="muted small">{msg}</p>}
@@ -590,7 +598,7 @@ function FormDetail({ formId }: { formId: string }) {
           { id: 'done', label: `Done (${x.students.length - x.counts.waiting})` },
         ]}
       />
-      <table>
+      <Table fold>
         <thead>
           <tr>
             <th>Student</th>
@@ -608,18 +616,18 @@ function FormDetail({ formId }: { formId: string }) {
                 {!s.parents && <div className="muted small">No parent linked</div>}
               </td>
               <td className="small">{s.classes}</td>
-              {x.needsConsent && <td>{s.answer === 'yes' ? <Badge tone="good">Yes</Badge> : s.answer === 'no' ? <Badge tone="bad">No</Badge> : <span className="muted">Waiting</span>}</td>}
+              {x.needsConsent && <td className="main">{s.answer === 'yes' ? <Badge tone="good">Yes</Badge> : s.answer === 'no' ? <Badge tone="bad">No</Badge> : <span className="muted">Waiting</span>} <RowMore of={s.name} /></td>}
               {x.needsConsent && (
                 <td className="small">
                   {s.signedName}
                   {s.respondedAt && <div className="muted">{fmtDate(s.respondedAt)}</div>}
                 </td>
               )}
-              {x.feeCents > 0 && <td>{s.paid ? <Badge tone="good">Paid</Badge> : s.answer === 'no' ? <span className="muted">Not going</span> : <span className="muted">Not paid</span>}</td>}
+              {x.feeCents > 0 && <td className={x.needsConsent ? undefined : 'main'}>{s.paid ? <Badge tone="good">Paid</Badge> : s.answer === 'no' ? <span className="muted">Not going</span> : <span className="muted">Not paid</span>}</td>}
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
       <Err msg={act.error} />
     </div>
   );
@@ -698,7 +706,7 @@ function ParentFormCard({ f, onDone }: { f: ParentForm; onDone: () => void }) {
           </div>
           {answer && (
             <div className="row top-gap">
-              <input placeholder="Type your full name to sign" value={name} onChange={(e) => setName(e.target.value)} />
+              <input aria-label="Type your full name to sign" placeholder="Type your full name to sign" value={name} onChange={(e) => setName(e.target.value)} />
               <button className="primary" disabled={act.busy || name.trim().length < 3} onClick={() => act.run(async () => (await api('POST', `/forms/${f.formId}/respond`, { studentId: f.studentId, answer, signedName: name }), onDone()))}>
                 Sign
               </button>
@@ -777,9 +785,9 @@ export function PaymentSettings() {
           <option value="demo">Demo payments (no money moves)</option>
           <option value="stripe">Stripe</option>
         </select>
-        {cur === 'stripe' && <input type="password" placeholder={d.data.hasKey ? 'Secret key saved. Paste a new one to replace it.' : 'Stripe secret key (sk_live_… or sk_test_…)'} value={key} onChange={(e) => setKey(e.target.value)} style={{ minWidth: 340 }} />}
+        {cur === 'stripe' && <input aria-label="Stripe secret key" type="password" placeholder={d.data.hasKey ? 'Secret key saved. Paste a new one to replace it.' : 'Stripe secret key (sk_live_… or sk_test_…)'} value={key} onChange={(e) => setKey(e.target.value)} style={{ minWidth: 340 }} />}
         <button className="primary" disabled={act.busy} onClick={() => act.run(async () => (await api('PUT', '/school/payments', { provider: cur, key }), setKey(''), setProvider(null), d.reload()))}>
-          Save
+          Save payments
         </button>
       </div>
       <Err msg={act.error} />
@@ -814,9 +822,25 @@ export function LanguagePicker({ onChange }: { onChange: () => void }) {
 // ---------- AI policy ----------
 
 export function AiPolicyPage() {
-  const d = useLoad<{ text: string }>('/school/ai-policy');
+  const d = useLoad<{ text: string; classes: PolicyClass[] }>('/school/ai-policy');
   return (
     <div className="page narrow-page">
+      {d.data && d.data.classes.length > 0 && (
+        <div className="card">
+          <h3>AI in {d.data.classes.length === 1 ? 'your class' : 'each class'}</h3>
+          <ul className="list">
+            {d.data.classes.map((k) => (
+              <li key={k.id} className="row between">
+                <span>
+                  <strong>{k.name}</strong>
+                  <span className="muted small block">{k.teacherName}</span>
+                </span>
+                <Badge>{AI_MODE_LABELS[k.level]}</Badge>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {d.data ? (
         <div className="card policy-doc">
           <Md text={d.data.text} />
@@ -828,8 +852,36 @@ export function AiPolicyPage() {
   );
 }
 
+type PolicyClass = { id: string; name: string; teacherName: string } & Pick<ClassAiLevel, 'level' | 'own' | 'recommended'>;
+/** Which classes follow the school, and which teachers chose their own level. */
+function PolicyClasses({ classes }: { classes: PolicyClass[] }) {
+  const own = classes.filter((k) => k.own);
+  if (!classes.length) return null;
+  return (
+    <div className="card">
+      <h3>What classes use</h3>
+      <p className="muted small">
+        {own.length === 0 ? `All ${classes.length} classes follow the school.` : `${classes.length - own.length} of ${classes.length} classes follow the school. These teachers chose their own:`}
+      </p>
+      {own.length > 0 && (
+        <ul className="list">
+          {own.map((k) => (
+            <li key={k.id} className="row between">
+              <span>
+                <strong>{k.name}</strong>
+                <span className="muted small block">{k.teacherName}</span>
+              </span>
+              <Badge>{AI_MODE_LABELS[k.level]}</Badge>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function AiPolicyBuilder() {
-  const d = useLoad<{ policy: Policy; text: string }>('/school/ai-policy');
+  const d = useLoad<{ policy: Policy; text: string; classes: PolicyClass[] }>('/school/ai-policy');
   const [p, setP] = useState<Policy | null>(null);
   const [text, setText] = useState('');
   const [saved, setSaved] = useState(false);
@@ -845,9 +897,9 @@ export function AiPolicyBuilder() {
   return (
     <div className="policy-builder">
       <div className="card">
-        <h3 className="no-margin">School AI policy</h3>
-        <p className="muted small">These are the defaults for every new assignment. Teachers can change them for one assignment. Students and parents can read the policy under “AI rules”.</p>
-        <div className="field-label">Default tutor level for homework</div>
+        <h3 className="no-margin">What the school recommends</h3>
+        <p className="muted small">Classes start from this until their teacher chooses. Students and parents can read it under “AI rules”.</p>
+        <div className="field-label">Recommended AI level for homework</div>
         <div className="mode-pick">
           {(['off', 'hints', 'tutor', 'open'] as AiMode[]).map((m) => (
             <label key={m} className={p.mode === m ? 'mode-opt active' : 'mode-opt'}>
@@ -855,7 +907,7 @@ export function AiPolicyBuilder() {
             </label>
           ))}
         </div>
-        <div className="row wrap top-gap">
+        <div className="form-grid top-gap">
           <Field label="Tutor messages per assignment">
             <input type="number" min={1} max={500} value={p.maxMessages} onChange={(e) => set({ maxMessages: Number(e.target.value) })} />
           </Field>
@@ -901,15 +953,18 @@ export function AiPolicyBuilder() {
               })
             }
           >
-            Save policy
+            Save recommendation
           </button>
-          {saved && <span className="muted small">Saved. New assignments start with these settings.</span>}
+          {saved && <span className="muted small">Saved. Classes that follow the school now use this.</span>}
         </div>
         <Err msg={act.error} />
       </div>
-      <div className="card policy-doc">
-        <div className="muted small">What students and parents see</div>
-        <Md text={text} />
+      <div className="stack">
+        <PolicyClasses classes={d.data?.classes ?? []} />
+        <div className="card policy-doc">
+          <div className="muted small">What students and parents see</div>
+          <Md text={text} />
+        </div>
       </div>
     </div>
   );
@@ -940,7 +995,7 @@ export function GuidesPage({ guideId }: { guideId?: string }) {
     <div className="page">
       <h1>How-to guides</h1>
       <p className="muted">Short how-tos. Each one takes a few minutes.</p>
-      <input className="search" placeholder="Search guides" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input aria-label="Search guides" className="search" placeholder="Search guides" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="grid cards top-gap">
         {shown.map((x) => (
           <a key={x.id} className="card guide-card" href={`#/guides/${x.id}`}>
@@ -1023,7 +1078,7 @@ export function DistrictPage() {
           <div className="mid-num">{money(sum((x) => x.spendCents))}</div>
         </div>
       </div>
-      <table>
+      <Table>
         <thead>
           <tr>
             <th>School</th>
@@ -1049,7 +1104,7 @@ export function DistrictPage() {
               </td>
               <td>{x.students}</td>
               <td>{pct(x.activePct)}</td>
-              <td>
+              <td className="main">
                 <Badge tone={tone(x.average)}>{pct(x.average)}</Badge>
               </td>
               <td>{x.aiScore === null ? '–' : Math.round(x.aiScore)}</td>
@@ -1068,7 +1123,7 @@ export function DistrictPage() {
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
       <p className="muted small">“Answer-seeking” is the share of student tutor messages that asked for answers or tried to trick the tutor. The tutor refused all of them.</p>
     </div>
   );
@@ -1164,7 +1219,7 @@ export function SyncTab() {
               {!!result.summary.errors && <Badge tone="bad">{result.summary.errors} problems</Badge>}
             </div>
           </div>
-          <table className="compact top-gap">
+          <Table className="compact top-gap">
             <tbody>
               {result.changes.slice(0, 200).map((ch, i) => (
                 <tr key={i}>
@@ -1178,25 +1233,25 @@ export function SyncTab() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
       <div className="card">
         <h3 className="no-margin">Class codes</h3>
         <p className="muted small">Set each class's code from the school system, for example SBI2D-01. Classes without a code are never changed by the sync.</p>
-        <table className="compact">
+        <Table className="compact">
           <tbody>
             {d.data.classes.map((k) => (
               <tr key={k.id}>
                 <td>
                   <strong>{k.name}</strong>
                   <div className="muted small">
-                    {k.teacher} · {k.students} students
+                    {k.teacher} · {k.students} student{k.students === 1 ? '' : 's'}
                   </div>
                 </td>
                 <td>
                   <div className="row">
-                    <input className="mono" style={{ width: 160 }} value={codes[k.id] ?? k.sisCode} onChange={(e) => setCodes({ ...codes, [k.id]: e.target.value.toUpperCase() })} placeholder="Code" />
+                    <input aria-label={`Course code for ${k.name}`} className="mono" style={{ width: 160 }} value={codes[k.id] ?? k.sisCode} onChange={(e) => setCodes({ ...codes, [k.id]: e.target.value.toUpperCase() })} placeholder="Code" />
                     {(codes[k.id] ?? k.sisCode) !== k.sisCode && (
                       <button onClick={() => act.run(async () => (await api('PUT', `/classes/${k.id}/sis-code`, { code: codes[k.id] }), d.reload()))}>Save</button>
                     )}
@@ -1205,12 +1260,12 @@ export function SyncTab() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       </div>
       {d.data.runs.length > 0 && (
         <div className="card">
           <h3 className="no-margin">History</h3>
-          <table className="compact top-gap">
+          <Table className="compact top-gap">
             <tbody>
               {d.data.runs.map((r) => (
                 <tr key={r.id}>
@@ -1224,7 +1279,7 @@ export function SyncTab() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
     </>

@@ -4,6 +4,17 @@ const TOKEN_KEY = 'teachaid.token';
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
 export const setToken = (t: string | null) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY));
 
+const BACK_KEY = 'teachaid.back';
+/** The page someone was on when their sign-in ran out, for the same person only. */
+export function pageToReturnTo(): { hash: string; who: string | null } | null {
+  try {
+    return JSON.parse(sessionStorage.getItem(BACK_KEY) ?? 'null') as { hash: string; who: string | null } | null;
+  } catch {
+    return null;
+  }
+}
+export const forgetReturn = () => sessionStorage.removeItem(BACK_KEY);
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -25,8 +36,9 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   const data = (await res.json().catch(() => ({}))) as { error?: string };
   if (!res.ok) {
     if (res.status === 401 && token) {
+      // Signed out by time or by a new password: remember the page, so signing in comes straight back to it.
       setToken(null);
-      location.hash = '#/';
+      sessionStorage.setItem(BACK_KEY, JSON.stringify({ hash: location.hash, who: localStorage.getItem('teachaid.who') }));
       location.reload();
     }
     throw new ApiError(res.status, data.error ?? 'Something went wrong on our side. Please try again.');
@@ -66,7 +78,7 @@ function ensureSource() {
   const token = getToken();
   if (source || !token) return;
   source = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
-  for (const ev of ['ai.message', 'safety', 'submitted', 'assigned', 'graded', 'session', 'reopened', 'notification', 'group', 'message', 'focus', 'oral', 'quiz', 'focusmode', 'pass', 'project', 'emergency']) {
+  for (const ev of ['ai.message', 'safety', 'submitted', 'assigned', 'graded', 'session', 'reopened', 'notification', 'group', 'message', 'focus', 'oral', 'quiz', 'focusmode', 'pass', 'project', 'emergency', 'features']) {
     source.addEventListener(ev, (e) => {
       const data = JSON.parse((e as MessageEvent).data) as Record<string, unknown>;
       for (const l of listeners) l(ev, data);

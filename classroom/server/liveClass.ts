@@ -355,6 +355,34 @@ export function registerLiveClass(ctx: AppCtx) {
     db.run('UPDATE classes SET routines = ? WHERE id = ?', [str(c.body, 'routines', { optional: true, max: 4000 }), k.id]);
     return { ok: true };
   });
+  const planFor = (classId: string, date: string) => {
+    const p = db.get<{ plan: string; updated_by: string | null; updated_at: string }>('SELECT plan, updated_by, updated_at FROM sub_plans WHERE class_id = ? AND date = ?', [classId, date]);
+    return p ? { text: p.plan, by: ctx.nameOf(p.updated_by), at: p.updated_at } : null;
+  };
+  /** The class's own and co-teachers write the plan. A substitute only reads it. */
+  const writesPlans = (u: UserRow, classId: string) => u.role === 'admin' || ctx.markingClassIds(u).includes(classId);
+  const subsOn = (classId: string, date: string) =>
+    db.all<{ id: string; name: string }>("SELECT u.id, u.name FROM class_teachers t JOIN users u ON u.id = t.user_id WHERE t.class_id = ? AND t.role = 'sub' AND (t.until_date IS NULL OR t.until_date >= ?)", [classId, date]);
+  const dayName = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
+  /** A plan for one day. It wins over the lesson for the substitute and leaves the lesson as it was. */
+  route('PUT', '/classes/:id/sub-plan/:date', (c, [id, date]) => {
+    const u = ctx.requireStaff(c);
+    const k = ctx.teacherClass(u, id!);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date!) || Number.isNaN(Date.parse(date!))) throw new HttpError(400, 'Pick a day.');
+    if (date! < ctx.todayOf(u.id)) throw new HttpError(400, 'That day has passed. Pick today or a later day.');
+    const plan = str(c.body, 'plan', { max: 8000 });
+    const old = planFor(k.id, date!);
+    if (old?.text !== plan) {
+      db.run('INSERT INTO sub_plans (class_id, date, plan, updated_by, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(class_id, date) DO UPDATE SET plan = excluded.plan, updated_by = excluded.updated_by, updated_at = excluded.updated_at', [k.id, date!, plan, u.id, now()]);
+      for (const s of subsOn(k.id, date!)) if (s.id !== u.id) ctx.notify(s.id, { kind: 'class', title: `${old ? 'The plan changed' : 'New plan'} for ${k.name}`, body: dayName(date!), link: `sub-plan/${date}` });
+    }
+    return planFor(k.id, date!);
+  });
+  route('DELETE', '/classes/:id/sub-plan/:date', (c, [id, date]) => {
+    const k = ctx.teacherClass(ctx.requireStaff(c), id!);
+    db.run('DELETE FROM sub_plans WHERE class_id = ? AND date = ?', [k.id, date!]);
+    return { ok: true };
+  });
   route('GET', '/me/sub-plan', (c) => {
     const u = ctx.requireStaff(c);
     const asked = c.url.searchParams.get('date') ?? '';
@@ -363,12 +391,17 @@ export function registerLiveClass(ctx: AppCtx) {
     for (const cid of ctx.staffClassIds(u)) {
       const k = ctx.classFor(cid);
       const l = db.get<{ id: string; title: string; plan: string }>('SELECT id, title, plan FROM lessons WHERE class_id = ? AND date = ?', [cid, date]);
-      for (const p of db.all<{ starts: string; ends: string; room: string }>('SELECT starts, ends, room FROM class_periods WHERE class_id = ? AND weekday = ?', [cid, ctx.weekdayOf(date)]))
+      for (const { starts, ends, room } of ctx.days.meetingsOn(cid, date))
         classes.push({
           classId: cid,
           className: k.name,
           subject: k.subject,
-          ...p,
+          starts,
+          ends,
+          room,
+          subPlan: planFor(cid, date),
+          canEdit: writesPlans(u, cid),
+          coveredBy: subsOn(cid, date).map((x) => x.name).join(' and '),
           lesson: l ? { title: l.title, plan: l.plan, files: db.all<{ id: string; name: string; url: string }>('SELECT id, name, url FROM lesson_files WHERE lesson_id = ?', [l.id]) } : null,
           routines: db.get<{ routines: string }>('SELECT routines FROM classes WHERE id = ?', [cid])!.routines,
           students: ctx.studentsIn(cid).map((s) => {
@@ -380,7 +413,7 @@ export function registerLiveClass(ctx: AppCtx) {
         });
     }
     const owners = [...new Set(classes.map((x) => ctx.nameOf(ctx.classFor(x.classId).teacher_id)))];
-    return { date, teacherName: owners.join(' and ') || u.name, classes: classes.sort((a, b) => a.starts.localeCompare(b.starts)) };
+    return { date, dayLabel: ctx.days.cycleOf(u.school_id).days && ctx.days.dayOf(u.school_id, date) ? `Day ${ctx.days.dayOf(u.school_id, date)}` : '', closed: ctx.days.closedOn(u.school_id, date)?.name ?? '', past: date < ctx.todayOf(u.id), teacherName: owners.join(' and ') || u.name, classes: classes.sort((a, b) => a.starts.localeCompare(b.starts)) };
   });
 
   // ---------- hall passes ----------
@@ -403,7 +436,7 @@ export function registerLiveClass(ctx: AppCtx) {
   // A request nobody answered is dropped after an hour, and a pass nobody closed stops blocking the next day.
   const openPass = (sid: string) =>
     db.get<Pass>("SELECT * FROM hall_passes WHERE student_id = ? AND ((status = 'requested' AND requested_at > ?) OR (status = 'out' AND out_at > ?)) ORDER BY requested_at DESC LIMIT 1", [sid, new Date(ms() - 3600_000).toISOString(), new Date(ms() - 8 * 3600_000).toISOString()]) ?? null;
-  const admins = (schoolId: string) => db.all<{ id: string }>("SELECT id FROM users WHERE school_id = ? AND role = 'admin'", [schoolId]).map((r) => r.id);
+  const admins = (schoolId: string) => db.all<{ id: string }>("SELECT id FROM users WHERE school_id = ? AND role = 'admin' AND password_hash != ''", [schoolId]).map((r) => r.id);
   const passChanged = (p: Pass) => {
     for (const id of new Set([p.student_id, ...staffOf(p.class_id), ...admins(p.school_id)])) ctx.publish(id, 'pass', { passId: p.id });
   };
@@ -455,10 +488,10 @@ export function registerLiveClass(ctx: AppCtx) {
       const quizzes = mine.flatMap((id) => db.all<{ id: string; title: string }>("SELECT id, title FROM quiz_games WHERE class_id = ? AND state != 'done' AND created_at > ?", [id, new Date(ms() - 3 * 3600_000).toISOString()]).map((g) => ({ ...g, className: ctx.classFor(id).name })));
       const f = mine.map(focusIn).find((x) => x && (!x.assignment_id || ctx.isAssigned(x.assignment_id, u.id)));
       const p = openPass(u.id);
-      return { quizzes, focus: f ? focusView(f) : null, passes: p ? [passView(p)] : [] };
+      return { quizzes: ctx.featureOn(u.school_id, 'quizzes') ? quizzes : [], focus: f ? focusView(f) : null, passes: p && ctx.featureOn(u.school_id, 'passes') ? [passView(p)] : [] };
     }
     const cut = new Date(ms() - 3600_000).toISOString();
     const passes = mine.flatMap((id) => db.all<Pass>("SELECT * FROM hall_passes WHERE class_id = ? AND ((status = 'requested' AND requested_at > ?) OR (status = 'out' AND out_at > ?)) ORDER BY requested_at", [id, cut, new Date(ms() - 8 * 3600_000).toISOString()]));
-    return { quizzes: [], focus: null, passes: passes.map(passView) };
+    return { quizzes: [], focus: null, passes: ctx.featureOn(u.school_id, 'passes') ? passes.map(passView) : [] };
   });
 }

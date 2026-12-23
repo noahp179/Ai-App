@@ -52,8 +52,8 @@ export interface StepDef {
 
 export const STEPS: Record<OnboardingRole, StepDef[]> = {
   admin: [
-    { id: 'welcome', title: 'Set up your school', why: 'Name, AI provider and the school’s AI rules, in a two-minute wizard.', href: '', action: 'welcome', badge: '🏫', badgeName: 'Founder' },
-    { id: 'policy', title: 'Set the school’s AI rules', why: 'Every new assignment starts from these, and students and parents can read them.', href: 'school/ai-policy', badge: '📜', badgeName: 'Rule maker' },
+    { id: 'welcome', title: 'Set up your school', why: 'Name, AI and the features your school uses, in a two-minute wizard.', href: '', action: 'welcome', badge: '🏫', badgeName: 'Founder' },
+    { id: 'policy', title: 'Recommend an AI level', why: 'Classes start from it until their teacher chooses. Students and parents can read it.', href: 'school/ai-policy', badge: '📜', badgeName: 'Rule maker' },
     { id: 'teachers', title: 'Invite your teachers', why: 'Share the staff link. Teachers who use it join your school.', href: '', action: 'invite', badge: '🤝', badgeName: 'Team builder' },
     { id: 'students', title: 'Get students in', why: 'Teachers share class codes, or you import a class list from your school system.', href: 'school/sync', badge: '🎒', badgeName: 'Full house' },
     { id: 'announce', title: 'Post a welcome announcement', why: 'Announcements show on every home page, for the groups you pick.', href: 'announcements', badge: '📣', badgeName: 'Town crier' },

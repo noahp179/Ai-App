@@ -1,8 +1,8 @@
 import { ReportedAbsences } from './Family';
 import { useEffect, useState } from 'react';
-import type { CurriculumView, TodayPeriod } from '../../shared';
+import type { CurriculumView, TimetableDay, TodayPeriod } from '../../shared';
 import { api, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Loading, Md, useAction, sure } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, Table, sure, useAction } from '../ui';
 import { AddFile } from './AiLearning';
 import { SkillTags } from './Learning';
 
@@ -18,19 +18,18 @@ const addDays = (d: string, n: number) => {
   x.setUTCDate(x.getUTCDate() + n);
   return x.toISOString().slice(0, 10);
 };
-const weekday = (d: string) => ((new Date(`${d}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
 
 /** Today's periods for a teacher or student, with the lesson, work due and (for teachers) who is away. */
 export function TodayCard({ staff }: { staff: boolean }) {
   const { data } = useLoad<{ date: string; periods: TodayPeriod[] }>('/me/today');
   const [open, setOpen] = useState<string | null>(null);
   if (!data) return null;
+  const clock = new Date().toTimeString().slice(0, 5);
+  // Only the class happening now, or the next one, gets the filled button.
+  const next = data.periods.find((p) => !p.attendanceTaken && p.ends > clock);
   return (
     <div className="card today-card">
-      <div className="row between">
-        <h3 className="no-margin">Today · {fmtLong(data.date)}</h3>
-        {staff && <span className="muted small">{data.periods.length ? `${data.periods.length} periods` : ''}</span>}
-      </div>
+      <h3>Today · {fmtLong(data.date)}</h3>
       {data.periods.length === 0 ? (
         <p className="muted small">No classes on the timetable today.</p>
       ) : (
@@ -56,14 +55,18 @@ export function TodayCard({ staff }: { staff: boolean }) {
                       {p.attendanceTaken ? (
                         <Badge tone={p.absent.length ? 'warn' : 'good'}>{p.absent.length ? `${p.absent.length} absent` : 'All here'}</Badge>
                       ) : (
-                        <button className="small primary" onClick={() => go(`class/${p.classId}/attendance`)}>
+                        <button className={p === next ? 'small primary' : 'small'} onClick={() => go(`class/${p.classId}/attendance`)}>
                           Take attendance
                         </button>
                       )}
                     </div>
                   )}
                 </div>
-                {p.lesson ? (
+                {p.subPlan ? (
+                  <div className="small">
+                    {p.role === 'sub' ? 'Plan for today' : 'Substitute plan written for today'}: <a href="#/sub-plan">Open it</a>
+                  </div>
+                ) : p.lesson ? (
                   <div className="small">
                     Lesson: <strong>{p.lesson.title}</strong>{' '}
                     {staff && p.lesson.plan && (
@@ -205,15 +208,12 @@ type Lesson = { id: string; date: string; title: string; plan: string; codes: st
 /** Day-by-day lesson plans for the class days on the timetable, with files and curriculum links. */
 export function LessonsTab({ classId }: { classId: string }) {
   const [from, setFrom] = useState<string | null>(null);
-  const { data, error, reload } = useLoad<{ from: string; to: string; days: number[]; lessons: Lesson[] }>(`/classes/${classId}/lessons${from ? `?from=${from}` : ''}`);
+  const { data, error, reload } = useLoad<{ from: string; to: string; dates: string[]; lessons: Lesson[] }>(`/classes/${classId}/lessons${from ? `?from=${from}` : ''}`);
   const cur = useLoad<{ curriculum: CurriculumView | null }>(`/classes/${classId}/curriculum`);
   const [edit, setEdit] = useState<(Omit<Lesson, 'id' | 'files'> & { id?: string; files: Lesson['files'] }) | null>(null);
   const [showTimes, setShowTimes] = useState(false);
   const a = useAction();
   if (!data) return <Loading error={error} />;
-  const classDays = data.days.length ? [...new Set(data.days)] : [1, 2, 3, 4, 5];
-  const dates: string[] = [];
-  for (let d = data.from; d <= data.to; d = addDays(d, 1)) if (classDays.includes(weekday(d))) dates.push(d);
   const byDate = new Map(data.lessons.map((l) => [l.date, l]));
   const today = new Date().toLocaleDateString('en-CA');
   const save = () =>
@@ -231,7 +231,7 @@ export function LessonsTab({ classId }: { classId: string }) {
   return (
     <div>
       <div className="row between wrap toolbar">
-        <div className="row">
+        <div className="row two-weeks">
           <button onClick={() => setFrom(addDays(data.from, -14))}>← Earlier</button>
           <span className="muted small">
             {fmtShort(data.from)} to {fmtShort(data.to)}
@@ -243,7 +243,8 @@ export function LessonsTab({ classId }: { classId: string }) {
       {showTimes && <PeriodsEditor classId={classId} onSaved={() => (setShowTimes(false), reload())} />}
       <div className="lessons-layout">
         <div className="lesson-days">
-          {dates.map((d) => {
+          {data.dates.length === 0 && <Empty>This class doesn’t meet in these two weeks.</Empty>}
+          {data.dates.map((d) => {
             const l = byDate.get(d);
             return (
               <button
@@ -324,6 +325,10 @@ export function LessonsTab({ classId }: { classId: string }) {
 
 function PeriodsEditor({ classId, onSaved }: { classId: string; onSaved: () => void }) {
   const { data } = useLoad<{ weekday: number; starts: string; ends: string; room: string }[]>(`/classes/${classId}/periods`);
+  const table = useLoad<{ days: TimetableDay[] }>('/timetable');
+  // Day 1, Day 2 and so on in a school that runs a cycle.
+  const cycle = table.data?.days.filter((d) => d.label.startsWith('Day ')) ?? [];
+  const days = cycle.length ? cycle : DAY.slice(1).map((short, i) => ({ day: i + 1, short }));
   const [rows, setRows] = useState<{ weekday: number; starts: string; ends: string; room: string }[]>([]);
   const a = useAction();
   useEffect(() => {
@@ -335,16 +340,16 @@ function PeriodsEditor({ classId, onSaved }: { classId: string; onSaved: () => v
       <p className="muted small">When this class meets. These fill in the timetable, the Today view and the lesson planner.</p>
       {rows.map((r, i) => (
         <div key={i} className="row period-row">
-          <select value={r.weekday} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, weekday: Number(e.target.value) } : x)))}>
-            {[1, 2, 3, 4, 5, 6, 7].map((d) => (
-              <option key={d} value={d}>
-                {DAY[d]}
+          <select aria-label="Day" value={r.weekday} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, weekday: Number(e.target.value) } : x)))}>
+            {days.map((d) => (
+              <option key={d.day} value={d.day}>
+                {d.short}
               </option>
             ))}
           </select>
-          <input type="time" value={r.starts} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, starts: e.target.value } : x)))} />
-          <input type="time" value={r.ends} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, ends: e.target.value } : x)))} />
-          <input placeholder="Room" value={r.room} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, room: e.target.value } : x)))} />
+          <input aria-label="Starts" type="time" value={r.starts} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, starts: e.target.value } : x)))} />
+          <input aria-label="Ends" type="time" value={r.ends} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, ends: e.target.value } : x)))} />
+          <input aria-label="Room" placeholder="Room" value={r.room} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, room: e.target.value } : x)))} />
           <button className="link danger" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
             Remove
           </button>
@@ -393,7 +398,7 @@ export function TeachersCard({ classId, canManage }: { classId: string; canManag
             <option value="co">Co-teacher</option>
             <option value="sub">Substitute for one day</option>
           </select>
-          {f.role === 'sub' && <input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />}
+          {f.role === 'sub' && <input aria-label="Day they are covering" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />}
           <button className="primary" disabled={!f.email.trim() || a.busy} onClick={() => a.run(async () => (await api('POST', `/classes/${classId}/teachers`, f), setF({ ...f, email: '' }), reload()))}>
             Add
           </button>
@@ -420,7 +425,13 @@ export function SubTodayTab({ classId }: { classId: string }) {
             {time(p.starts)} to {time(p.ends)}
             {p.room ? ` · Room ${p.room}` : ''}
           </h3>
-          {p.lesson ? (
+          {p.subPlan ? (
+            <>
+              <h4>Plan for today</h4>
+              <Md text={p.subPlan} />
+              {p.lesson && <FileList files={p.lesson.files} />}
+            </>
+          ) : p.lesson ? (
             <>
               <h4>{p.lesson.title}</h4>
               <Md text={p.lesson.plan} />
@@ -444,7 +455,7 @@ export function SubTodayTab({ classId }: { classId: string }) {
 /** Admin's office view: today's attendance across every class. */
 export function SchoolAttendanceTab() {
   const [date, setDate] = useState<string | null>(null);
-  const { data, error } = useLoad<{ date: string; classes: { id: string; name: string; teacherName: string; taken: boolean; absent: { id: string; name: string; note: string }[]; late: string[] }[] }>(
+  const { data, error } = useLoad<{ date: string; closed: string; classes: { id: string; name: string; teacherName: string; taken: boolean; absent: { id: string; name: string; note: string }[]; late: string[] }[] }>(
     `/school/attendance${date ? `?date=${date}` : ''}`,
   );
   if (!data) return <Loading error={error} />;
@@ -454,11 +465,11 @@ export function SchoolAttendanceTab() {
       <div className="row toolbar">
         <input type="date" aria-label="Attendance day" value={data.date} onChange={(e) => setDate(e.target.value)} />
         <span className="muted small">
-          {fmtLong(data.date)} · {absent} absences · {data.classes.filter((k) => !k.taken).length} classes not taken yet
+          {fmtLong(data.date)} · {absent} absence{absent === 1 ? '' : 's'} · {data.classes.filter((k) => !k.taken).length} {data.classes.filter((k) => !k.taken).length === 1 ? 'class' : 'classes'} not taken yet
         </span>
       </div>
       <ReportedAbsences date={data.date} />
-      <table className="compact">
+      <Table className="compact">
         <thead>
           <tr>
             <th>Class</th>
@@ -474,14 +485,14 @@ export function SchoolAttendanceTab() {
               <td>
                 <strong>{k.name}</strong>
               </td>
-              <td>{k.teacherName}</td>
-              <td>{k.taken ? <Badge tone="good">Yes</Badge> : <Badge tone="warn">Not yet</Badge>}</td>
+              <td className="nowrap">{k.teacherName}</td>
+              <td className="main">{k.taken ? <Badge tone="good">Yes</Badge> : <Badge tone="warn">Not yet</Badge>}</td>
               <td>{k.absent.length ? k.absent.map((s) => s.name).join(', ') : <span className="muted">None</span>}</td>
               <td>{k.late.length ? k.late.join(', ') : <span className="muted">None</span>}</td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </div>
   );
 }

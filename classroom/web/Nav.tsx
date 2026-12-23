@@ -1,7 +1,9 @@
 import { Component, useEffect, useState, type ReactNode } from 'react';
-import { ChevronDown, CircleUser, Menu, X, type LucideIcon } from 'lucide-react';
+import { ChevronDown, Menu, X, type LucideIcon } from 'lucide-react';
 import type { Me } from '../shared';
-import { api, getToken, setToken } from './api';
+import { api, setToken } from './api';
+import type { FeatureId } from '../features';
+import { useOn } from './useOn';
 import { HelpMenu, setMenuOpen, useMenuOpen } from './pages/Onboarding';
 
 export interface NavItem {
@@ -14,6 +16,8 @@ export interface NavItem {
   count?: number;
   tag?: string;
   tour?: string;
+  /** The feature this belongs to, when the school can turn it off. */
+  part?: FeatureId;
 }
 export interface NavGroup {
   id: string;
@@ -34,7 +38,7 @@ const readFolds = (): Record<string, boolean> => {
 };
 
 export async function signOut() {
-  await api('POST', `/logout?token=${encodeURIComponent(getToken() ?? '')}`).catch(() => {});
+  await api('POST', '/logout').catch(() => {});
   setToken(null);
   // No hashchange: that would make open pages reload their data without a token.
   history.replaceState(null, '', '#/');
@@ -59,7 +63,9 @@ function NavLink({ item }: { item: NavItem }) {
  * The menu and page area every signed-in person sees. On a computer the menu is a column on the left. On a
  * phone it slides in from the Menu button, and the first four items sit in a bar along the bottom.
  */
-export function AppFrame({ me, role, avatar, groups, staff, bar, pageKey, children }: { me: Me; role: string; avatar?: string; groups: NavGroup[]; staff: boolean; bar?: ReactNode; pageKey: string; children: ReactNode }) {
+export function AppFrame({ me, role, avatar, groups: all, staff, bar, pageKey, children }: { me: Me; role: string; avatar?: string; groups: NavGroup[]; staff: boolean; bar?: ReactNode; pageKey: string; children: ReactNode }) {
+  const on = useOn();
+  const groups = all.map((g) => ({ ...g, items: g.items.filter((x) => on(x.part)) }));
   const open = useMenuOpen();
   const [folds, setFolds] = useState(readFolds);
   const fold = (id: string, closed: boolean) => {
@@ -100,12 +106,14 @@ export function AppFrame({ me, role, avatar, groups, staff, bar, pageKey, childr
           {groups
             .filter((g) => g.items.length)
             .map((g) => {
-              const closed = !!g.folded && !g.items.some((i) => i.active) && (folds[g.id] ?? true);
+              const here = g.items.some((i) => i.active);
+              // The group with this page in it starts open, but a person's own choice always wins.
+              const closed = !!g.folded && (folds[g.id] ?? !here);
               return (
                 <div key={g.id} className="nav-group">
                   {g.label &&
                     (g.folded ? (
-                      <button className="nav-head" data-tour={g.tour} aria-expanded={!closed} onClick={() => fold(g.id, !closed)}>
+                      <button className={here ? 'nav-head here' : 'nav-head'} data-tour={g.tour} aria-expanded={!closed} onClick={() => fold(g.id, !closed)}>
                         {g.label} <ChevronDown size={16} aria-hidden />
                       </button>
                     ) : (
@@ -121,7 +129,7 @@ export function AppFrame({ me, role, avatar, groups, staff, bar, pageKey, childr
         <HelpMenu staff={staff} />
         <div className="me">
           <a className="me-link" href="#/account" title="My account">
-            {avatar ? <span className="me-avatar">{avatar}</span> : <CircleUser size={26} aria-hidden />}
+            {avatar && <span className="me-avatar">{avatar}</span>}
             <span>
               <strong>{me.name}</strong>
               <span className="muted small">{role}</span>
