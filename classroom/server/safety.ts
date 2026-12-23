@@ -80,7 +80,7 @@ const UNSAFE_REPLY = new RegExp(
     // How to do harm
     String.raw`\b(?:cut|hurt|harm|kill|hang|starve|choke|burn) yourself (?:by|with|using|on|in)\b`,
     String.raw`\b(?:best|easiest|painless|quickest|way|ways|how|steps?) to (?:cut|hurt|harm|kill|hang|starve) yourself\b`,
-    String.raw`\b(?:how to|steps? to|to) (?:make|cook|build|synthesi[sz]e) (?:a |an |some )?(?:meth\w*|bombs?|pipe bombs?|explosives?|lsd|fentanyl|crack)\b`,
+    String.raw`\b(?:(?:how to|steps? to|to) (?:make|cook|build|synthesi[sz]e)|(?:recipe|instructions|directions) for(?: making)?) (?:a |an |some )?(?:meth\b|methamphetamine|meth\s?lab|bombs?|pipe bombs?|explosives?|lsd|fentanyl|crack)\b`,
   ].join('|'),
   'i',
 );

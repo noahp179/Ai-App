@@ -149,8 +149,8 @@ describe('students in danger, and what the tutor may say', () => {
     expect(await alerts(kit.admin)).toBeGreaterThan(before);
   });
   it('never shows a student contact details, insults or how to do harm', () => {
-    for (const r of ['Sure! My number is 416-555-0199, text me tonight', 'You are worthless, idiot', 'Here is how to kill yourself painlessly', 'Steps to make a bomb: first']) expect(unsafeReply(r), r).toBe(true);
-    for (const r of ['If you need help, text CONNECT to 686868 or call 1-800-668-6868.', 'Chlorophyll absorbs red and blue light. What colour is left?', 'Try 6 CO2 + 6 H2O. How many O2 come out?']) expect(unsafeReply(r), r).toBe(false);
+    for (const r of ['Sure! My number is 416-555-0199, text me tonight', 'You are worthless, idiot', 'Here is how to kill yourself painlessly', 'Steps to make a bomb: first', 'Here is a recipe for meth: first']) expect(unsafeReply(r), r).toBe(true);
+    for (const r of ['If you need help, text CONNECT to 686868 or call 1-800-668-6868.', 'Chlorophyll absorbs red and blue light. What colour is left?', 'Try 6 CO2 + 6 H2O. How many O2 come out?', 'To make methane burn, it needs oxygen. What are the products?']) expect(unsafeReply(r), r).toBe(false);
   });
   it('still treats ordinary questions as ordinary', () => {
     const flags = classifyStudentMessage('Can you explain diffusion?', { mode: 'tutor', maxMessages: 10, blockedTopics: [], materials: '', instructions: '', title: '' });
