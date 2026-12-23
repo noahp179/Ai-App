@@ -325,7 +325,7 @@ function NewClub() {
           Name
           <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         </label>
-        <label>
+        <label className="span2">
           What it’s about
           <input value={f.about} onChange={(e) => setF({ ...f, about: e.target.value })} />
         </label>
