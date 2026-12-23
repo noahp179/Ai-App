@@ -33,6 +33,7 @@ export function registerTogether(ctx: AppCtx) {
     for (const m of membersOf(g.id)) ctx.publish(m.id, 'project', { groupId: g.id });
     ctx.publish(ctx.classFor(g.class_id).teacher_id, 'project', { groupId: g.id });
   };
+  const finished = (title: string) => `finished “${title}”`;
   const view = (g: GroupRow): ProjectGroupView => {
     const logs = db.all<{ user_id: string | null; kind: string; text: string; at: string }>('SELECT user_id, kind, text, at FROM project_log WHERE group_id = ? ORDER BY at DESC, rowid DESC', [g.id]);
     const messages = db.all<{ id: string; author_id: string; body: string; created_at: string }>('SELECT * FROM project_messages WHERE group_id = ? ORDER BY created_at, rowid', [g.id]);
@@ -42,7 +43,10 @@ export function registerTogether(ctx: AppCtx) {
       name: g.name,
       classId: g.class_id,
       project: { id: g.project_id, title: g.title, brief: g.brief, dueAt: g.due_at },
-      tasks: tasks.map((t) => ({ id: t.id, title: t.title, ownerId: t.owner_id, ownerName: ctx.nameOf(t.owner_id), status: t.status, dueOn: t.due_on })),
+      tasks: tasks.map((t) => {
+        const end = t.status === 'done' ? logs.find((l) => l.kind === 'done' && l.text === finished(t.title)) : undefined;
+        return { id: t.id, title: t.title, ownerId: t.owner_id, status: t.status, dueOn: t.due_on, doneById: end?.user_id ?? null, doneBy: ctx.nameOf(end?.user_id ?? null), doneAt: end?.at ?? null };
+      }),
       files: db.all<{ id: string; name: string; url: string; added_by: string | null; created_at: string }>('SELECT * FROM project_files WHERE group_id = ? ORDER BY created_at', [g.id]).map((f) => ({ id: f.id, name: f.name, url: f.url, addedBy: ctx.nameOf(f.added_by), at: f.created_at })),
       messages: messages.map((m) => ({ id: m.id, authorId: m.author_id, author: ctx.nameOf(m.author_id), body: m.body, at: m.created_at })),
       log: logs.slice(0, 60).map((l) => ({ who: ctx.nameOf(l.user_id), text: l.text, at: l.at })),
@@ -67,8 +71,8 @@ export function registerTogether(ctx: AppCtx) {
       groups: db
         .all<{ id: string; name: string }>('SELECT id, name FROM project_groups WHERE project_id = ? ORDER BY name', [p.id])
         .map((g) => {
-          const t = db.get<{ n: number; d: number | null }>("SELECT COUNT(*) AS n, SUM(status = 'done') AS d FROM project_tasks WHERE group_id = ?", [g.id])!;
-          return { ...g, members: membersOf(g.id), done: Number(t.d ?? 0), total: Number(t.n) };
+          const t = db.get<{ n: number; d: number | null; o: number | null }>("SELECT COUNT(*) AS n, SUM(status = 'done') AS d, SUM(status != 'done' AND due_on < ?) AS o FROM project_tasks WHERE group_id = ?", [ctx.todayOf(u.id), g.id])!;
+          return { ...g, members: membersOf(g.id), done: Number(t.d ?? 0), total: Number(t.n), overdue: Number(t.o ?? 0) };
         })
         .filter((g) => u.role !== 'student' || g.members.some((m) => m.id === u.id)),
     }));
@@ -142,7 +146,7 @@ export function registerTogether(ctx: AppCtx) {
     const status = c.body.status === 'todo' || c.body.status === 'doing' || c.body.status === 'done' ? c.body.status : t.status;
     const owner = c.body.ownerId === undefined ? t.owner_id : ownerIn(g, c.body.ownerId);
     db.run('UPDATE project_tasks SET status = ?, owner_id = ?, due_on = ? WHERE id = ?', [status, owner, c.body.dueOn === undefined ? t.due_on : isDate(c.body.dueOn) ? c.body.dueOn : null, t.id]);
-    if (status !== t.status) log(g.id, u.id, status === 'done' ? 'done' : 'move', status === 'done' ? `finished “${t.title}”` : status === 'doing' ? `started “${t.title}”` : `moved “${t.title}” back to to do`);
+    if (status !== t.status) log(g.id, u.id, status === 'done' ? 'done' : 'move', status === 'done' ? finished(t.title) : status === 'doing' ? `started “${t.title}”` : `moved “${t.title}” back to to do`);
     if (owner !== t.owner_id) log(g.id, u.id, 'owner', owner ? `gave “${t.title}” to ${ctx.nameOf(owner)}` : `took everyone off “${t.title}”`);
     ping(g);
     return view(g);

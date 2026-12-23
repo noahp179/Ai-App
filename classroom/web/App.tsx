@@ -67,7 +67,8 @@ const VolunteerPage = later(() => import('./pages/StudentTools'), 'VolunteerPage
 const ClubPage = later(() => import('./pages/Together'), 'ClubPage');
 const ClubsPage = later(() => import('./pages/Together'), 'ClubsPage');
 const OfficeHoursPage = later(() => import('./pages/Together'), 'OfficeHoursPage');
-const ProjectPage = later(() => import('./pages/Together'), 'ProjectPage');
+const TeacherHomeworkPage = later(() => import('./pages/TeacherHomework'), 'TeacherHomeworkPage');
+const ProjectPage = later(() => import('./pages/Project'), 'ProjectPage');
 const AssistantPage = later(() => import('./pages/TeacherTime'), 'AssistantPage');
 const PrintPage = later(() => import('./pages/TeacherTime'), 'PrintPage');
 const AccountPage = later(() => import('./pages/Account'), 'AccountPage');
@@ -172,7 +173,7 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'review' && id && sub && !staff) page = <ReviewQuizPage classId={id} code={sub} />;
   else if (section === 'adaptive' && !staff) page = id && sub ? <AdaptivePage classId={id} code={sub} /> : <AdaptiveListPage />;
   else if (section === 'group' && id) page = <GroupPage groupId={id} meId={me.id} staff={staff} />;
-  else if (section === 'homework' && !staff) page = <HomeworkPage />;
+  else if (section === 'homework') page = staff ? <TeacherHomeworkPage /> : <HomeworkPage />;
   else if (section === 'grades' && !staff) page = <GradesPage meId={me.id} />;
   else if (section === 'progress' && !staff)
     page = (
@@ -230,12 +231,12 @@ function Shell({ me }: { me: Me }) {
         ...(staff
           ? me.role === 'admin'
             ? [{ href: '#/school/people', label: 'People', icon: Users, active: at('school') && id === 'people' }]
-            : []
+            : [{ href: '#/homework', label: 'Homework', icon: ClipboardList, active: at('homework', 'assignment', 'work', 'submission') }]
           : [
               { href: '#/homework', label: 'Homework', icon: ClipboardList, active: at('homework', 'assignment') },
               { href: '#/grades', label: 'Grades', icon: GraduationCap, active: at('grades', 'report-card') },
             ]),
-        ...(staff ? [calendar, messages, alerts, ...(teaches ? [{ href: '#/assistant', label: 'Class assistant', icon: Sparkles, active: at('assistant') }] : [])] : [alerts, messages, calendar]),
+        ...(staff ? [...(me.role === 'admin' ? [calendar, messages, alerts] : [messages, alerts, calendar]), ...(teaches ? [{ href: '#/assistant', label: 'Class assistant', icon: Sparkles, active: at('assistant') }] : [])] : [alerts, messages, calendar]),
       ],
     },
     {
@@ -467,7 +468,7 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
       </div>
     );
   return (
-    <div className="page">
+    <div className="page roomy">
       <h1>Hi, {greetName(me.name)}</h1>
       <Err msg={error} />
       {none && (

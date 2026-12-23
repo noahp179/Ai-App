@@ -36,6 +36,7 @@ import type {
   ReviewQuizView,
   StudyGroupSummary,
   StudyGroupView,
+  ClassHomework,
   MyWork,
   WorkPhoto,
   QuestionBank,
@@ -3121,13 +3122,12 @@ export function createClassroomServer(opts: ClassroomOptions) {
   // ---------- homework and grades ----------
 
   /** Everything a teacher assigned this student, and their marks. Practice nobody assigned stays on the practice page. */
-  route('GET', '/me/work', (c): MyWork => {
-    const u = requireStudent(c);
-    const out: MyWork = { items: [], classes: [] };
-    for (const k of db.all<ClassRow & { teacher_name: string }>('SELECT k.*, t.name AS teacher_name FROM enrollments e JOIN classes k ON k.id = e.class_id JOIN users t ON t.id = k.teacher_id WHERE e.student_id = ? ORDER BY k.name', [u.id])) {
+  const workOf = (studentId: string): MyWork => {
+    const out: MyWork = { items: [], classes: [], projects: [] };
+    for (const k of db.all<ClassRow & { teacher_name: string }>('SELECT k.*, t.name AS teacher_name FROM enrollments e JOIN classes k ON k.id = e.class_id JOIN users t ON t.id = k.teacher_id WHERE e.student_id = ? ORDER BY k.name', [studentId])) {
       const cells: Cell[] = [];
       for (const a of publishedIn(k.id)) {
-        const x = cellFor(a, u.id);
+        const x = cellFor(a, studentId);
         if (!x || x.state === 'excused') continue;
         cells.push(x);
         const graded = x.state === 'submitted' && x.percent !== null && !x.needsReview;
@@ -3140,6 +3140,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
           className: k.name,
           dueAt: x.dueAt,
           state: graded ? 'graded' : x.state === 'submitted' ? 'turned_in' : x.state === 'assigned' ? 'todo' : x.state === 'started' ? 'started' : 'missing',
+          started: !!x.submissionId,
           percent: graded ? x.percent : null,
           comment: g?.teacher_comment ?? '',
           gradedAt: g?.updated_at ?? null,
@@ -3148,7 +3149,42 @@ export function createClassroomServer(opts: ClassroomOptions) {
       out.classes.push({ id: k.id, name: k.name, teacherName: k.teacher_name, average: statsOf(cells).average });
     }
     out.items.sort((a, b) => (a.dueAt ?? '9').localeCompare(b.dueAt ?? '9') || a.title.localeCompare(b.title));
+    const groups = db.all<{ id: string; title: string; due_at: string | null; class_name: string }>(
+      `SELECT g.id, p.title, p.due_at, k.name AS class_name FROM project_members m JOIN project_groups g ON g.id = m.group_id JOIN projects p ON p.id = g.project_id JOIN classes k ON k.id = p.class_id
+       WHERE m.student_id = ? ORDER BY COALESCE(p.due_at, '9'), p.title`,
+      [studentId],
+    );
+    for (const g of groups) {
+      const left = db.all<{ id: string; title: string; owner_id: string | null; status: 'todo' | 'doing'; due_on: string | null }>(
+        "SELECT id, title, owner_id, status, due_on FROM project_tasks WHERE group_id = ? AND status != 'done' ORDER BY COALESCE(due_on, '9'), created_at",
+        [g.id],
+      );
+      const mine = left.filter((t) => t.owner_id === studentId);
+      // A finished project leaves the list, unless this student still has something to do in it.
+      if (!mine.length && g.due_at && g.due_at < now(opts)) continue;
+      out.projects.push({ groupId: g.id, title: g.title, className: g.class_name, dueAt: g.due_at, tasks: mine.map((t) => ({ id: t.id, title: t.title, status: t.status, dueOn: t.due_on })), open: left.filter((t) => !t.owner_id).length });
+    }
     return out;
+  };
+  route('GET', '/me/work', (c) => workOf(requireStudent(c).id));
+  route('GET', '/parent/work/:sid', (c, [sid]) => workOf(childOf(requireParent(c).id, sid!).id));
+  /** A teacher's classes with what each piece of homework still needs. Classes they only cover for a day are left out. */
+  route('GET', '/homework', (c): ClassHomework[] => {
+    const u = requireStaff(c);
+    const ids = markingClassIds(u);
+    if (!ids.length) return [];
+    return db.all<ClassRow>(`SELECT * FROM classes WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY name`, ids).map((k) => {
+      const m = classMatrix(k.id);
+      return {
+        id: k.id,
+        name: k.name,
+        items: m.assignments.map((a) => {
+          const cells = m.students.map((s) => ({ s, cell: m.cells[s.id]?.[a.id] })).filter((x): x is { s: (typeof m.students)[number]; cell: Cell } => !!x.cell && x.cell.state !== 'excused');
+          const waiting = cells.filter((x) => x.cell.needsReview).sort((x, y) => String(x.cell.submittedAt).localeCompare(String(y.cell.submittedAt)));
+          return { id: a.id, title: a.title, kind: a.kind, dueAt: a.due_at, given: cells.length, submitted: cells.filter((x) => x.cell.state === 'submitted').length, toGrade: waiting.length, gradeFirst: waiting[0]?.s.id ?? null };
+        }),
+      };
+    });
   });
 
   // ---------- study groups ----------

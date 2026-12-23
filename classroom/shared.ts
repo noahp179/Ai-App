@@ -524,15 +524,47 @@ export interface MyWorkItem {
   className: string;
   dueAt: string | null;
   state: 'todo' | 'started' | 'missing' | 'turned_in' | 'graded';
+  /** Late work can be begun or not, so this is kept apart from the state. */
+  started: boolean;
   percent: number | null;
   comment: string;
   gradedAt: string | null;
+}
+
+/** A group project a student is in, with the tasks that are theirs and not done yet. */
+export interface MyProject {
+  groupId: string;
+  title: string;
+  className: string;
+  dueAt: string | null;
+  tasks: { id: string; title: string; status: 'todo' | 'doing'; dueOn: string | null }[];
+  /** Tasks in the group that nobody has taken. */
+  open: number;
 }
 
 /** A student's assigned work and marks. Practice nobody assigned is left out. */
 export interface MyWork {
   items: MyWorkItem[];
   classes: { id: string; name: string; teacherName: string; average: number | null }[];
+  projects: MyProject[];
+}
+
+/** One class on a teacher's homework page. */
+export interface ClassHomework {
+  id: string;
+  name: string;
+  items: {
+    id: string;
+    title: string;
+    kind: string;
+    dueAt: string | null;
+    /** How many students have it, and how many of them handed it in. */
+    given: number;
+    submitted: number;
+    toGrade: number;
+    /** Whose work to open first when grading. */
+    gradeFirst: string | null;
+  }[];
 }
 
 export interface ReviewDue {
@@ -920,14 +952,24 @@ export interface ProjectSummary {
   title: string;
   brief: string;
   dueAt: string | null;
-  groups: { id: string; name: string; members: { id: string; name: string }[]; done: number; total: number }[];
+  groups: { id: string; name: string; members: { id: string; name: string }[]; done: number; total: number; overdue: number }[];
 }
 export interface ProjectGroupView {
   id: string;
   name: string;
   classId: string;
   project: { id: string; title: string; brief: string; dueAt: string | null };
-  tasks: { id: string; title: string; ownerId: string | null; ownerName: string; status: 'todo' | 'doing' | 'done'; dueOn: string | null }[];
+  tasks: {
+    id: string;
+    title: string;
+    ownerId: string | null;
+    status: 'todo' | 'doing' | 'done';
+    dueOn: string | null;
+    /** From the record: who finished it, and when. */
+    doneById: string | null;
+    doneBy: string;
+    doneAt: string | null;
+  }[];
   files: { id: string; name: string; url: string; addedBy: string; at: string }[];
   messages: { id: string; authorId: string; author: string; body: string; at: string }[];
   log: { who: string; text: string; at: string }[];

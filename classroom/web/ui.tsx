@@ -1,4 +1,4 @@
-import { lazy, useEffect, useRef, useState, type ComponentType, type InputHTMLAttributes, type ReactNode } from 'react';
+import { lazy, useEffect, useRef, useState, useSyncExternalStore, type ComponentType, type InputHTMLAttributes, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -54,6 +54,18 @@ export function GroupedTabs({ groups, active, onChange }: { groups: TabGroup[]; 
     </>
   );
 }
+
+const PHONE = '(max-width: 760px)';
+/** True on a phone-sized screen, for the few places that need a different layout and not only different styles. */
+export const usePhone = () =>
+  useSyncExternalStore(
+    (changed) => {
+      const m = matchMedia(PHONE);
+      m.addEventListener('change', changed);
+      return () => m.removeEventListener('change', changed);
+    },
+    () => matchMedia(PHONE).matches,
+  );
 
 export function Badge({ tone = 'plain', children }: { tone?: 'plain' | 'good' | 'warn' | 'bad' | 'info'; children: ReactNode }) {
   return <span className={`badge ${tone}`}>{children}</span>;

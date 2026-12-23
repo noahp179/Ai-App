@@ -86,6 +86,7 @@ describe('who can reach what', () => {
     await kit.call('POST', `/classes/${kit.classId}/teachers`, kit.teacher, { email: 'sub@x.test', role: 'sub', until: '2026-12-21' });
     const subs = await kit.call<{ submissionId: string }[]>('GET', `/assignments/${aid}/submissions`, kit.teacher);
     for (const p of [`/assignments/${aid}/submissions`, `/classes/${kit.classId}/gradebook`, `/classes/${kit.classId}/marks`, `/classes/${kit.classId}/students/${kit.ids.ava}`]) expect(await status(kit.call('GET', p, sub)), p).toBe(403);
+    expect(await kit.call('GET', '/homework', sub)).toEqual([]);
     expect(await kit.call('GET', '/dashboard', sub)).toMatchObject({ toReview: [], atRisk: [], recent: [], classes: [{ covering: true, average: null }] });
     const sid = subs.find((s) => s.submissionId)!.submissionId;
     expect(await status(kit.call('PUT', `/submissions/${sid}/grade`, sub, { earned: { q1: 0 } }))).toBe(403);

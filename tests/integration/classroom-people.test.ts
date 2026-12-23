@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createClassroomServer } from '../../classroom/server/app';
 import { secretBox } from '../../classroom/server/secrets';
-import type { MyWork, SchoolPerson } from '../../classroom/shared';
+import type { ClassHomework, MyWork, SchoolPerson } from '../../classroom/shared';
 import { startKit, type Kit } from './classroom-kit';
 
 let kit: Kit;
@@ -123,6 +123,38 @@ describe('a student’s homework and grades', () => {
     await kit.handIn(kit.ava, late);
     expect((await work()).classes[0]!.average).toBeGreaterThan(50);
     for (const t of [kit.teacher, kit.parent]) expect(await status(kit.call('GET', '/me/work', t))).toBe(403);
+  });
+});
+
+describe('homework for each role', () => {
+  const at = (h: number) => new Date(kit.clock.getTime() + h * 36e5).toISOString();
+  it('tells work not begun from work in progress', async () => {
+    const id = await kit.assign({ dueAt: at(26) });
+    const started = async () => (await kit.call<MyWork>('GET', '/me/work', kit.ava)).items.find((i) => i.id === id)!.started;
+    expect(await started()).toBe(false);
+    await kit.call('POST', `/assignments/${id}/start`, kit.ava);
+    await kit.call('PUT', `/assignments/${id}/draft`, kit.ava, { answers: { q1: 'Chloroplast' } });
+    expect(await started()).toBe(true);
+  });
+  it('shows a parent their own child’s list, the same as the child sees, and nobody else’s', async () => {
+    await kit.assign({ title: 'Due tomorrow', dueAt: at(26) });
+    const own = await kit.call<MyWork>('GET', `/parent/work/${kit.ids.ava}`, kit.parent);
+    expect(own).toEqual(await kit.call<MyWork>('GET', '/me/work', kit.ava));
+    expect(own.items.map((i) => i.title)).toEqual(['Due tomorrow']);
+    expect(await status(kit.call('GET', `/parent/work/${kit.ids.liam}`, kit.parent))).toBeGreaterThanOrEqual(403);
+    for (const t of [kit.ava, kit.liam, kit.teacher]) expect(await status(kit.call('GET', `/parent/work/${kit.ids.ava}`, t))).toBeGreaterThanOrEqual(403);
+  });
+  it('counts what came in and what needs grading, for a teacher’s own classes only', async () => {
+    const essay = await kit.assign({ title: 'Essay', dueAt: at(26), questions: [{ id: 'q1', type: 'long', prompt: 'Explain.', points: 5 }] });
+    await kit.assign({ title: 'Quick check', dueAt: at(50) });
+    await kit.handIn(kit.liam, essay, { q1: 'Light becomes sugar.' });
+    const page = await kit.call<ClassHomework[]>('GET', '/homework', kit.teacher);
+    expect(page.map((k) => k.name)).toEqual(['Biology 10']);
+    expect(page[0]!.items.find((i) => i.title === 'Essay')).toMatchObject({ given: 2, submitted: 1, toGrade: 1, gradeFirst: kit.ids.liam });
+    expect(page[0]!.items.find((i) => i.title === 'Quick check')).toMatchObject({ given: 2, submitted: 0, toGrade: 0, gradeFirst: null });
+    const other = await newTeacher();
+    expect(await kit.call('GET', '/homework', other)).toEqual([]);
+    for (const t of [kit.ava, kit.parent]) expect(await status(kit.call('GET', '/homework', t))).toBe(403);
   });
 });
 

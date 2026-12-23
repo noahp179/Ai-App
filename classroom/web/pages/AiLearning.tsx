@@ -51,7 +51,7 @@ export function AddFile({ accept, maxMb, busy, anyLink, onFile, onLink, onError 
           setName('');
         }}
       >
-        <input aria-label="Google Drive or OneDrive link" placeholder={anyLink ? 'Paste a Google Drive, OneDrive or web link' : 'Paste a Google Drive or OneDrive link'} value={link} onChange={(e) => setLink(e.target.value)} />
+        <input aria-label={anyLink ? 'Link' : 'Google Drive or OneDrive link'} placeholder={anyLink ? 'Paste any link' : 'Paste a Google Drive or OneDrive link'} value={link} onChange={(e) => setLink(e.target.value)} />
         {link.trim() && <input aria-label="Name for the link" placeholder="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} />}
         <button disabled={busy || !link.trim()}>Add</button>
       </form>

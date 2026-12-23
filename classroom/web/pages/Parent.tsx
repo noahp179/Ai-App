@@ -2,7 +2,7 @@ import { AiPolicyPage, AnnouncementsBar, InterviewsParentPage, LanguagePicker, P
 import { GettingStartedCard, OnboardingLayer, onboardingChanged } from './Onboarding';
 import { StudentPortfolioCard } from './Growth';
 import { useState } from 'react';
-import { Bell, BellRing, Bus, CalendarDays, CalendarX2, FileSignature, GraduationCap, House, MessageCircle, Newspaper, ShieldCheck, Ticket, Users, Vote } from 'lucide-react';
+import { Bell, BellRing, Bus, CalendarDays, CalendarX2, ClipboardList, FileSignature, GraduationCap, House, MessageCircle, Newspaper, ShieldCheck, Ticket, Users, Vote } from 'lucide-react';
 import { AppFrame, type NavGroup } from '../Nav';
 import { AccountPage } from './Account';
 import type { ChildSummary, DigestView, Me } from '../../shared';
@@ -12,6 +12,7 @@ import { ReportCardLinks, ReportCardPage } from './Marks';
 import { MessagesPage, useUnreadMessages } from './Messages';
 import { AbsencesPage, AlertsPage, LunchBusPage, NewsPage, ParentEventsPage } from './Family';
 import { CalendarPage } from './Calendar';
+import { ParentHomeworkPage } from './Homework';
 import { EmergencyBar, SurveysPage } from './SchoolLife';
 import { NotificationToast, NotificationsPage, useNotifications } from './Notifications';
 
@@ -27,6 +28,7 @@ export function ParentShell({ me }: { me: Me }) {
   let page;
   if (section === 'notifications') page = <NotificationsPage parent />;
   else if (section === 'news') page = <NewsPage />;
+  else if (section === 'homework') page = <ParentHomeworkPage kids={kids.data} error={kids.error} childId={id} />;
   else if (section === 'calendar') page = <CalendarPage me={me} />;
   else if (section === 'surveys') page = <SurveysPage />;
   else if (section === 'absences') page = <AbsencesPage />;
@@ -49,9 +51,10 @@ export function ParentShell({ me }: { me: Me }) {
       id: 'main',
       items: [
         { href: '#/', label: 'Home', icon: House, active: !section, tour: 'home' },
-        { href: '#/calendar', label: 'Family calendar', short: 'Calendar', icon: CalendarDays, active: at('calendar') },
+        { href: '#/homework', label: 'Homework', icon: ClipboardList, active: at('homework') },
         { href: '#/messages', label: 'Messages', icon: MessageCircle, active: at('messages'), count: unreadMsgs, tour: 'messages' },
         { href: '#/notifications', label: 'Notifications', short: 'Alerts', icon: Bell, active: at('notifications'), count: notes.data?.unread },
+        { href: '#/calendar', label: 'Family calendar', icon: CalendarDays, active: at('calendar') },
         { href: '#/news', label: 'News', icon: Newspaper, active: at('news') },
       ],
     },

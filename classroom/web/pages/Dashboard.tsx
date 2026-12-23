@@ -41,7 +41,7 @@ function Short({ rows, show = 5 }: { rows: ReactNode[]; show?: number }) {
 }
 
 /** One button for a new assignment. With several classes it opens a list of them. */
-function NewAssignment({ classes }: { classes: Dash['classes'] }) {
+export function NewAssignment({ classes, primary }: { classes: { id: string; name: string }[]; primary?: boolean }) {
   const box = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const close = (e: Event) => {
@@ -59,13 +59,13 @@ function NewAssignment({ classes }: { classes: Dash['classes'] }) {
   if (!classes.length) return null;
   if (classes.length === 1)
     return (
-      <a className="button" href={`#/new-assignment/${classes[0]!.id}`}>
+      <a className={primary ? 'button primary' : 'button'} href={`#/new-assignment/${classes[0]!.id}`}>
         New assignment
       </a>
     );
   return (
     <details className="menu" ref={box}>
-      <summary className="button">New assignment</summary>
+      <summary className={primary ? 'button primary' : 'button'}>New assignment</summary>
       <div className="menu-list">
         {classes.map((k) => (
           <a key={k.id} href={`#/new-assignment/${k.id}`}>
