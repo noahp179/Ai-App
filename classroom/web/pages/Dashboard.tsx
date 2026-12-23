@@ -15,6 +15,7 @@ const KIND: Record<string, string> = {
   jailbreak: 'tried to break the rules',
   assigned_question: 'pasted a question',
   evaluation_blocked: 'marking blocked',
+  unsafe_blocked: 'unsafe reply blocked',
   off_topic: 'off topic',
   blocked_topic: 'blocked topic',
   answer_leak_blocked: 'answer blocked',

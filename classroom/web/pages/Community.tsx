@@ -313,7 +313,7 @@ export function InterviewsTeacherPage() {
                   <td className="small">{s.note}</td>
                   <td className="muted small">{s.location}</td>
                   <td>
-                    <button className="link" onClick={() => act.run(async () => (await api('DELETE', `/interviews/slots/${s.id}`), slots.reload()))}>
+                    <button className="link" onClick={() => { const remove = () => act.run(async () => (await api('DELETE', `/interviews/slots/${s.id}`), slots.reload())); if (s.booked) sure(`Cancel ${s.parentName}’s interview at ${timeOf(s.startsAt)}? They will be told.`, 'Cancel interview', remove); else void remove(); }}>
                       {s.booked ? 'Cancel' : 'Remove'}
                     </button>
                   </td>
@@ -351,7 +351,7 @@ export function InterviewsParentPage() {
                   About {b.studentName} · {b.minutes} minutes{b.location ? ` · ${b.location}` : ''}
                 </div>
               </div>
-              <button onClick={() => act.run(async () => (await api('POST', `/interviews/slots/${b.id}/cancel`), d.reload()))}>Cancel</button>
+              <button onClick={() => sure(`Cancel your ${timeOf(b.startsAt)} interview with ${b.teacherName}? Someone else can then take the time.`, 'Cancel interview', () => act.run(async () => (await api('POST', `/interviews/slots/${b.id}/cancel`), d.reload())))}>Cancel</button>
             </div>
           ))}
         </div>
@@ -552,7 +552,7 @@ function FormDetail({ formId }: { formId: string }) {
           >
             Remind parents who haven't answered
           </button>
-          <button onClick={() => act.run(async () => (await api('PUT', `/forms/${formId}/close`, { closed: !x.closed }), f.reload()))}>{x.closed ? 'Reopen' : 'Close form'}</button>
+          <button onClick={() => (x.closed ? act.run(async () => (await api('PUT', `/forms/${formId}/close`, { closed: false }), f.reload())) : sure('Close this form? Families can’t answer or pay until you reopen it.', 'Close form', () => act.run(async () => (await api('PUT', `/forms/${formId}/close`, { closed: true }), f.reload()))))}>{x.closed ? 'Reopen' : 'Close form'}</button>
         </div>
       </div>
       {msg && <p className="muted small">{msg}</p>}

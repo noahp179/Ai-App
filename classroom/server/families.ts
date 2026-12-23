@@ -310,7 +310,7 @@ export function registerFamilies(ctx: AppCtx) {
     });
   route('POST', '/parent/lunch-bus/:sid/topup', async (c, [sid]) => {
     const u = ctx.requireParent(c);
-    const ch = ctx.childOf(u.id, sid!);
+    const ch = actingFor(u.id, sid!);
     const cents = Math.round((num(c.body, 'dollars', null, 5, 200) ?? 0) * 100);
     if (!cents) throw new HttpError(400, 'Top up between $5 and $200.');
     const id = randomUUID();

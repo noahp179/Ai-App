@@ -6,6 +6,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } fr
 import http from 'node:http';
 import path from 'node:path';
 import { createClassroomServer } from './app';
+import { badAddress, readUrl } from './files';
 import type { DemoStore } from './demoStore';
 import type { FreeAi } from './freeAi';
 import { resultsPage } from './demoResults';
@@ -184,7 +185,8 @@ export function createPublicDemo(opts: PublicDemoOptions) {
   let wrong: number[] = [];
 
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', 'http://localhost');
+    const url = readUrl(req.url);
+    if (!url) return badAddress(res);
     const p = url.pathname;
     const send = (status: number, data: unknown) => {
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });

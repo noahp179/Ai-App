@@ -1,5 +1,7 @@
 // Round 11: study tools that help students grow on their own. Pure helpers; the routes live in app.ts.
 
+import { atRisk } from './safety';
+
 // ---------- flashcards from the teacher's notes ----------
 
 export interface Card {
@@ -179,11 +181,10 @@ export function careersFor(skills: { code: string; description: string; strand: 
 
 // ---------- mood check-in ----------
 
-const CONCERN = /\b(kill myself|suicid\w*|end it all|self[- ]?harm|cut(ting)? myself|hurt myself|don'?t want to (live|be here)|want to die|no reason to live)\b/i;
 export const MOODS = ['Really bad', 'Not great', 'Okay', 'Good', 'Great'];
 /** Whether a check-in should reach the counsellor straight away. */
 export function moodNeedsCare(mood: number, note: string): 'urgent' | 'low' | null {
-  if (CONCERN.test(note)) return 'urgent';
+  if (atRisk(note)) return 'urgent';
   if (mood <= 2) return 'low';
   return null;
 }

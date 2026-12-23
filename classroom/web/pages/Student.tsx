@@ -4,7 +4,8 @@ import { AskForPass } from './LiveClass';
 import { LateMark, LateNote } from './TeacherTime';
 import { useEffect, useRef, useState } from 'react';
 import { AI_MODE_LABELS, thinkingKey, type GradeView, type StudentAssignment, type WorkPhoto } from '../../shared';
-import { api, fmtDate, go, useEvents, useLoad } from '../api';
+import { api, type ApiError, fmtDate, go, useEvents, useLoad } from '../api';
+import { forget, keep, kept } from '../keep';
 import { Badge, Empty, Err, Loading, Md, Tabs, pct, sure, tone, useAction } from '../ui';
 import { TutorPanel } from './Chat';
 import { StudentMap } from './Learning';
@@ -173,15 +174,16 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   // Writing activity per question, so the teacher can see what was typed and what was pasted (and from where).
   const activity = useRef<Record<string, { typed: number; pastes: { chars: number; text: string; at: string }[]; ms: number; last?: number }>>({});
   const act = (qid: string) => (activity.current[qid] ??= { typed: 0, pastes: [], ms: 0 });
-  const activityOut = () => Object.fromEntries(Object.entries(activity.current).map(([k, { last: _l, ...v }]) => [k, v]));
-  const dirty = useRef(false);
+  const activityFor = (keys: string[]) => Object.fromEntries(keys.flatMap((k) => (activity.current[k] ? [[k, (({ last: _l, ...v }) => v)(activity.current[k])]] : [])));
+  // What was changed here and the server hasn't confirmed. A copy stays on this device until it does.
+  const pending = useRef<{ answers: Record<string, string>; reflection?: string }>({ answers: {} });
+  const keepKey = `work:${assignmentId}`;
+  const outgoing = () => ({ ...pending.current, answers: { ...pending.current.answers }, activity: activityFor(Object.keys(pending.current.answers)) });
   const [saved, setSaved] = useState<string>('');
   const [nowMs, setNowMs] = useState(Date.now());
   const a = useAction();
   const answersRef = useRef(answers);
   answersRef.current = answers;
-  const reflectionRef = useRef(reflection);
-  reflectionRef.current = reflection;
   const [photos, setPhotos] = useState<WorkPhoto[]>([]);
   // The answer box the student was last in, so the math keys type into it.
   const [focus, setFocus] = useState<{ key: string; qid: string } | null>(null);
@@ -198,8 +200,12 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   }, [data?.photos]);
   useEffect(() => {
     if (data?.submission) {
-      setAnswers(data.submission.answers);
-      setReflection(data.submission.reflection);
+      if (data.submission.submittedAt) {
+        pending.current = { answers: {} };
+        forget(keepKey);
+      } else pending.current = kept<typeof pending.current>(keepKey) ?? { answers: {} };
+      setAnswers({ ...data.submission.answers, ...pending.current.answers });
+      setReflection(pending.current.reflection ?? data.submission.reflection);
       if (data.submission.activity) activity.current = { ...data.submission.activity, ...activity.current };
     }
   }, [data?.submission?.startedAt, data?.submission?.submittedAt]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -209,15 +215,28 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   // Save every few seconds while working, and straight away when the student leaves the page or the tab.
   useEffect(() => {
     if (!started || submitted) return;
+    let saving = false;
     const save = () => {
-      if (!dirty.current) return;
-      dirty.current = false;
-      api('PUT', `/assignments/${assignmentId}/draft`, { answers: answersRef.current, reflection: reflectionRef.current, activity: activityOut() })
-        .then(() => setSaved(`Saved ${new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`))
-        .catch(() => {
-          dirty.current = true;
-          setSaved('Not saved yet. Check your internet; it keeps trying.');
-        });
+      const sent = outgoing();
+      if (saving || (!Object.keys(sent.answers).length && sent.reflection === undefined)) return;
+      saving = true;
+      api<{ answers: Record<string, string> }>('PUT', `/assignments/${assignmentId}/draft`, sent)
+        .then((r) => {
+          const p = pending.current;
+          for (const [k, v] of Object.entries(sent.answers)) if (p.answers[k] === v) delete p.answers[k];
+          if (p.reflection === sent.reflection) delete p.reflection;
+          if (Object.keys(p.answers).length || p.reflection !== undefined) keep(keepKey, p);
+          else forget(keepKey);
+          // Another tab may have saved answers too. Show those, but never over something being typed here.
+          setAnswers({ ...r.answers, ...p.answers });
+          setSaved(`Saved ${new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`);
+        })
+        .catch((e: ApiError) => {
+          // Turned in from another tab: show that instead of asking for more work.
+          if (e.status === 409) return reload();
+          setSaved('Not saved online yet. Your work is safe on this device, and it keeps trying.');
+        })
+        .finally(() => (saving = false));
     };
     const t = setInterval(save, 4000);
     const hide = () => document.hidden && save();
@@ -227,6 +246,7 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
       document.removeEventListener('visibilitychange', hide);
       save();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [started, submitted, assignmentId]);
   useEffect(() => {
     if (!data?.timeLimitMin || !started || submitted) return;
@@ -238,8 +258,9 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   const deadline = data.timeLimitMin && data.submission ? Date.parse(data.submission.startedAt) + data.timeLimitMin * 60_000 : null;
   const left = deadline ? Math.max(0, deadline - nowMs) : null;
   const edit = (id: string, v: string) => {
-    dirty.current = true;
-    setAnswers({ ...answers, [id]: v });
+    pending.current.answers[id] = v;
+    keep(keepKey, pending.current);
+    setAnswers((cur) => ({ ...cur, [id]: v }));
   };
   const typeSymbol = (sym: string) => {
     const el = focusEl.current;
@@ -265,8 +286,11 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   };
   const submit = () =>
     a.run(async () => {
-      dirty.current = false;
-      await api('POST', `/assignments/${assignmentId}/submit`, { answers: answersRef.current, reflection: reflectionRef.current, activity: activityOut() });
+      await api('POST', `/assignments/${assignmentId}/submit`, outgoing()).catch((e: ApiError) => {
+        throw e.status === 0 ? new Error('This isn’t turned in yet, because TeachAID can’t be reached. Your answers are safe on this device. Check your internet, then turn it in again.') : e;
+      });
+      pending.current = { answers: {} };
+      forget(keepKey);
       reload();
       window.scrollTo(0, 0);
     });
@@ -395,7 +419,7 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
               <div className="card">
                 <strong>Reflection</strong>
                 <p className="muted small">In a sentence or two: how did the AI tutor help you, and what did you figure out yourself? This counts toward your AI-use score.</p>
-                <textarea rows={3} aria-label="Reflection" disabled={submitted} value={reflection} onChange={(e) => ((dirty.current = true), setReflection(e.target.value))} />
+                <textarea rows={3} aria-label="Reflection" disabled={submitted} value={reflection} onChange={(e) => ((pending.current.reflection = e.target.value), keep(keepKey, pending.current), setReflection(e.target.value))} />
               </div>
             )}
             {!submitted && (
@@ -403,7 +427,7 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
                 <button className="primary" disabled={a.busy} onClick={askSubmit}>
                   Turn in
                 </button>
-                <span className="muted small">{saved}</span>
+                <span className="muted small" role="status">{saved}</span>
               </div>
             )}
             <Err msg={a.error} />

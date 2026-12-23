@@ -28,6 +28,16 @@ const OPEN = 'teachaid:onboarding-open';
 
 /** Tells every onboarding view to reload, e.g. after a step was finished somewhere else. */
 export const onboardingChanged = () => window.dispatchEvent(new Event(CHANGED));
+/** Runs `fn` when a set-up step was finished, for pages that show what it made. */
+export function useOnboardingChanged(fn: () => void) {
+  const ref = useRef(fn);
+  ref.current = fn;
+  useEffect(() => {
+    const on = () => ref.current();
+    window.addEventListener(CHANGED, on);
+    return () => window.removeEventListener(CHANGED, on);
+  }, []);
+}
 export const startTour = () => window.dispatchEvent(new Event(TOUR));
 const openThing = (what: 'welcome' | 'quiz' | 'invite') => window.dispatchEvent(new CustomEvent(OPEN, { detail: what }));
 

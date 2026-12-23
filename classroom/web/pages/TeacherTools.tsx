@@ -46,7 +46,7 @@ export function GradingAssistant({ assignmentId, waiting, onDone }: { assignment
         <div>
           <h3>Grading assistant</h3>
           <div className="muted small">
-            {items ? `${items.length} written answers with suggested points and feedback. Change anything, then accept.` : !waiting ? 'Every written answer is graded.' : `${waiting} submission${waiting === 1 ? '' : 's'} have written answers waiting for you.`}
+            {items ? `${items.length} written answer${items.length === 1 ? '' : 's'} with suggested points and feedback. Change anything, then accept.` : !waiting ? 'Every written answer is graded.' : `${waiting} ${waiting === 1 ? 'student has' : 'students have'} written answers waiting for you.`}
           </div>
         </div>
         {!items && !waiting ? null : !items ? (

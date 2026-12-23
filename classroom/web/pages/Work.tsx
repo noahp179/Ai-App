@@ -3,6 +3,7 @@ import { CommentBank, LateMark } from './TeacherTime';
 import { useEffect, useState } from 'react';
 import { AI_MODE_LABELS, thinkingKey, type Assignment, type ChatMessage, type GradeView, type WorkPhoto, type WritingView } from '../../shared';
 import { api, ago, fmtDate, go, useLoad } from '../api';
+import { Restored, useKeptForm } from '../keep';
 import { Badge, Err, Loading, Md, pct, useAction } from '../ui';
 import { ChatLog } from './Chat';
 import { PhotoWork } from './StudyTools';
@@ -43,6 +44,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
   const [due, setDue] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
   const [saved, setSaved] = useState('');
+  const [shown, setShown] = useState<WorkView | null>(null);
   const a = useAction();
   const accs = useClassAccommodations(data?.classId ?? null);
   useEffect(() => {
@@ -56,7 +58,15 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
     setDue(toLocal(data.target.dueAt));
     setEditing(false);
     setConfirmClear(false);
+    setShown(data);
   }, [data]);
+  // A comment half written when the teacher moves on to the next student comes back with that student.
+  const mine = useKeptForm(
+    data ? `grade:${data.assignment.id}:${data.student.id}` : 'grade',
+    data && shown === data ? { earned, rubric, ai, comment, answers, reflection } : null,
+    (v) => (setEarned(v.earned), setRubric(v.rubric), setAi(v.ai), setComment(v.comment), setAnswers(v.answers), setReflection(v.reflection)),
+    data,
+  );
   if (!data) return <Loading page error={error} />;
   const x = data.assignment;
   const sub = data.submission;
@@ -68,11 +78,13 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
   const saveGrade = () =>
     a.run(async () => {
       await api('PUT', `/submissions/${sub!.id}/grade`, { earned, rubric, aiScore: ai === '' ? null : Number(ai), teacherComment: comment });
+      mine.done();
       done('Grade saved.');
     });
   const saveAnswers = () =>
     a.run(async () => {
       await api('PUT', `/assignments/${x.id}/students/${data.student.id}/submission`, { answers, reflection });
+      mine.done();
       done(sub ? 'Answers saved and re-graded.' : 'Submission entered and graded.');
     });
   const late = sub?.submittedAt && data.target.dueAt && sub.submittedAt > data.target.dueAt;
@@ -115,7 +127,8 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
           {sub && <span className="muted small">{sub.pasteCount} paste{sub.pasteCount === 1 ? '' : 's'} into answers</span>}
           {accs.get(data.student.id) && <Badge tone="info">Accommodations: {describeAcc(accs.get(data.student.id)!) || accs.get(data.student.id)!.notes}</Badge>}
         </div>
-        {saved && <div className="alert">{saved}</div>}
+        {saved && <div className="alert" role="status">{saved}</div>}
+        <Restored on={mine.restored} undo={mine.undo} />
         {x.lockdown && sub && <FocusCard assignmentId={x.id} studentId={data.student.id} />}
         {x.oralCheck && sub?.submittedAt && <OralCheckTeacherCard assignmentId={x.id} studentId={data.student.id} />}
         <Err msg={a.error ?? error} />
@@ -268,6 +281,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
                   onClick={() =>
                     a.run(async () => {
                       await api('PUT', `/submissions/${sub!.id}/grade`, { earned, rubric, aiScore: ai === '' ? null : Number(ai), teacherComment: comment });
+                      mine.done();
                       setSaved('');
                       go(`work/${x.id}/${data.next}`);
                     })

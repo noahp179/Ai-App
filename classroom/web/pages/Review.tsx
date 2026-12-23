@@ -26,7 +26,8 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
   const focus = useFocusCounts(assignmentId, !!a.data?.lockdown);
   if (!a.data) return <Loading page error={a.error} />;
   const x = a.data;
-  const done = (subs.data ?? []).filter((s) => s.grade);
+  // Work still waiting for the teacher has no real grade yet, so it stays out of the averages.
+  const done = (subs.data ?? []).filter((s) => s.grade && (!s.grade.needsReview || s.grade.status === 'reviewed'));
   const avg = done.length ? done.reduce((t, s) => t + s.grade!.finalPercent, 0) / done.length : null;
   const aiDone = done.filter((s) => s.grade!.aiScore !== null);
   const aiAvg = aiDone.length ? aiDone.reduce((t, s) => t + (s.grade!.aiScore ?? 0), 0) / aiDone.length : null;

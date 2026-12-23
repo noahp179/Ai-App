@@ -1,7 +1,6 @@
 import { useState } from 'react';
-import { useLoad } from '../api';
 import type { Me } from '../../shared';
-import { api } from '../api';
+import { api, pageToReturnTo, useLoad } from '../api';
 import { Err, Field, PasswordInput, useAction } from '../ui';
 import { DEMO_PEOPLE, demoSignIn, DemoWelcome } from './Demo';
 import { inviteFromHash } from './Onboarding';
@@ -120,6 +119,11 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
           <label className="check">
             <input type="checkbox" checked={f.over13} onChange={set('over13')} /> I am 13 or older
           </label>
+        )}
+        {mode === 'signin' && !a.error && !initialError && pageToReturnTo() && (
+          <div className="notice" role="status">
+            You were signed out. Sign in and you’ll be back where you were, with your work.
+          </div>
         )}
         <Err msg={a.error ?? (mode === 'signin' ? initialError : null)} />
         <button className="primary wide" disabled={a.busy}>

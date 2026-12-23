@@ -1,7 +1,7 @@
 import { Component, useEffect, useState, type ReactNode } from 'react';
 import { ChevronDown, CircleUser, Menu, X, type LucideIcon } from 'lucide-react';
 import type { Me } from '../shared';
-import { api, getToken, setToken } from './api';
+import { api, setToken } from './api';
 import { HelpMenu, setMenuOpen, useMenuOpen } from './pages/Onboarding';
 
 export interface NavItem {
@@ -34,7 +34,7 @@ const readFolds = (): Record<string, boolean> => {
 };
 
 export async function signOut() {
-  await api('POST', `/logout?token=${encodeURIComponent(getToken() ?? '')}`).catch(() => {});
+  await api('POST', '/logout').catch(() => {});
   setToken(null);
   // No hashchange: that would make open pages reload their data without a token.
   history.replaceState(null, '', '#/');

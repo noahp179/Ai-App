@@ -468,7 +468,7 @@ export function SchoolSurveysTab() {
             <span className="row tight">
               {s.open ? <Badge tone="good">Open until {day(s.closesOn)}</Badge> : <Badge>Closed</Badge>}
               {s.open && (
-                <button className="link" onClick={() => void a.run(async () => (await api('PUT', `/school/surveys/${s.id}`, { close: true }), reload()))}>
+                <button className="link" onClick={() => sure('Close this survey now? Nobody can answer it after that.', 'Close survey', () => a.run(async () => (await api('PUT', `/school/surveys/${s.id}`, { close: true }), reload())))}>
                   Close now
                 </button>
               )}

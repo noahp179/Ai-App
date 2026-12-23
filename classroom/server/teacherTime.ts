@@ -1,7 +1,8 @@
 // Round 13, teacher time: class assistant, comment bank, quiet hours, copying a course, exports and late work rules.
 import { randomUUID } from 'node:crypto';
 import type { AssistantAction, AssistantMessage, BankComment, CourseCopyPreview, LatePolicy, Question, QuietHours } from '../shared';
-import { callModel, classifyStudentMessage } from './ai';
+import { callModel } from './ai';
+import { atRisk } from './safety';
 import { countRevision, parseResubmit } from './revise';
 import type { AppCtx, Cell } from './context';
 import { code, HttpError, num, str, type AssignmentRow, type ClassRow, type UserRow } from './core';
@@ -97,10 +98,9 @@ export function registerTeacherTime(ctx: AppCtx) {
   const quietOf = (userId: string) => parseQuiet(db.get<{ quiet_hours: string }>('SELECT quiet_hours FROM users WHERE id = ?', [userId])?.quiet_hours);
   const isStaff = (role: string) => role === 'teacher' || role === 'admin';
   const quietUntil = (userId: string) => heldUntil(quietOf(userId), now(), ctx.localTz(userId));
-  const soundsUrgent = (body: string) => classifyStudentMessage(body, { mode: 'open', maxMessages: 1, blockedTopics: [], materials: '', instructions: '', title: '' }, []).some((f) => f.kind === 'safety');
   /** True when the message waits for the teacher's morning. Safety messages, and ones marked urgent, never wait. */
   const holdMessage = (from: UserRow, toId: string, messageId: string, body: string, urgent: boolean): boolean => {
-    if (isStaff(from.role) || urgent || soundsUrgent(body)) return false;
+    if (isStaff(from.role) || urgent || atRisk(body)) return false;
     const to = db.get<{ role: string }>('SELECT role FROM users WHERE id = ?', [toId]);
     if (!to || !isStaff(to.role)) return false;
     const until = quietUntil(toId);

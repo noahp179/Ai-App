@@ -32,6 +32,8 @@ export interface AppCtx {
   publish: (userId: string, event: string, data: unknown) => void;
   notify: (userId: string, n: Notice) => void;
   notifyOnce: (userId: string, n: Notice & { key: string }) => void;
+  /** Tells the right adults that a student may be in danger. */
+  raiseSafety: (student: UserRow, where: { classId?: string | null; body: string; link?: string; event?: Record<string, unknown> }) => void;
   dueText: (iso: string | null, userId?: string) => string;
 
   requireUser: (c: Ctx) => UserRow;

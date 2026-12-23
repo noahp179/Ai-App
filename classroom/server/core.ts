@@ -50,6 +50,9 @@ export interface Ctx {
   url: URL;
   body: Row;
   user: UserRow | null;
+  /** The caller's sign-in token and network address, for signing out and for slowing down password guessing. */
+  token: string | null;
+  ip: string;
 }
 export type Handler = (c: Ctx, params: string[]) => unknown | Promise<unknown>;
 
@@ -77,6 +80,9 @@ const LABELS: Record<string, string> = {
   current: 'Your current password',
   password: 'The password',
   prompt: 'The question',
+  dataUrl: 'The file',
+  name: 'The name',
+  title: 'The title',
 };
 const label = (key: string) => LABELS[key] ?? `The ${key.replace(/([A-Z])/g, ' $1').toLowerCase()}`;
 
@@ -88,9 +94,16 @@ export function str(body: Row, key: string, opts: { max?: number; optional?: boo
   }
   if (typeof v !== 'string') throw new HttpError(400, `${label(key)} must be text.`);
   const t = v.trim();
+  if (!t && !opts.optional) throw new HttpError(400, `${label(key)} is missing.`);
   if (opts.min && t.length < opts.min) throw new HttpError(400, `${label(key)} must be at least ${opts.min} characters.`);
   if (t.length > (opts.max ?? 200)) throw new HttpError(400, `${label(key)} is too long. Keep it under ${(opts.max ?? 200).toLocaleString('en-CA')} characters.`);
   return t;
+}
+/** An email address someone signs in with. */
+export function emailOf(body: Row): string {
+  const e = str(body, 'email').toLowerCase();
+  if (!/^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>".]+$/.test(e)) throw new HttpError(400, 'That email doesn’t look right. Check it for typos.');
+  return e;
 }
 export function num(body: Row, key: string, fallback: number | null, min: number, max: number): number | null {
   const v = body[key];
@@ -104,7 +117,7 @@ export function parseQuestions(v: unknown): Question[] {
   if (v === undefined) return [];
   if (!Array.isArray(v) || v.length > 100) throw new HttpError(400, 'An assignment can have up to 100 questions.');
   return v.map((raw, i) => {
-    const q = raw as Row;
+    const q = (raw && typeof raw === 'object' ? raw : {}) as Row;
     const type = q.type;
     if (type !== 'mc' && type !== 'numeric' && type !== 'short' && type !== 'long') throw new HttpError(400, `Question ${i + 1} has an unknown type.`);
     const prompt = str(q, 'prompt', { max: 4000 });

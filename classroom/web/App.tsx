@@ -29,7 +29,8 @@ import {
   Vote,
 } from 'lucide-react';
 import type { ClassSummary, Me } from '../shared';
-import { api, go, greetName, setToken, getToken, useLoad, useRoute } from './api';
+import { api, forgetReturn, go, greetName, pageToReturnTo, setToken, getToken, useLoad, useRoute } from './api';
+import { keepFor } from './keep';
 import { AssignmentEditor } from './pages/AssignmentEditor';
 import { AccountPage } from './pages/Account';
 import { AuthPage } from './pages/Auth';
@@ -64,7 +65,7 @@ import { BookingsPage, EmergencyBar, SurveysPage, TimetablePage, TrainingPage } 
 import { LiveBar, QuizPage, SubPlanPage } from './pages/LiveClass';
 import { AssistantPage, PrintPage } from './pages/TeacherTime';
 import { NotificationToast, NotificationsPage, useNotifications } from './pages/Notifications';
-import { GettingStartedCard, JoinClassPage, OnboardingLayer, onboardingChanged, TutorArenaPage, useOnboarding } from './pages/Onboarding';
+import { GettingStartedCard, JoinClassPage, OnboardingLayer, onboardingChanged, TutorArenaPage, useOnboarding, useOnboardingChanged } from './pages/Onboarding';
 
 export function App() {
   // A volunteer supervisor has no account: their link opens one page and nothing else.
@@ -81,6 +82,11 @@ function SignedApp() {
   const [me, setMe] = useState<Me | null>(null);
   const setup = useLoad<{ publicDemo?: boolean }>('/auth/providers');
   const [checked, setChecked] = useState(false);
+  const signedIn = (m: Me) => {
+    keepFor(m.id);
+    setMe(m);
+    void api('POST', '/me/timezone', { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => {});
+  };
   const [ssoError] = useState(() => {
     const m = location.hash.match(/^#\/sso-error\/(.*)$/);
     return m ? decodeURIComponent(m[1]!) : null;
@@ -94,8 +100,7 @@ function SignedApp() {
     if (!getToken()) return setChecked(true);
     api<Me>('GET', '/me')
       .then((m) => {
-        setMe(m);
-        void api('POST', '/me/timezone', { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => {});
+        signedIn(m);
       })
       .catch(() => setToken(null))
       .finally(() => setChecked(true));
@@ -106,9 +111,11 @@ function SignedApp() {
       <AuthPage
         initialError={ssoError}
         onAuthed={(token, m) => {
+          const back = pageToReturnTo();
+          forgetReturn();
           setToken(token);
-          setMe(m);
-          go('');
+          signedIn(m);
+          if (back?.who !== m.id) go('');
         }}
       />
     );
@@ -127,6 +134,7 @@ function Shell({ me }: { me: Me }) {
   const notes = useNotifications();
   const unreadMsgs = useUnreadMessages();
   const ob = useOnboarding();
+  useOnboardingChanged(classes.reload);
   const staff = me.role !== 'student';
   const [section, id, sub, extra] = route;
   const role = me.role === 'admin' ? 'School admin' : me.role === 'teacher' ? 'Teacher' : 'Student';

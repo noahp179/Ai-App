@@ -1125,7 +1125,7 @@ describe('daily classroom: attendance, timetable, lessons, messages and co-teach
     const n = (await call('GET', '/notifications', t2)) as { items: { title: string; link: string }[] };
     expect(n.items[0]!.title).toMatch(/covering Bio/);
     await call('PUT', `/classes/${classId}/attendance`, t2, { marks: {} });
-    await expect(call('POST', `/classes/${classId}/teachers`, t2, { email: 't@x.test', role: 'co' })).rejects.toThrow(/owner/);
+    await expect(call('POST', `/classes/${classId}/teachers`, t2, { email: 't@x.test', role: 'co' })).rejects.toThrow(/owner|Substitutes can/);
     // The next day the cover is over.
     clock = new Date('2026-12-22T15:00:00Z');
     await expect(call('GET', `/classes/${classId}`, t2)).rejects.toThrow(/not your class/);

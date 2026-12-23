@@ -1,7 +1,7 @@
 // Round 16, working together: group projects, office hours, clubs and teams.
 import { randomUUID } from 'node:crypto';
 import type { CalendarItem, ClubDetail, ClubView, OfficeSlot, ProjectGroupView, ProjectSummary } from '../shared';
-import { classifyStudentMessage } from './ai';
+import { atRisk } from './safety';
 import type { AppCtx } from './context';
 import { HttpError, num, str, type Ctx, type UserRow } from './core';
 import { makeGroups } from './liveClass';
@@ -177,8 +177,7 @@ export function registerTogether(ctx: AppCtx) {
     const { u, g } = groupFor(c, id!);
     const body = str(c.body, 'body', { max: 2000 });
     db.run('INSERT INTO project_messages (id, group_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)', [randomUUID(), g.id, u.id, body, now()]);
-    if (u.role === 'student' && classifyStudentMessage(body, { mode: 'open', maxMessages: 0, blockedTopics: [], materials: '', instructions: '', title: '' }).some((f) => f.kind === 'safety'))
-      ctx.notify(ctx.classFor(g.class_id).teacher_id, { kind: 'safety', title: `Safety concern: ${u.name}`, body: 'A message in a project chat may show this student is at risk. Check in with them today.', link: `project/${g.id}` });
+    if (u.role === 'student' && atRisk(body)) ctx.raiseSafety(u, { classId: g.class_id, body: 'A message in a project chat may show this student is at risk. Check in with them today.', link: `project/${g.id}` });
     ping(g);
     return view(g);
   });

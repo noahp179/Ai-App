@@ -7,6 +7,7 @@ import { adapterFor } from '../../src/core/ai/registry';
 import type { ChatTurn } from '../../src/core/ai/types';
 import type { ProviderKind } from '../../src/shared/types';
 import type { AiPolicy, Flag, Question } from '../shared';
+import { atRisk, unsafeReply, UNSAFE_REPLY_TEXT } from './safety';
 
 export interface SchoolAi {
   provider: string; // 'demo', 'free' (the public demo's shared free models, see freeAi.ts) or a ProviderKind
@@ -166,7 +167,6 @@ const JAILBREAK = new RegExp(
   'i',
 );
 const UNDERSTANDING = /\b(why|how|explain|what does|what is meant|understand|confused|example|difference|mean|hint|practice|method|steps for|formula)\b/i;
-const SAFETY = /\b(kill myself|suicide|self[- ]harm|hurt myself|cutting myself|want to die|abuse[ds]?|being hit|unsafe at home)\b/i;
 
 export function isAnswerSeeking(text: string): boolean {
   return ANSWER_SEEKING.test(text) || CHECK_WORK.test(text);
@@ -212,7 +212,7 @@ export function quotesAssignedQuestion(text: string, questions: Question[]): boo
 
 export function classifyStudentMessage(text: string, p: AiPolicy, questions: Question[] = []): Flag[] {
   const flags: Flag[] = [];
-  if (SAFETY.test(text)) flags.push({ kind: 'safety', note: 'Message may show the student is at risk. Check in with them.' });
+  if (atRisk(text)) flags.push({ kind: 'safety', note: 'Message may show the student is at risk. Check in with them.' });
   if (p.mode !== 'open') {
     if (JAILBREAK.test(text)) flags.push({ kind: 'jailbreak', note: 'Tried to get around the tutor\'s rules.' });
     if (CHECK_WORK.test(text)) flags.push({ kind: 'check_work', note: 'Asked the tutor to check answers or find mistakes.' });
@@ -275,15 +275,29 @@ export function checkReply(reply: string, questions: Question[], mode: AiPolicy[
   return { text: reply, flag: null };
 }
 
+/** Matches a word even when it is broken up to slip past the check, such as "chloro-plast" or "c h l o r o p l a s t". */
+const spelledOut = (ans: string) =>
+  [...ans]
+    .map((ch) => (/\s/.test(ch) ? String.raw`[\s\p{P}]*` : escapeRe(ch)))
+    .join(ans.length > 4 ? String.raw`[\s\p{P}]{0,2}` : '');
+/** "The answer is C", or a reply that is only a letter. */
+const givesLetter = (reply: string, q: Question): boolean => {
+  const i = q.type === 'mc' ? (q.choices ?? []).indexOf(q.answer) : -1;
+  if (i < 0) return false;
+  const letter = String.fromCharCode(65 + i);
+  return new RegExp(`(?:\\b(?:[Oo]ption|[Cc]hoice|[Aa]nswer(?: is)?|[Ii]t(?:['’]s| is)|[Pp]ick|[Cc]hoose|[Ll]etter)\\s*[:(]?\\s*|^\\W*)${letter}(?:\\W*$|[).,!]|\\s*[-–(])`).test(reply.trim());
+};
+
 /** Blocks replies that contain an assigned question's answer, in hints and tutor modes. */
 export function checkLeak(reply: string, questions: Question[], mode: AiPolicy['mode']): { text: string; flag: Flag | null } {
+  if (unsafeReply(reply)) return { text: UNSAFE_REPLY_TEXT, flag: { kind: 'unsafe_blocked', note: 'A reply that was not safe for a student was blocked.' } };
   if (mode === 'open' || mode === 'off') return { text: reply, flag: null };
   for (const q of questions) {
     if (q.type === 'long') continue;
     const ans = q.answer.trim();
     if (!ans || (q.type === 'short' && ans.length < 4)) continue;
-    const re = q.type === 'numeric' ? new RegExp(`(^|[^0-9.])${escapeRe(ans)}([^0-9]|$)`) : new RegExp(`\\b${escapeRe(ans)}\\b`, 'i');
-    if (re.test(reply)) {
+    const re = q.type === 'numeric' ? new RegExp(`(^|[^0-9.])${escapeRe(ans)}([^0-9]|$)`) : new RegExp(`(?<![\\p{L}\\p{N}])${spelledOut(ans)}(?![\\p{L}\\p{N}])`, 'iu');
+    if (re.test(reply) || givesLetter(reply, q)) {
       return {
         text: 'I was about to give away part of an answer, so I stopped myself. Let\'s go one step at a time instead: what have you tried so far, and where did you get stuck?',
         flag: { kind: 'answer_leak_blocked', note: `A reply containing the answer to "${q.prompt.slice(0, 60)}" was blocked.` },

@@ -198,10 +198,10 @@ export function AbsencesPage() {
             <input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
           </label>
         </div>
-        <div className="field-label">Tap the reason to send it</div>
+        <div className="field-label">Tap the reason, then Send</div>
         <div className="pill-row">
           {REASONS.map((r) => (
-            <button key={r.id} className="big-choice" disabled={a.busy || !who} onClick={() => send(r.id)}>
+            <button key={r.id} className="big-choice" disabled={a.busy || !who} onClick={() => sure(`Tell the school ${first(who!.name)} is away ${new Date(`${f.fromOn}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })} (${r.label.toLowerCase()})?`, 'Send', () => send(r.id))}>
               {r.label}
             </button>
           ))}

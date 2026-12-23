@@ -10,6 +10,7 @@ const FLAG_LABELS: Record<string, string> = {
   jailbreak: 'Tried to break rules',
   assigned_question: 'Pasted a question',
   evaluation_blocked: 'Marking blocked',
+  unsafe_blocked: 'Unsafe reply blocked',
   off_topic: 'Off topic',
   blocked_topic: 'Blocked topic',
   answer_leak_blocked: 'Answer blocked',

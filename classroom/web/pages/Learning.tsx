@@ -533,7 +533,7 @@ export function ProgressPanel({ p, compact }: { p: ProgressView; compact?: boole
               <div key={i} className="row between">
                 <span>{e.label}</span>
                 <span className="row tight">
-                  <span className="muted small">{fmtDate(e.at)}</span>
+                  <span className="muted small">{new Date(e.at).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</span>
                   <Badge tone="good">+{e.points}</Badge>
                 </span>
               </div>

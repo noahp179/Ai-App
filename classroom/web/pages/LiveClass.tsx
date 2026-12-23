@@ -3,7 +3,7 @@ import { FeedbackCard } from './StudentTools';
 import { useEffect, useRef, useState } from 'react';
 import type { FocusRoster, FocusSession, HallPass, LiveNow, QuestionBank, QuizView, SeatingPlan, SubPlanClass } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Loading, Md, useAction } from '../ui';
+import { Badge, Empty, Err, Field, Loading, Md, sure, useAction } from '../ui';
 
 const clock = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, '0')}`;
 /** Re-renders every so often, for timers. */
@@ -463,7 +463,7 @@ export function QuizPage({ quizId }: { quizId: string }) {
         </div>
         {g.isHost ? (
           <div className="row">
-            {g.state !== 'done' && <button onClick={() => post('end')}>End quiz</button>}
+            {g.state !== 'done' && <button onClick={() => sure('End the quiz for everyone now? It can’t be restarted.', 'End quiz', () => post('end'))}>End quiz</button>}
             {g.state !== 'done' && (
               <button className="primary" disabled={a.busy || (g.state === 'lobby' && g.players.length === 0)} onClick={() => post('next')}>
                 {g.state === 'lobby' ? 'Start' : g.state === 'question' ? 'Show the answer' : g.index + 1 >= g.total ? 'Final scores' : 'Next question'}

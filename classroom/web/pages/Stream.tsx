@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ago, api, useLoad } from '../api';
+import { useKeptText } from '../keep';
 import { Badge, Empty, Err, Md, useAction, sure } from '../ui';
 
 interface Post {
@@ -15,7 +16,7 @@ interface Post {
 
 export function Stream({ classId, canPost }: { classId: string; canPost: boolean }) {
   const { data, error, reload } = useLoad<Post[]>(`/classes/${classId}/posts`);
-  const [body, setBody] = useState('');
+  const [body, setBody] = useKeptText(`post:${classId}`);
   const [pinned, setPinned] = useState(false);
   const a = useAction();
   const post = () =>
@@ -51,7 +52,7 @@ export function Stream({ classId, canPost }: { classId: string; canPost: boolean
 }
 
 function PostCard({ p, canModerate, reload }: { p: Post; canModerate: boolean; reload: () => void }) {
-  const [reply, setReply] = useState('');
+  const [reply, setReply] = useKeptText(`reply:${p.id}`);
   const a = useAction();
   return (
     <div className={p.pinned ? 'card post pinned' : 'card post'}>

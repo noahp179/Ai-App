@@ -306,6 +306,7 @@ export interface Flag {
     | 'blocked_topic'
     | 'answer_leak_blocked'
     | 'evaluation_blocked'
+    | 'unsafe_blocked'
     | 'cap_reached'
     | 'safety';
   note: string;

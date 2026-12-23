@@ -251,7 +251,7 @@ export function FeedbackCard({ classId }: { classId: string }) {
             <span className="muted small">
               {r.answered} answered{r.closed ? ' · closed' : ''}{' '}
               {!r.closed && (
-                <button className="link" onClick={() => void a.run(async () => (await api('PUT', `/feedback/${r.id}`, { closed: true }), reload()))}>
+                <button className="link" onClick={() => sure('Stop collecting answers? Students can’t answer after that.', 'Stop collecting', () => a.run(async () => (await api('PUT', `/feedback/${r.id}`, { closed: true }), reload())))}>
                   Close
                 </button>
               )}
