@@ -1497,3 +1497,28 @@ body:has(.badge-toast) .toast:not(.badge-toast) { display: none; }
   .demo-buttons { gap: 6px; }
 }
 @media print { .demo-strip { display: none; } }
+
+/* ---------- homework, grades and people ---------- */
+.home-study { gap: 24px; }
+.home-homework .section-title { margin-top: 0; }
+.grade-list { margin-top: 12px; }
+.support-list { padding: 4px 16px; }
+.support-list li:first-child { border-top: 0; }
+.stats.four { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 720px) { .stats.four { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } }
+:is(.grade-list, .support-list) li { border-top: 1px solid var(--line); }
+:is(.grade-list, .support-list) a { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 48px; padding: 8px 0; color: inherit; }
+:is(.grade-list, .support-list) a > span:first-child { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.find-person { max-width: 640px; margin: 16px 0 24px; }
+.find-person input { flex: 1; min-width: 0; }
+.people-bar { gap: 12px; margin: 16px 0; }
+.people-bar .seg { margin: 0; }
+.people-bar input { flex: 1 1 240px; max-width: 400px; }
+.people-list > li { margin: 0 0 8px; padding: 16px; overflow-wrap: anywhere; }
+.people-links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; }
+.manage { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 24px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.manage .field { margin: 0; }
+.people-list .row { margin: 0; }
+.people-list .row > div { min-width: 0; }
+.people-list .row > button { flex: none; }
+@media (max-width: 720px) { .people-list > li > .row { flex-wrap: nowrap; align-items: flex-start; } }

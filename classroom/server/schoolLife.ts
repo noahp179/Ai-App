@@ -47,7 +47,7 @@ export function registerSchoolLife(ctx: AppCtx) {
   });
   const board = (e: EmRow): EmergencyBoard => ({
     id: e.id, title: titleOf(e), drill: !!e.drill, inside: e.inside, families: e.families, startedAt: e.started_at, endedAt: e.ended_at, updates: updatesOf(e.id),
-    staff: db.all<EmergencyBoard['staff'][number]>("SELECT u.id, u.name, k.status, COALESCE(k.note, '') AS note, k.at FROM users u LEFT JOIN emergency_checkins k ON k.user_id = u.id AND k.emergency_id = ? WHERE u.school_id = ? AND u.role IN ('teacher', 'admin') ORDER BY CASE WHEN k.status = 'help' THEN 0 WHEN k.status IS NULL THEN 1 ELSE 2 END, u.name", [e.id, e.school_id]),
+    staff: db.all<EmergencyBoard['staff'][number]>("SELECT u.id, u.name, k.status, COALESCE(k.note, '') AS note, k.at FROM users u LEFT JOIN emergency_checkins k ON k.user_id = u.id AND k.emergency_id = ? WHERE u.school_id = ? AND u.role IN ('teacher', 'admin') AND u.password_hash != '' ORDER BY CASE WHEN k.status = 'help' THEN 0 WHEN k.status IS NULL THEN 1 ELSE 2 END, u.name", [e.id, e.school_id]),
   });
   route('GET', '/school/emergency', (c) => {
     const u = ctx.requireAdmin(c);

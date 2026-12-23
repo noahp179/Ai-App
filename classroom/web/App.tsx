@@ -35,9 +35,10 @@ import { AssignmentEditor } from './pages/AssignmentEditor';
 import { AccountPage } from './pages/Account';
 import { AuthPage } from './pages/Auth';
 import { DemoStrip } from './pages/Demo';
-import { SchoolPage } from './pages/School';
+import { SchoolHome, SchoolPage } from './pages/School';
 import { StudentAssignmentPage, StudentClassPage } from './pages/Student';
-import { GroupPage, ReviewQuizPage, ReviewsCard, SelfStudyPage, TodayPlan } from './pages/Study';
+import { GroupPage, ReviewQuizPage, SelfStudyPage } from './pages/Study';
+import { GradesPage, HomeworkCard, HomeworkPage } from './pages/Homework';
 import { SubmissionPage, AssignmentResultsPage } from './pages/Review';
 import { TeacherClassPage } from './pages/Teacher';
 import { TeacherDashboard } from './pages/Dashboard';
@@ -50,13 +51,13 @@ import { ProgressPage } from './pages/Learning';
 import { LibraryPage } from './pages/TeacherTools';
 import type { ProgressView } from '../shared';
 import { InviteParentCard, ParentShell } from './pages/Parent';
-import { ClassReportCardsPage, ReportCardLinks, ReportCardPage, RubricsPage } from './pages/Marks';
+import { ClassReportCardsPage, ReportCardPage, RubricsPage } from './pages/Marks';
 import { TodayCard } from './pages/Daily';
 import { BanksPage } from './pages/Banks';
 import { MessagesPage, useUnreadMessages } from './pages/Messages';
 import { AdaptiveListPage, AdaptivePage } from './pages/Tutoring';
 import { AiPolicyPage, AnnouncementsBar, AnnouncementsPage, DistrictPage, FormsPage, GuidesPage, InterviewsTeacherPage } from './pages/Community';
-import { CheckinsPage, GoalsCard, MoodCheckInCard, StudyHubPage } from './pages/Growth';
+import { CheckinsPage, MoodCheckInCard, StudyHubPage } from './pages/Growth';
 import { PartnerPage, SourcePage } from './pages/AiLearning';
 import { AiCoursePage, ConfirmHoursPage, VolunteerPage } from './pages/StudentTools';
 import { ClubPage, ClubsPage, OfficeHoursPage, ProjectPage } from './pages/Together';
@@ -156,12 +157,13 @@ function Shell({ me }: { me: Me }) {
   else if (section === 'review' && id && sub && !staff) page = <ReviewQuizPage classId={id} code={sub} />;
   else if (section === 'adaptive' && !staff) page = id && sub ? <AdaptivePage classId={id} code={sub} /> : <AdaptiveListPage />;
   else if (section === 'group' && id) page = <GroupPage groupId={id} meId={me.id} staff={staff} />;
+  else if (section === 'homework' && !staff) page = <HomeworkPage />;
+  else if (section === 'grades' && !staff) page = <GradesPage meId={me.id} />;
   else if (section === 'progress' && !staff)
     page = (
       <>
         <ProgressPage />
         <div className="page no-top narrow-page">
-          <ReportCardLinks studentId={me.id} />
           <InviteParentCard />
         </div>
       </>
@@ -200,15 +202,25 @@ function Shell({ me }: { me: Me }) {
   else page = <Home me={me} classes={classes.data} reload={classes.reload} error={classes.error} />;
 
   const at = (...names: string[]) => names.includes(section ?? '');
+  const calendar = { href: '#/calendar', label: 'Calendar', icon: CalendarDays, active: at('calendar'), tour: 'calendar' };
+  const messages = { href: '#/messages', label: 'Messages', icon: MessageCircle, active: at('messages'), count: unreadMsgs, tour: 'messages' };
+  const alerts = { href: '#/notifications', label: 'Notifications', short: 'Alerts', icon: Bell, active: at('notifications'), count: notes.data?.unread, tour: 'notifications' };
+  // An administrator with no classes of their own doesn’t need the teaching pages.
+  const teaches = me.role === 'teacher' || (classes.data ?? []).length > 0;
   const groups: NavGroup[] = [
     {
       id: 'main',
       items: [
         { href: '#/', label: 'Home', icon: House, active: !section, tour: 'home' },
-        { href: '#/calendar', label: 'Calendar', icon: CalendarDays, active: at('calendar'), tour: 'calendar' },
-        { href: '#/messages', label: 'Messages', icon: MessageCircle, active: at('messages'), count: unreadMsgs, tour: 'messages' },
-        { href: '#/notifications', label: 'Notifications', short: 'Alerts', icon: Bell, active: at('notifications'), count: notes.data?.unread, tour: 'notifications' },
-        ...(staff ? [{ href: '#/assistant', label: 'Class assistant', icon: Sparkles, active: at('assistant') }] : []),
+        ...(staff
+          ? me.role === 'admin'
+            ? [{ href: '#/school/people', label: 'People', icon: Users, active: at('school') && id === 'people' }]
+            : []
+          : [
+              { href: '#/homework', label: 'Homework', icon: ClipboardList, active: at('homework', 'assignment') },
+              { href: '#/grades', label: 'Grades', icon: GraduationCap, active: at('grades', 'report-card') },
+            ]),
+        ...(staff ? [calendar, messages, alerts, ...(teaches ? [{ href: '#/assistant', label: 'Class assistant', icon: Sparkles, active: at('assistant') }] : [])] : [alerts, messages, calendar]),
       ],
     },
     {
@@ -219,6 +231,8 @@ function Shell({ me }: { me: Me }) {
     },
     ...(staff
       ? [
+          ...(teaches
+            ? [
           {
             id: 'tools',
             label: 'Teaching tools',
@@ -233,6 +247,8 @@ function Shell({ me }: { me: Me }) {
               { href: '#/sub-plan', label: 'Substitute plan', icon: ClipboardList, active: at('sub-plan') },
             ],
           },
+              ]
+            : []),
           {
             id: 'community',
             label: 'Families and students',
@@ -261,7 +277,7 @@ function Shell({ me }: { me: Me }) {
             id: 'school',
             label: 'School',
             items: [
-              { href: '#/school', label: me.role === 'admin' ? 'Manage school' : 'Settings', icon: me.role === 'admin' ? School : Settings, active: at('school'), tour: 'school' },
+              { href: '#/school', label: me.role === 'admin' ? 'Manage school' : 'Settings', icon: me.role === 'admin' ? School : Settings, active: at('school') && id !== 'people', tour: 'school' },
               ...(me.isCounsellor ? [{ href: '#/checkins', label: 'Student check-ins', icon: HeartHandshake, active: at('checkins') }] : []),
               ...(me.isDistrict ? [{ href: '#/district', label: 'District', icon: Building2, active: at('district') }] : []),
             ],
@@ -387,12 +403,32 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
   const staff = me.role !== 'student';
   const none = !!classes && classes.length === 0;
   const hour = new Date().getHours();
+  const greeting = `Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}, ${greetName(me.name)}`;
+  if (me.role === 'admin')
+    return (
+      <div className="page">
+        <h1>{greeting}</h1>
+        <Err msg={error} />
+        <SchoolHome />
+        <AnnouncementsBar />
+        <GettingStartedCard me={me} />
+        {!none && (
+          <>
+            <h2 className="section-title">Classes you teach</h2>
+            <TodayCard staff />
+            <TeacherDashboard />
+          </>
+        )}
+        <details className="card narrow more">
+          <summary>Create a class to teach</summary>
+          <NewClass onMade={reload} />
+        </details>
+      </div>
+    );
   if (staff)
     return (
       <div className="page">
-        <h1>
-          Good {hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}, {greetName(me.name)}
-        </h1>
+        <h1>{greeting}</h1>
         <p className="muted">{none ? 'Start by creating your first class.' : 'Here’s what needs you today.'}</p>
         <Err msg={error} />
         {none && (
@@ -425,19 +461,11 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
           <JoinClass onJoined={reload} />
         </div>
       )}
-      <GettingStartedCard me={me} />
       <AnnouncementsBar />
       <MyBusNote />
       <div className="home-study">
-        <div>
-          <TodayPlan />
-          <ReviewsCard />
-        </div>
-        <div>
-          <TodayCard staff={false} />
-          <GoalsCard />
-          <MoodCheckInCard />
-        </div>
+        {!none && <HomeworkCard />}
+        <TodayCard staff={false} />
       </div>
       {!none && (
         <>
@@ -458,6 +486,8 @@ function Home({ me, classes, reload, error }: { me: Me; classes: ClassSummary[] 
           </details>
         </>
       )}
+      <MoodCheckInCard />
+      <GettingStartedCard me={me} />
     </div>
   );
 }

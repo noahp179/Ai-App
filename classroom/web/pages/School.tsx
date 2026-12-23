@@ -1,4 +1,3 @@
-import { ResetPassword } from './Account';
 import { AiPolicyBuilder, PaymentSettings, SyncTab } from './Community';
 import { CounsellorSetting } from './Growth';
 import { useEffect, useState } from 'react';
@@ -14,6 +13,7 @@ import { SchoolVolunteerTab } from './StudentTools';
 import { SchoolPassesTab } from './LiveClass';
 import { QualityTab } from './Tutoring';
 import { MessagesPage } from './Messages';
+import { FindStudent, PeopleTab } from './People';
 
 interface School {
   publicDemo?: boolean;
@@ -27,6 +27,7 @@ interface School {
 
 const SCHOOL_TABS: TabGroup[] = [
   { id: 'overview-area', label: 'Overview', tabs: [{ id: 'overview', label: 'Overview' }] },
+  { id: 'people-area', label: 'People', tabs: [{ id: 'people', label: 'People' }] },
   {
     id: 'safety',
     label: 'Safety',
@@ -77,13 +78,14 @@ const SCHOOL_TABS: TabGroup[] = [
 ];
 
 export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; tab: string; extra?: string; meId: string }) {
-  if (!isAdmin) return <SettingsPage meId={meId} />;
+  if (!isAdmin) return <SettingsPage />;
   const t = SCHOOL_TABS.some((g) => g.tabs.some((x) => x.id === tab)) ? tab : 'overview';
   return (
     <div className="page">
       <h1>School</h1>
       <GroupedTabs active={t} onChange={(x) => go(`school/${x}`)} groups={SCHOOL_TABS} />
       {t === 'overview' && <OverviewTab />}
+      {t === 'people' && <PeopleTab key={extra} find={extra} />}
       {t === 'attendance' && <SchoolAttendanceTab />}
       {t === 'emergency' && <EmergencyTab />}
       {t === 'timetable' && <SchoolTimetableTab />}
@@ -102,7 +104,7 @@ export function SchoolPage({ isAdmin, tab, extra, meId }: { isAdmin: boolean; ta
       {t === 'sign-in' && <SignInTab />}
       {t === 'settings' && (
         <>
-          <SettingsPage embedded meId={meId} />
+          <SettingsPage embedded />
           <MarksSettings />
           <CounsellorSetting />
           <PaymentSettings />
@@ -120,6 +122,67 @@ const KIND_LABEL: Record<string, string> = {
 };
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const shortDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+/** The administrator's home page: find anyone, see the school at a glance, and who may need help. */
+export function SchoolHome() {
+  const { data, error } = useLoad<SchoolOverview>('/school/overview');
+  return (
+    <>
+      <FindStudent />
+      {!data ? (
+        <Loading error={error} />
+      ) : (
+        <>
+          <div className="stats four">
+            {[
+              ['Students', data.totals.students],
+              ['Active this week', data.totals.activeStudents7d],
+              ['Teachers', data.totals.teachers],
+              ['Classes', data.totals.classes],
+            ].map(([label, n]) => (
+              <div key={label} className="card stat">
+                <div className="muted small">{label}</div>
+                <div className="mid-num">{n}</div>
+              </div>
+            ))}
+          </div>
+          <SupportList rows={data.atRisk} limit={8} />
+          <p>
+            <a href="#/school/overview">See {data.atRisk.length > 8 ? `all ${data.atRisk.length} and ` : ''}every class and teacher</a>
+          </p>
+        </>
+      )}
+    </>
+  );
+}
+
+function SupportList({ rows, limit }: { rows: SchoolOverview['atRisk']; limit?: number }) {
+  return (
+    <section>
+      <h2 className="section-title">Students who may need support</h2>
+      {rows.length === 0 ? (
+        <Empty>No students are below 60% or missing 2 or more pieces of work.</Empty>
+      ) : (
+        <ul className="plain card support-list">
+          {rows.slice(0, limit).map((r) => (
+            <li key={`${r.studentId}${r.classId}`}>
+              <a href={`#/class/${r.classId}/student/${r.studentId}`}>
+                <span>
+                  <strong>{r.name}</strong>
+                  <span className="muted small">
+                    {r.className}
+                    {r.missing > 0 && ` · ${r.missing} missing`}
+                  </span>
+                </span>
+                <Badge tone={tone(r.average)}>{pct(r.average)}</Badge>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
 
 function OverviewTab() {
   const { data, error } = useLoad<SchoolOverview>('/school/overview');
@@ -233,35 +296,7 @@ function OverviewTab() {
           </table>
         </div>
       </div>
-      <h2 className="section-title">Students who may need support</h2>
-      {data.atRisk.length === 0 ? (
-        <Empty>No students are below 60% or missing 3 or more pieces of work.</Empty>
-      ) : (
-        <table className="compact">
-          <thead>
-            <tr>
-              <th>Student</th>
-              <th>Class</th>
-              <th>Average</th>
-              <th>Missing</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.atRisk.map((r) => (
-              <tr key={`${r.studentId}${r.classId}`}>
-                <td>
-                  <a href={`#/class/${r.classId}/student/${r.studentId}`}>{r.name}</a>
-                </td>
-                <td>{r.className}</td>
-                <td>
-                  <Badge tone={tone(r.average)}>{pct(r.average)}</Badge>
-                </td>
-                <td>{r.missing}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      <SupportList rows={data.atRisk} />
     </div>
   );
 }
@@ -452,7 +487,7 @@ function SignInTab() {
   );
 }
 
-function SettingsPage({ embedded, meId }: { embedded?: boolean; meId: string }) {
+function SettingsPage({ embedded }: { embedded?: boolean }) {
   const { data, error, reload } = useLoad<School>('/school');
   const [ai, setAi] = useState({ provider: 'demo', model: '', baseUrl: '', key: '' });
   const [name, setName] = useState('');
@@ -487,14 +522,18 @@ function SettingsPage({ embedded, meId }: { embedded?: boolean; meId: string }) 
             <span className="muted small">Share this with teachers at your school so they can create accounts.</span>
           </p>
         )}
-        <h4>Staff</h4>
-        <ul className="plain">
-          {data.teachers.map((t) => (
-            <li key={t.id}>
-              {t.name} <span className="muted">· {t.email} · {t.role === 'admin' ? 'school admin' : 'teacher'}</span> {data.isAdmin && t.id !== meId && <ResetPassword id={t.id} name={t.name} />}
-            </li>
-          ))}
-        </ul>
+        {!embedded && (
+          <>
+            <h4>Staff</h4>
+            <ul className="plain">
+              {data.teachers.map((t) => (
+                <li key={t.id}>
+                  {t.name} <span className="muted">· {t.email} · {t.role === 'admin' ? 'school admin' : 'teacher'}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </div>
       <div className="card narrow">
         <h3>AI provider</h3>

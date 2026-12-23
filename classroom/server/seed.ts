@@ -17,6 +17,7 @@ import { LITERACY } from '../literacy';
 import { TRAINING } from '../training';
 import { thinkingKey } from '../shared';
 
+const HOLIDAY = /-(12-25|12-26|01-01)$/;
 const zonedToUtcSeed = (local: string) => zonedToUtc(local, 'America/Toronto');
 
 export const DEMO_PASSWORD = 'teachaid-demo';
@@ -116,13 +117,40 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   const iso = (ms: number) => new Date(ms).toISOString();
   const H = 3600_000;
   const D = 24 * H;
+  // The demo keeps school hours: nobody posts or hands in work at 4 in the morning, and nothing is due then either.
+  const hourAt = (ms: number) => Number(new Date(ms).toLocaleString('en-CA', { hour: '2-digit', hourCycle: 'h23', timeZone: 'America/Toronto' }));
+  const awake = (ms: number) => (hourAt(ms) < 7 ? ms - 8 * H : ms);
+  const atSchool = (ms: number) => {
+    const h = hourAt(ms);
+    return h < 8 ? ms - (h + 8) * H : h > 16 ? ms - (h - 14) * H : ms;
+  };
+  /** Homework is due at 11:59 PM and tests at 10:15 AM, on a weekday, on the same side of now as the date asked for. */
+  const dueAt = (ms: number, test: boolean) => {
+    const back = ms < NOW;
+    for (let day = ms; ; day += back ? -D : D) {
+      const local = new Date(day).toLocaleDateString('en-CA', { timeZone: 'America/Toronto' });
+      const weekday = new Date(`${local}T12:00:00Z`).getUTCDay();
+      const at = Date.parse(zonedToUtcSeed(`${local}T${test ? '10:15' : '23:59'}`));
+      if (weekday !== 0 && weekday !== 6 && !HOLIDAY.test(local) && back === at < NOW) return at;
+    }
+  };
+  /** The date n days out, moved on to a weekday. */
+  const weekdayIn = (n: number) => {
+    const d = new Date(NOW + n * D);
+    while (d.getUTCDay() === 0 || d.getUTCDay() === 6 || HOLIDAY.test(d.toISOString().slice(0, 10))) d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0, 10);
+  };
+  const dayName = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
   const hash = hashPassword(DEMO_PASSWORD);
   const school = randomUUID();
   const teacher = randomUUID();
   const t0 = iso(NOW - 40 * D);
 
   db.run("INSERT INTO schools (id, name, teacher_code, created_at) VALUES (?, 'Demo High School', 'DEMOSCHL', ?)", [school, t0]);
-  db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at) VALUES (?, ?, 'teacher@demo.teachaid', 'Ms. Rivera', 'admin', ?, ?)", [teacher, school, hash, t0]);
+  db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at) VALUES (?, ?, 'teacher@demo.teachaid', 'Ms. Rivera', 'teacher', ?, ?)", [teacher, school, hash, t0]);
+  // The office is a different person from the teacher, as in a real school: only the office sees everyone.
+  const office = randomUUID();
+  db.run("INSERT INTO users (id, school_id, email, name, role, password_hash, created_at, timezone) VALUES (?, ?, 'admin@demo.teachaid', 'Ms. Thompson', 'admin', ?, ?, 'America/Toronto')", [office, school, hash, t0]);
 
   const styles: Style[] = ['learner', 'learner', 'learner', 'light', 'light', 'seeker', 'seeker', 'copier', 'none', 'none'];
   const makeStudents = (names: string[], fixed: Record<string, Partial<Student>>) =>
@@ -161,11 +189,11 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
 
   const post = (classId: string, author: string, body: string, at: number, opts: { pinned?: boolean; assignmentId?: string } = {}) => {
     const id = randomUUID();
-    db.run('INSERT INTO posts (id, class_id, author_id, body, pinned, assignment_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [id, classId, author, body, opts.pinned ? 1 : 0, opts.assignmentId ?? null, iso(at)]);
+    db.run('INSERT INTO posts (id, class_id, author_id, body, pinned, assignment_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [id, classId, author, body, opts.pinned ? 1 : 0, opts.assignmentId ?? null, iso(author === teacher ? atSchool(at) : awake(at))]);
     return id;
   };
   const comment = (postId: string, author: string, body: string, at: number) =>
-    db.run('INSERT INTO comments (id, post_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)', [randomUUID(), postId, author, body, iso(at)]);
+    db.run('INSERT INTO comments (id, post_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)', [randomUUID(), postId, author, body, iso(awake(at))]);
 
   interface ADef {
     classId: string;
@@ -186,13 +214,10 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     thinking?: boolean;
   }
   const insertAssignment = (d: ADef) => {
-    if (d.due) {
-      const dow = new Date(d.due).getUTCDay();
-      d.due += dow === 6 ? -D : dow === 0 ? D : 0;
-    }
+    if (d.due) d.due = dueAt(d.due, d.kind === 'test');
     const id = randomUUID();
     const status = d.status ?? 'published';
-    const published = d.due ? d.due - 7 * D : NOW - D;
+    const published = atSchool(Math.min(d.due ? d.due - 7 * D : NOW - D, NOW - 2 * H));
     const qs: Question[] = d.qs.map(({ wrong: _w, long: _l, partial: _p, ...q }) => q);
     db.run(
       `INSERT INTO assignments (id, class_id, title, kind, instructions, materials, questions, ai_mode, ai_max_messages, ai_blocked_topics, ai_weight, time_limit_min, due_at, status, target_group, published_at, created_at, show_thinking)
@@ -200,7 +225,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
       [id, d.classId, d.title, d.kind, d.instructions, d.notes, JSON.stringify(qs), d.mode, d.blocked ?? 'video games, social media', d.limit ?? null, d.due ? iso(d.due) : null, status, d.group ?? '', status === 'published' ? iso(published) : null, iso(published - D), d.thinking ? 1 : 0],
     );
     if (status === 'published' && d.group !== '__individual__') {
-      post(d.classId, teacher, `New ${d.kind}: **${d.title}**.${d.due ? ` Due ${new Date(d.due).toDateString()}.` : ''}`, published, { assignmentId: id });
+      post(d.classId, teacher, `New ${d.kind}: **${d.title}**.${d.due ? ` Due ${dayName(new Date(d.due).toLocaleDateString('en-CA', { timeZone: 'America/Toronto' }))}.` : ''}`, published, { assignmentId: id });
     }
     return { id, qs, published };
   };
@@ -215,6 +240,8 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   ) => {
     db.run('INSERT INTO assignment_targets (assignment_id, student_id, reason, assigned_at) VALUES (?, ?, ?, ?)', [a.id, s.id, d.group === '__individual__' ? 'score under 60%' : 'class', iso(a.published)]);
     if (plan.startAt > NOW) return;
+    const shift = plan.recent ? 0 : plan.startAt - awake(plan.startAt);
+    plan = { ...plan, startAt: plan.startAt - shift, submitAt: plan.submitAt - shift };
     const answers: Record<string, string> = {};
     const quality: Record<string, number> = {};
     for (const q of d.qs) {
@@ -1058,7 +1085,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     { id: 'c5', type: 'mc', prompt: 'Where are proteins made?', choices: ['Ribosomes', 'Vacuole', 'Cell wall', 'Lysosome'], answer: 'Ribosomes', points: 1 },
   ]);
   const quizId = randomUUID();
-  const quizDue = Date.parse(`${schoolDay(2)}T15:00:00Z`);
+  const quizDue = Date.parse(`${weekdayIn(2)}T15:00:00Z`);
   const quizQs: Question[] = [
     { id: 'z1', type: 'numeric', prompt: 'The equation x² − {s}x + c = 0 has one root {a}. What is the other root?', answer: '{s}-{a}', points: 2, vars: { a: { min: 2, max: 5 }, s: { min: 9, max: 12 } } },
     { id: 'z2', type: 'numeric', prompt: 'A ball is thrown and its height is h = −5t² + {v}t. After how many seconds does it land?', answer: '{v}/5', points: 2, vars: { v: { min: 10, max: 30, step: 5 } } },
@@ -1368,12 +1395,15 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   ]);
   const ann = (author: string, title: string, body: string, audience: string, grades: number[], classIds: string[], pinned: boolean, ago: number, expires: string | null) =>
     db.run('INSERT INTO announcements (id, school_id, author_id, title, body, audience, grades, class_ids, pinned, expires_on, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
-      randomUUID(), school, author, title, body, audience, JSON.stringify(grades), JSON.stringify(classIds), pinned ? 1 : 0, expires, iso(NOW - ago),
+      randomUUID(), school, author, title, body, audience, JSON.stringify(grades), JSON.stringify(classIds), pinned ? 1 : 0, expires, iso(atSchool(NOW - ago)),
     ]);
-  ann(teacher, 'Winter break starts after Wednesday', 'The last day of classes is Wednesday, December 23. School reopens Monday, January 4. Have a restful break!', 'all', [], [], true, 20 * H, '2027-01-04');
-  ann(teacher, 'Grade 10 parent night, January 14', 'Meet your child’s teachers from 4 to 7 PM. You can book a 10-minute interview from the menu.', 'parents', [10], [], false, 26 * H, '2027-01-15');
-  ann(teacher, 'Lab coats on Tuesday', 'We are dissecting flowers in Biology on Tuesday. Bring a lab coat or an old shirt.', 'students', [], [bio], false, 30 * H, null);
-  ann(okafor, 'Chemistry 11 study session', 'Extra help for the moles unit test in room 112 at lunch on Tuesday.', 'students', [], [chem], false, 8 * H, null);
+  const early = weekdayIn(5);
+  const parentNight = weekdayIn(16);
+  const flowerLab = weekdayIn(2);
+  ann(office, `Early dismissal on ${dayName(early)}`, 'Classes end at 1:00 PM so teachers can meet. Buses leave at 1:15 PM.', 'all', [], [], true, 20 * H, early);
+  ann(office, `Grade 10 parent night, ${dayName(parentNight)}`, 'Meet your child’s teachers from 4 to 7 PM. You can book a 10-minute interview from the menu.', 'parents', [10], [], false, 26 * H, parentNight);
+  ann(teacher, `Lab coats on ${dayName(flowerLab)}`, 'We are dissecting flowers in Biology. Bring a lab coat or an old shirt.', 'students', [], [bio], false, 30 * H, flowerLab);
+  ann(okafor, 'Chemistry 11 study session', 'Extra help for the moles unit test in room 112 at lunch, all this week.', 'students', [], [chem], false, 8 * H, null);
   // More parents, so the teacher's interview list and the form counts look like a real class.
   const parentOf = (st: Student, first: string) => {
     const pid = randomUUID();
@@ -1384,8 +1414,8 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   };
   const FIRSTS = ['Priya', 'Mark', 'Grace', 'Omar', 'Lucia', 'Wei', 'Fatima', 'Tom', 'Nadia', 'Sam', 'Elena', 'Kwame', 'Rosa', 'Ian', 'Mina', 'Paul'];
   const famParents = bioStudents.filter((x) => x.email !== 'ava@demo.teachaid').slice(0, 16).map((st, i) => ({ st, pid: parentOf(st, FIRSTS[i]!) }));
-  // Interviews: parent night on January 14, 4 to 7 PM, 10 minutes each.
-  const pnight = Date.parse(zonedToUtcSeed('2027-01-14T16:00'));
+  // Interviews: parent night, 4 to 7 PM, 10 minutes each.
+  const pnight = Date.parse(zonedToUtcSeed(`${parentNight}T16:00`));
   const NOTES = ['How can we help with the lab report?', 'Questions about the quadratics unit.', '', 'She says she finds the tutor helpful.', '', 'Missing work catch-up plan.', '', 'Course selection for grade 11.'];
   for (let i = 0; i < 18; i++) {
     const at = iso(pnight + i * 10 * 60_000);
@@ -1398,14 +1428,15 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
     db.run('INSERT INTO interview_slots (id, school_id, teacher_id, starts_at, minutes, location, created_at) VALUES (?, ?, ?, ?, 10, ?, ?)', [randomUUID(), school, okafor, iso(pnight + i * 10 * 60_000), 'Room 112', iso(NOW - 2 * D)]);
   // Forms: a Biology trip with a fee, and a school-wide photo permission.
   const trip = randomUUID();
+  const tripDay = weekdayIn(22);
   db.run('INSERT INTO forms (id, school_id, author_id, title, body, needs_consent, fee_cents, due_at, class_ids, grades, created_at) VALUES (?, ?, ?, ?, ?, 1, 1800, ?, ?, ?, ?)', [
-    trip, school, teacher, 'Ontario Science Centre trip, January 20',
-    'Biology 10 is visiting the Ontario Science Centre on **Wednesday, January 20**.\n\n- The bus leaves school at 9:00 AM and returns by 3:15 PM.\n- Students bring a packed lunch and a water bottle.\n- The fee covers the bus and entry: **$18**.\n\nIf the fee is a barrier, please contact Ms. Rivera privately. No student will miss the trip because of cost.',
-    zonedToUtcSeed('2027-01-08T16:00'), JSON.stringify([bio]), '[]', iso(NOW - 3 * D),
+    trip, school, teacher, `Ontario Science Centre trip, ${dayName(tripDay)}`,
+    `Biology 10 is visiting the Ontario Science Centre on **${dayName(tripDay)}**.\n\n- The bus leaves school at 9:00 AM and returns by 3:15 PM.\n- Students bring a packed lunch and a water bottle.\n- The fee covers the bus and entry: **$18**.\n\nIf the fee is a barrier, please contact Ms. Rivera privately. No student will miss the trip because of cost.`,
+    zonedToUtcSeed(`${weekdayIn(12)}T16:00`), JSON.stringify([bio]), '[]', iso(NOW - 3 * D),
   ]);
   const photoForm = randomUUID();
   db.run('INSERT INTO forms (id, school_id, author_id, title, body, needs_consent, fee_cents, due_at, class_ids, grades, created_at) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)', [
-    photoForm, school, teacher, 'Photo and video permission, 2026-27', 'May the school share photos or short videos of your child in the yearbook, the newsletter and the school website? Names are never shown with photos online.', zonedToUtcSeed('2027-01-15T16:00'), '[]', '[]', iso(NOW - 6 * D),
+    photoForm, school, teacher, 'Photo and video permission, 2026-27', 'May the school share photos or short videos of your child in the yearbook, the newsletter and the school website? Names are never shown with photos online.', zonedToUtcSeed(`${weekdayIn(17)}T16:00`), '[]', '[]', iso(NOW - 6 * D),
   ]);
   famParents.forEach(({ st, pid }, i) => {
     const name = db.get<{ name: string }>('SELECT name FROM users WHERE id = ?', [pid])!.name;

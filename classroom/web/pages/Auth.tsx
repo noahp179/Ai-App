@@ -22,7 +22,7 @@ const NEW_HERE: { mode: Mode; who: string; need: string }[] = [
 ];
 
 export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string, me: Me) => void; initialError?: string | null }) {
-  const sso = useLoad<{ google: boolean; microsoft: boolean; demo: boolean; publicDemo?: boolean }>('/auth/providers');
+  const sso = useLoad<{ google: boolean; microsoft: boolean; demo: boolean; publicDemo?: boolean; schoolCode?: boolean }>('/auth/providers');
   const [invite] = useState(inviteFromHash);
   const [mode, setMode] = useState<Mode>(invite?.mode ?? 'signin');
   const [f, setF] = useState({
@@ -32,6 +32,7 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
     joinCode: invite?.mode === 'student' ? invite.code : '',
     teacherCode: invite?.mode === 'teacher' ? invite.code : '',
     schoolName: '',
+    inviteCode: '',
     over13: false,
     code: invite?.mode === 'parent' ? invite.code : '',
   });
@@ -84,6 +85,11 @@ export function AuthPage({ onAuthed, initialError }: { onAuthed: (token: string,
           </div>
         )}
         <h1>{TITLES[mode]}</h1>
+        {mode === 'school' && sso.data?.schoolCode && (
+          <Field label="Invite code" hint="The person who gave you TeachAID has this.">
+            <input required value={f.inviteCode} onChange={(e) => setF({ ...f, inviteCode: e.target.value.toUpperCase() })} />
+          </Field>
+        )}
         {mode === 'school' && (
           <Field label="School name">
             <input required value={f.schoolName} onChange={set('schoolName')} />

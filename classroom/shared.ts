@@ -513,26 +513,26 @@ export interface IntegrityView {
 /** Key in a submission's answers that holds the student's working for a question (show-your-thinking mode). */
 export const thinkingKey = (questionId: string) => `${questionId}::thinking`;
 
-// ---------- students: daily plan, spaced review, study groups, photos ----------
+// ---------- students: assigned work, spaced review, study groups, photos ----------
 
-export interface StudyPlanItem {
-  key: string;
-  kind: 'overdue' | 'due' | 'test_prep' | 'review' | 'practice' | 'study';
+/** One piece of work a teacher gave this student. */
+export interface MyWorkItem {
+  id: string;
   title: string;
-  detail: string;
-  className: string;
+  kind: string;
   classId: string;
-  link: string;
-  minutes: number;
-  done: boolean;
+  className: string;
+  dueAt: string | null;
+  state: 'todo' | 'started' | 'missing' | 'turned_in' | 'graded';
+  percent: number | null;
+  comment: string;
+  gradedAt: string | null;
 }
 
-export interface StudyPlan {
-  date: string;
-  items: StudyPlanItem[];
-  /** Minutes left in today's plan. */
-  minutesLeft: number;
-  doneCount: number;
+/** A student's assigned work and marks. Practice nobody assigned is left out. */
+export interface MyWork {
+  items: MyWorkItem[];
+  classes: { id: string; name: string; teacherName: string; average: number | null }[];
 }
 
 export interface ReviewDue {
@@ -1119,4 +1119,17 @@ export interface Bookable {
   quantity: number;
   /** One entry per bell period on the chosen day. */
   slots: { free: number; why: string; mine: { id: string; quantity: number } | null }[];
+}
+
+/** One row of the office's list of everyone at the school. */
+export interface SchoolPerson {
+  id: string;
+  name: string;
+  email: string;
+  role: 'admin' | 'teacher' | 'student' | 'parent';
+  /** Staff whose access was taken away. */
+  removed: boolean;
+  me: boolean;
+  /** A student's classes, a teacher's classes or a parent's children. */
+  links: { text: string; href: string }[];
 }

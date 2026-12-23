@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, go, useLoad } from '../api';
 import { Badge, Empty, Err, Field, Loading, Md, useAction } from '../ui';
+import { ReviewsCard } from './Study';
 
 // ---------- Tutor style and class rules ----------
 
@@ -353,6 +354,7 @@ export function AdaptiveListPage() {
     <div className="page">
       <h1>Practice questions</h1>
       <p className="muted">One question at a time. Get two right in a row and it gets harder; miss one and it steps back. Practice here doesn't count toward your marks.</p>
+      <ReviewsCard />
       {!withSkills.length && <Empty>Your classes don't have practice skills yet.</Empty>}
       {withSkills.map((k) => (
         <section key={k.classId} className="card">

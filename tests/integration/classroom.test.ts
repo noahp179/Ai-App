@@ -724,9 +724,6 @@ describe('students: self-study guard, spaced review, daily plan, study groups an
     r = (await call('GET', '/me/reviews', s1)) as Reviews;
     expect(r.due.map((x) => x.code)).toContain('B1.2');
     expect(r.due.map((x) => x.code)).not.toContain('A2.3');
-    const plan = (await call('GET', '/me/plan', s1)) as { items: { kind: string; link: string; done: boolean }[] };
-    expect(plan.items.filter((i) => i.kind === 'review' && !i.done).map((i) => i.link)).toContain(`review/${classId}/B1.2`);
-
     const quiz = (await call('POST', '/me/reviews/start', s1, { classId, code: 'B1.2' })) as { id: string; questions: Question[]; results: null };
     expect(quiz.questions).toHaveLength(3);
     expect(quiz.questions.every((q) => q.answer === '' && !q.explanation)).toBe(true);
@@ -741,31 +738,8 @@ describe('students: self-study guard, spaced review, daily plan, study groups an
     expect(done.results.every((x) => !x.correct && x.expected)).toBe(true);
     expect(done).toMatchObject({ nextDueOn: '2026-12-23', interval: 1 });
     await expect(call('POST', `/review-quizzes/${quiz.id}/submit`, s1, { answers: {} })).rejects.toThrow(/already/);
-    const after = (await call('GET', '/me/plan', s1)) as { items: { kind: string; done: boolean; detail: string }[] };
-    expect(after.items.find((i) => i.kind === 'review' && i.done)).toMatchObject({ detail: 'Done · 0%' });
     const p = (await call('GET', '/me/progress', s1)) as { xp: number };
     expect(p.xp).toBeGreaterThan(0);
-  });
-
-  it('plans the day: overdue first, then what is due soon, with done items marked', async () => {
-    const { t, classId, s1 } = await setup();
-    const mk = async (title: string, hours: number, kind = 'homework') =>
-      ((await call('POST', `/classes/${classId}/assignments`, t, { title, kind, questions: QUESTIONS, aiMode: 'hints', dueAt: new Date(clock.getTime() + hours * 36e5).toISOString(), publish: true })) as { id: string }).id;
-    await mk('Late one', -20);
-    const soon = await mk('Due tomorrow', 26);
-    await mk('Far away', 24 * 10);
-    await mk('Friday test', 24 * 4, 'test');
-    type Plan = { items: { kind: string; title: string; done: boolean; minutes: number; detail: string }[]; minutesLeft: number; doneCount: number };
-    const plan = (await call('GET', '/me/plan', s1)) as Plan;
-    expect(plan.items.map((i) => i.title)).toEqual(['Late one', 'Due tomorrow', 'Get ready for Friday test']);
-    expect(plan.items[0]!.kind).toBe('overdue');
-    expect(plan.items[1]!.detail).toBe('Due tomorrow · about 15 minutes');
-    expect(plan.minutesLeft).toBe(15 + 15 + 20);
-    await call('POST', `/assignments/${soon}/start`, s1);
-    await call('POST', `/assignments/${soon}/submit`, s1, { answers: { q1: 'Chloroplast' } });
-    const after = (await call('GET', '/me/plan', s1)) as Plan;
-    expect(after.items.at(-1)).toMatchObject({ title: 'Due tomorrow', done: true });
-    expect(after.doneCount).toBe(1);
   });
 
   it('runs study groups: the facilitator never answers open work, flags are for the teacher only', async () => {

@@ -152,7 +152,7 @@ describe('public demo', () => {
   });
 
   it('won’t store keys or fetch addresses a visitor picks', async () => {
-    const v = await new Visitor().as('teacher');
+    const v = await new Visitor().as('admin');
     await v.call('PUT', '/school', { name: 'Demo High School', ai: { provider: 'openai_compatible', baseUrl: 'http://169.254.169.254', model: 'x', key: 'k' } });
     expect((await v.call<{ ai: { provider: string; hasKey: boolean } }>('GET', '/school')).ai).toMatchObject({ provider: 'demo', hasKey: false });
     await expect(v.call('PUT', '/school/sync', { kind: 'url', url: 'https://example.com/a.csv' })).rejects.toMatchObject({ status: 403 });

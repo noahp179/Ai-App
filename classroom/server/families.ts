@@ -18,7 +18,7 @@ export function registerFamilies(ctx: AppCtx) {
   const { db, route, now } = ctx;
   const first = (name: string) => name.split(' ')[0]!;
   const schoolOf = (id: string) => db.get<{ school_id: string }>('SELECT school_id FROM users WHERE id = ?', [id])!.school_id;
-  const admins = (schoolId: string) => db.all<{ id: string }>("SELECT id FROM users WHERE school_id = ? AND role = 'admin'", [schoolId]).map((r) => r.id);
+  const admins = (schoolId: string) => db.all<{ id: string }>("SELECT id FROM users WHERE school_id = ? AND role = 'admin' AND password_hash != ''", [schoolId]).map((r) => r.id);
   const ids = (s: string) => JSON.parse(s) as string[];
   const nums = (s: string) => JSON.parse(s) as number[];
   const classesOf = (sid: string) => db.all<{ id: string; name: string; teacher_id: string }>('SELECT k.id, k.name, k.teacher_id FROM enrollments e JOIN classes k ON k.id = e.class_id WHERE e.student_id = ? ORDER BY k.name', [sid]);

@@ -30,31 +30,6 @@ export function nextStep(step: number, fraction: number): number {
   return 0;
 }
 
-/** Minutes a student should plan for a piece of work. */
-export function estimateMinutes(kind: string, questionCount: number, timeLimit: number | null): number {
-  if (kind === 'test') return timeLimit ?? Math.max(20, questionCount * 5);
-  return Math.max(10, Math.min(60, questionCount * 5));
-}
-
-export interface PlanItem {
-  key: string;
-  kind: 'overdue' | 'due' | 'test_prep' | 'review' | 'practice' | 'study';
-  title: string;
-  detail: string;
-  className: string;
-  classId: string;
-  link: string;
-  minutes: number;
-  done: boolean;
-  /** Sort weight: lower comes first. */
-  rank: number;
-}
-
-/** Orders the day: catch-up first, then what's due soonest, then reviews, then the rest; done items sink. */
-export function orderPlan(items: PlanItem[]): PlanItem[] {
-  return [...items].sort((a, b) => Number(a.done) - Number(b.done) || a.rank - b.rank || a.title.localeCompare(b.title));
-}
-
 export const FACILITATOR_RULES = [
   'You are the AI facilitator of a secondary-school study group. Several classmates share this chat.',
   'Your job is to get the students explaining ideas to each other. Ask short guiding questions, invite quieter members by name, and point out when two members disagree so they can work it out.',

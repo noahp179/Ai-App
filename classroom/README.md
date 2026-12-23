@@ -19,17 +19,19 @@ npm ci
 npm run classroom:demo     # builds, seeds a demo school, serves http://127.0.0.1:8080
 ```
 
-The demo school has one teacher with three full classes (Biology 10 and Math 10 with the same 24 students, Chemistry 11 with 18) and a simulated term: graded and ungraded work, missing and late work, auto-assigned review sets, and AI tutor chats from students who use AI well and badly. Logins (password `teachaid-demo`): teacher `teacher@demo.teachaid`; any student by first name, for example `ava@demo.teachaid`, `liam@demo.teachaid` or `maya@demo.teachaid`. The demo uses the built-in scripted tutor, so no AI key is needed.
+The demo school has an administrator (`admin@demo.teachaid`) and one teacher with three full classes (Biology 10 and Math 10 with the same 24 students, Chemistry 11 with 18) and a simulated term: graded and ungraded work, missing and late work, auto-assigned review sets, and AI tutor chats from students who use AI well and badly. Logins (password `teachaid-demo`): teacher `teacher@demo.teachaid`; any student by first name, for example `ava@demo.teachaid`, `liam@demo.teachaid` or `maya@demo.teachaid`. The demo uses the built-in scripted tutor, so no AI key is needed.
 
 To put a demo online where every visitor gets their own copy, see [the public demo](../docs/DEMO-HOSTING.md).
 
 Without demo data: `npm run classroom`, then choose **I’m setting up a school** on the sign-in page.
 
+A school's own AI and payment keys are locked before they are saved. Set `TEACHAID_SECRET_KEY` to a long random value to choose the lock. Otherwise the server makes one in a file beside the database (`classroom.db.key`): keep it, but don't store it with database backups.
+
 Options: `node dist/classroom/main.js --port 8080 --host 0.0.0.0 --db ./classroom.db` (or `PORT`, `HOST`, `TEACHAID_DB`). For UI work, run the server and `npm run classroom:web-dev` (hot reload on port 5174, proxying `/api`).
 
 ## How a school gets started
 
-1. An admin creates the school on the sign-in page (**I’m setting up a school**). They are also a teacher.
+1. An admin creates the school on the sign-in page (**I’m setting up a school**). The site asks for an invite code: set `TEACHAID_SCHOOL_CODE`, or read the one the server prints when it starts. With `--seed-demo` no code is needed.
 2. Under **Manage school**, then **Settings**, the admin picks the AI provider (Anthropic Claude, OpenAI, Gemini, an OpenAI-compatible server or Ollama) and pastes the school's key. Students never see it. **Test the AI** checks it.
 3. Other teachers sign up with the school code shown on that page.
 4. Each teacher creates classes. Students join with the class code and confirm they are 13 or older.
@@ -39,6 +41,7 @@ Options: `node dist/classroom/main.js --port 8080 --host 0.0.0.0 --db ./classroo
 - Everyone gets the same frame (`web/Nav.tsx`): a menu on the left on a computer, and on a phone a bar along the bottom with the full menu behind **Menu**. Less-used pages sit in folded groups.
 - Class and school pages have two short rows of tabs (`GroupedTabs`): pick an area, then a page in it.
 - Anything hard to take back asks first (`sure` in `web/ui.tsx`), and a page that breaks says so without taking the menu down.
+- Teachers see only students in their own classes. School admins see everyone under **People**, where they can also reset a password, remove a member of staff, and download or delete a student's data.
 - **My account** (your name in the menu) changes your password. TeachAID sends no email, so a forgotten password is reset by staff: teachers under **Students** for their own classes, school admins for anyone at the school.
 
 ## What is in the MVP

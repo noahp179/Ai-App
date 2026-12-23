@@ -23,7 +23,9 @@ interface WorkItem {
   kind: string;
   dueAt: string | null;
   aiMode: keyof typeof AI_MODE_LABELS;
-  state: 'not_started' | 'started' | 'submitted';
+  state: 'not_started' | 'started' | 'submitted' | 'excused';
+  /** Extra questions made from what this student missed. Nobody assigned them. */
+  practice: boolean;
   finalPercent: number | null;
 }
 
@@ -33,8 +35,9 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
   useEvents((ev) => (ev === 'assigned' || ev === 'graded' || ev === 'reopened') && work.reload());
   // Soonest due first, with undated work after it. Finished work keeps the server's order, newest first.
   const when = (w: WorkItem) => (w.dueAt ? Date.parse(w.dueAt) : Infinity);
-  const todo = (work.data ?? []).filter((w) => w.state !== 'submitted').sort((x, y) => (when(x) === when(y) ? 0 : when(x) - when(y)));
-  const done = (work.data ?? []).filter((w) => w.state === 'submitted');
+  const todo = (work.data ?? []).filter((w) => !w.practice && w.state !== 'submitted' && w.state !== 'excused').sort((x, y) => (when(x) === when(y) ? 0 : when(x) - when(y)));
+  const extra = (work.data ?? []).filter((w) => w.practice && w.state !== 'submitted');
+  const done = (work.data ?? []).filter((w) => w.state === 'submitted' || w.state === 'excused');
   return (
     <div className="page">
       <div className="page-head">
@@ -49,7 +52,7 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
         active={tab}
         onChange={(t) => go(`class/${classId}/${t}`)}
         tabs={[
-          { id: 'work', label: 'My work' },
+          { id: 'work', label: 'Homework' },
           { id: 'learn', label: 'Learn' },
           { id: 'skills', label: 'My skills' },
           { id: 'projects', label: 'Group projects' },
@@ -78,6 +81,15 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
           {work.data && work.data.length > 0 && todo.length === 0 && <Empty>You’re all caught up in this class.</Empty>}
           <FeedbackAsk classId={classId} />
           <ChallengesCard classId={classId} staff={false} />
+          {extra.length > 0 && (
+            <details className="card more">
+              <summary>Extra practice, if you want it ({extra.length})</summary>
+              <p className="muted small">New questions on things you missed. It doesn’t count toward your grade.</p>
+              {extra.map((w) => (
+                <WorkRow key={w.id} w={w} />
+              ))}
+            </details>
+          )}
           {done.length > 0 && <h2 className="section-title">Turned in</h2>}
           {done.map((w) => (
             <WorkRow key={w.id} w={w} />
@@ -99,7 +111,9 @@ function WorkRow({ w }: { w: WorkItem }) {
           {w.dueAt ? ` · ${late ? 'Was due' : 'Due'} ${fmtDate(w.dueAt)}` : ''} · AI tutor: {AI_MODE_LABELS[w.aiMode]}
         </div>
       </div>
-      {w.state === 'submitted' ? (
+      {w.state === 'excused' ? (
+        <Badge>Excused</Badge>
+      ) : w.state === 'submitted' ? (
         w.finalPercent !== null ? (
           <Badge tone={tone(w.finalPercent)}>{pct(w.finalPercent)}</Badge>
         ) : (
@@ -167,6 +181,7 @@ function useLockdown(on: boolean, assignmentId: string) {
 }
 
 export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }) {
+  const [chat, setChat] = useState(false);
   const { data, error, reload } = useLoad<StudentAssignment>(`/assignments/${assignmentId}`);
   useEvents((ev, d) => d.assignmentId === assignmentId && (ev === 'graded' || ev === 'reopened') && reload());
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -301,15 +316,15 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
   };
   const graded = submitted && !!data.grade && (!data.grade.needsReview || data.grade.status === 'reviewed');
   const released = graded && (!data.reviewOpensAt || Date.parse(data.reviewOpensAt) <= Date.now());
-  const showTutor = (data.aiMode !== 'off' && started) || graded;
+  // Once work is turned in, the page is about the result. The tutor opens only when the student asks for it.
+  const canChat = submitted ? released || (!graded && data.aiMode !== 'off') : data.aiMode !== 'off' && started;
+  const showTutor = canChat && (!submitted || chat);
   const locked = data.lockdown && started && !submitted;
   const hasEq = (data.tools ?? []).includes('equation');
 
   return (
     <div className={showTutor ? 'page work-layout' : 'page'}>
-      {showTutor && !graded && !submitted && (
-        <JumpToTutor />
-      )}
+      {showTutor && !submitted && <JumpToTutor />}
       {locked && <LockdownCover assignmentId={assignmentId} />}
       <div className="work-main">
         <h1>{data.title}</h1>
@@ -414,7 +429,7 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
               );
             })}
             {data.revise && <VersionsCard key={`${data.submission?.submittedAt}-${data.revise.revising}`} path={`/assignments/${assignmentId}/versions`} questions={data.questions} answers={answers} />}
-            {!submitted && <StudentToolsCard tools={data.tools} tutorOn={showTutor && !released && !graded} />}
+            {!submitted && <StudentToolsCard tools={data.tools} tutorOn={showTutor} />}
             {data.aiMode !== 'off' && (
               <div className="card">
                 <strong>Reflection</strong>
@@ -430,23 +445,20 @@ export function StudentAssignmentPage({ assignmentId }: { assignmentId: string }
                 <span className="muted small" role="status">{saved}</span>
               </div>
             )}
+            {submitted && canChat && (
+              <button aria-expanded={chat} onClick={() => setChat(!chat)}>
+                {chat ? 'Close the tutor' : released ? 'Go over my answers with the tutor' : 'See my tutor chat'}
+              </button>
+            )}
+            {graded && !released && <p className="muted small">You can go over your answers with the tutor after {fmtDate(data.reviewOpensAt)}, once everyone has handed in.</p>}
             <Err msg={a.error} />
           </>
         )}
         {data.kind === 'homework' && !data.timeLimitMin && !submitted && !locked && <StepsCard assignmentId={assignmentId} dueAt={data.dueAt} />}
       </div>
       {showTutor && (
-        <div className="work-side">
-          {released ? (
-            <TutorPanel key="review" assignmentId={assignmentId} review />
-          ) : graded ? (
-            <div className="card">
-              <strong>Answer review</strong>
-              <p className="muted small">Your work is graded. The tutor can walk you through every answer after {fmtDate(data.reviewOpensAt)}, once everyone in the class has handed in.</p>
-            </div>
-          ) : (
-            <TutorPanel key="work" assignmentId={assignmentId} getDraft={() => answersRef.current} closed={submitted} />
-          )}
+        <div className="work-side" ref={submitted ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}>
+          {released ? <TutorPanel key="review" assignmentId={assignmentId} review /> : <TutorPanel key="work" assignmentId={assignmentId} getDraft={() => answersRef.current} closed={submitted} />}
         </div>
       )}
     </div>
@@ -492,8 +504,14 @@ function GradeCard({ grade }: { grade: GradeView | null }) {
           <div className="mid-num">{grade.aiScore === null ? 'No AI used' : `${Math.round(grade.aiScore)} / 100`}</div>
         </div>
       </div>
+      {grade.teacherComment && (
+        <div className="notice">
+          <strong>Your teacher:</strong> {grade.teacherComment}
+        </div>
+      )}
       {grade.aiDetail.length > 0 && (
-        <div className="criteria">
+        <details className="criteria">
+          <summary>How your AI use was marked</summary>
           {grade.aiDetail.map((c) => (
             <div key={c.key} className="criterion">
               <div className="row between">
@@ -506,18 +524,13 @@ function GradeCard({ grade }: { grade: GradeView | null }) {
               <div className="muted small">{c.note}</div>
             </div>
           ))}
-        </div>
+        </details>
       )}
       <LateMark grade={grade} />
       {grade.revision && (
         <p className="muted small">
           Revised {grade.revision.count === 1 ? 'once' : `${grade.revision.count} times`}. Before: {pct(grade.revision.before)}. This version by itself: {pct(grade.revision.own)}.
         </p>
-      )}
-      {grade.teacherComment && (
-        <div className="notice">
-          <strong>Teacher:</strong> {grade.teacherComment}
-        </div>
       )}
     </div>
   );
