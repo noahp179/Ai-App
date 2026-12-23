@@ -94,9 +94,9 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
                     <a href={`#/work/${x.id}/${s.studentId}`}>{s.studentName}</a>
                     <span className="phone-only muted">{status(s)}</span>
                   </td>
-                  <td className="phone-hide">{status(s)}</td>
-                  <td className="phone-hide">{s.grade ? `${s.grade.workScore} / ${s.grade.workMax}` : '–'}</td>
-                  <td className="phone-hide">{s.grade ? (s.grade.aiScore === null ? 'No AI' : Math.round(s.grade.aiScore)) : '–'}</td>
+                  <td className="phone-hide nowrap">{status(s)}</td>
+                  <td className="phone-hide nowrap">{s.grade ? `${s.grade.workScore} / ${s.grade.workMax}` : '–'}</td>
+                  <td className="phone-hide nowrap">{s.grade ? (s.grade.aiScore === null ? 'No AI' : Math.round(s.grade.aiScore)) : '–'}</td>
                   <td className="main">
                     {s.grade && (
                       <Badge tone={s.grade.needsReview ? 'warn' : tone(s.grade.finalPercent)}>{s.grade.needsReview ? 'To grade' : pct(s.grade.finalPercent)}</Badge>

@@ -987,6 +987,9 @@ describe('marks, report cards and rubrics', () => {
     const sug = (await call('GET', `/submissions/${work.submission.id}/rubric-suggestions?question=q9`, t)) as Record<string, { level: number; why: string }>;
     expect(Object.keys(sug).sort()).toEqual(['c', 'k']);
     expect(sug.k!.level).toBeGreaterThanOrEqual(3);
+    await expect(call('PUT', `/submissions/${work.submission.id}/grade`, t, { earned: { q9: '' }, teacherComment: 'Good start.' })).rejects.toThrow(/Question 1 still needs points/);
+    // A half-filled rubric is refused, so it can't quietly become a zero.
+    await expect(call('PUT', `/submissions/${work.submission.id}/grade`, t, { earned: { q9: '' }, rubric: { q9: { k: 4 } } })).rejects.toThrow(/every row/);
     await call('PUT', `/submissions/${work.submission.id}/grade`, t, { rubric: { q9: { k: 4, c: 2 } } });
     const g = ((await call('GET', `/assignments/${aid}/students/${await sid(s1)}/work`, t)) as { grade: { workDetail: { earned: number; rubric: Record<string, number>; note: string }[] } }).grade;
     expect(g.workDetail[0]!.earned).toBe(6);

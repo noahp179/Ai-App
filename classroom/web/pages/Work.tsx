@@ -46,10 +46,11 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
   const [saved, setSaved] = useState('');
   const [shown, setShown] = useState<WorkView | null>(null);
   const a = useAction();
+  const save = useAction();
   const accs = useClassAccommodations(data?.classId ?? null);
   useEffect(() => {
     if (!data) return;
-    setEarned(Object.fromEntries((data.grade?.workDetail ?? []).map((r) => [r.questionId, String(r.earned)])));
+    setEarned(Object.fromEntries((data.grade?.workDetail ?? []).map((r) => [r.questionId, r.needsReview ? '' : String(r.earned)])));
     setRubric(Object.fromEntries((data.grade?.workDetail ?? []).filter((r) => r.rubric).map((r) => [r.questionId, r.rubric!])));
     setAi(data.grade?.aiScore === null || data.grade?.aiScore === undefined ? '' : String(Math.round(data.grade.aiScore)));
     setComment(data.grade?.teacherComment ?? '');
@@ -77,7 +78,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
     reload();
   };
   const saveGrade = () =>
-    a.run(async () => {
+    save.run(async () => {
       await api('PUT', `/submissions/${sub!.id}/grade`, { earned, rubric, aiScore: ai === '' ? null : Number(ai), teacherComment: comment });
       mine.done();
       done('Grade saved.');
@@ -280,16 +281,17 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
                 <CommentBank value={comment} onChange={setComment} />
               </div>
             </div>
+            <Err msg={save.error} />
             <div className="row wrap">
-              <button className={data.next ? '' : 'primary'} disabled={a.busy} onClick={saveGrade}>
+              <button className={data.next ? '' : 'primary'} disabled={save.busy} onClick={saveGrade}>
                 Save grade
               </button>
               {data.next && (
                 <button
                   className="primary"
-                  disabled={a.busy}
+                  disabled={save.busy}
                   onClick={() =>
-                    a.run(async () => {
+                    save.run(async () => {
                       await api('PUT', `/submissions/${sub!.id}/grade`, { earned, rubric, aiScore: ai === '' ? null : Number(ai), teacherComment: comment });
                       mine.done();
                       setSaved('');

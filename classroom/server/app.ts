@@ -1304,6 +1304,9 @@ export function createClassroomServer(opts: ClassroomOptions) {
           const clean = Object.fromEntries(rb.criteria.map((cr) => [cr.id, Math.max(0, Math.min(4, Math.round(Number(picks[cr.id]) || 0)))]));
           if (Object.values(clean).every((x) => x > 0))
             return { ...r, rubric: clean, earned: rubricPoints(rb, clean, r.max), needsReview: false, note: `Rubric: ${rb.criteria.map((cr) => `${cr.name} level ${clean[cr.id]}`).join(', ')}.` };
+          const typed = earned[r.questionId];
+          if (Object.values(clean).some((x) => x > 0) && (typed === undefined || typed === null || typed === ''))
+            throw new HttpError(400, `Question ${questions.indexOf(q) + 1}: pick a level for every row of the rubric, or type the points instead.`);
         }
       }
       const v = earned[r.questionId];
@@ -1312,6 +1315,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
       if (!Number.isFinite(n) || n < 0 || n > r.max) throw new HttpError(400, `Points must be between 0 and ${r.max}.`);
       return { ...r, earned: n, needsReview: false, note: r.needsReview ? 'Graded by your teacher.' : r.note };
     });
+    const left = work.find((r) => r.needsReview);
+    if (left) throw new HttpError(400, `Question ${questions.findIndex((q) => q.id === left.questionId) + 1} still needs points.`);
     const aiScore = c.body.aiScore === undefined ? g.aiScore : c.body.aiScore === null ? null : num(c.body, 'aiScore', null, 0, 100);
     const combined = combine(work, { score: aiScore, criteria: g.aiDetail }, a.ai_weight);
     db.run("UPDATE grades SET work_score = ?, work_detail = ?, ai_score = ?, final_percent = ?, needs_review = 0, status = 'reviewed', teacher_comment = ?, updated_at = ? WHERE submission_id = ?", [

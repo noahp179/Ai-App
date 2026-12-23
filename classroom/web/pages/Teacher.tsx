@@ -174,7 +174,7 @@ function AssignmentsTab({ classId }: { classId: string }) {
           <tr>
             <th>Title</th>
             <th className="phone-hide">Type</th>
-            <th className="phone-hide">AI</th>
+            <th className="phone-hide tablet-hide">AI</th>
             <th className="phone-hide">Due</th>
             <th>Status</th>
             <th className="phone-hide">Submitted</th>
@@ -189,7 +189,7 @@ function AssignmentsTab({ classId }: { classId: string }) {
                 <span className="phone-only muted">{[x.dueAt && `Due ${fmtDate(x.dueAt)}`, x.status === 'published' && `${x.submitted} of ${x.assigned} submitted`, x.targetGroup && (x.targetGroup === '__individual__' ? 'auto-assigned' : `group ${x.targetGroup}`)].filter(Boolean).join(' · ')}</span>
               </td>
               <td className="cap phone-hide">{x.kind}</td>
-              <td className="nowrap phone-hide">{AI_MODE_LABELS[x.aiMode]}</td>
+              <td className="nowrap phone-hide tablet-hide">{AI_MODE_LABELS[x.aiMode]}</td>
               <td className="nowrap phone-hide">{fmtDate(x.dueAt) || '–'}</td>
               <td className="main">
                 {x.status === 'published' ? <Badge tone="good">Posted</Badge> : x.status === 'template' ? <Badge tone="info">Template</Badge> : x.publishAt ? <Badge tone="info">Posts {fmtDate(x.publishAt)}</Badge> : <Badge>Draft</Badge>}

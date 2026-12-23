@@ -154,6 +154,8 @@ export function MarksTab({ classId }: { classId: string }) {
           <thead>
             <tr>
               <th>Student</th>
+              <th>Term mark</th>
+              <th>Override</th>
               {cats.map((c) => (
                 <th key={c.id} title={c.name} data-label={c.name}>
                   {c.name.split(' ')[0]}
@@ -161,9 +163,6 @@ export function MarksTab({ classId }: { classId: string }) {
               ))}
               {data.students.some((s) => s.byCategory.some((b) => b.id === 'other')) && <th>Other</th>}
               <th>AI-use skill</th>
-              <th>Calculated</th>
-              <th>Override</th>
-              <th>Term mark</th>
               <th />
             </tr>
           </thead>
@@ -178,13 +177,11 @@ export function MarksTab({ classId }: { classId: string }) {
                       {s.graded} graded{s.missing ? ` · ${s.missing} overdue` : ''}
                     </div>
                   </td>
-                  {cats.map((c) => {
-                    const b = s.byCategory.find((x) => x.id === c.id);
-                    return <td key={c.id}>{b?.percent === null || b === undefined ? <span className="muted">–</span> : pct(b.percent)}</td>;
-                  })}
-                  {hasOther && <td>{pct(s.byCategory.find((x) => x.id === 'other')?.percent ?? null)}</td>}
-                  <td>{s.aiAverage === null ? '–' : s.aiAverage}</td>
-                  <td className="muted">{pct(s.calculated)}</td>
+                  <td className="main">
+                    <Badge tone={tone(s.percent)}>{s.display}</Badge>
+                    {s.override !== null && <span className="muted small wide-only"> was {pct(s.calculated)}</span>}
+                    <RowMore of={s.name} />
+                  </td>
                   <td>
                     <input aria-label={`Report card mark for ${s.name}`}
                       className="small-input"
@@ -197,11 +194,12 @@ export function MarksTab({ classId }: { classId: string }) {
                       onBlur={() => (over[s.id] ?? '') !== (s.override === null ? '' : String(s.override)) && void saveOverride(s.id)}
                     />
                   </td>
-                  <td className="main">
-                    <Badge tone={tone(s.percent)}>{s.display}</Badge>
-                    {s.override !== null && <span className="muted small wide-only"> overridden</span>}
-                    <RowMore of={s.name} />
-                  </td>
+                  {cats.map((c) => {
+                    const b = s.byCategory.find((x) => x.id === c.id);
+                    return <td key={c.id}>{b?.percent === null || b === undefined ? <span className="muted">–</span> : pct(b.percent)}</td>;
+                  })}
+                  {hasOther && <td>{pct(s.byCategory.find((x) => x.id === 'other')?.percent ?? null)}</td>}
+                  <td>{s.aiAverage === null ? '–' : s.aiAverage}</td>
                   <td>
                     <a className="small" href={`#/report-card/${t.id}/${s.id}`}>
                       Report card
@@ -241,7 +239,7 @@ function Card({ card }: { card: ReportCard }) {
         <p className="muted">No marks have been released for this term yet.</p>
       ) : (
         <div className="table-wrap">
-          <Table className="compact">
+          <Table className="compact report-table">
             <thead>
               <tr>
                 <th>Class</th>

@@ -145,9 +145,15 @@ export function Badge({ tone = 'plain', children }: { tone?: 'plain' | 'good' | 
   return <span className={`badge ${tone}`}>{children}</span>;
 }
 
+/** What went wrong. On a long page it scrolls into view, so a refused save is never silent. */
 export function Err({ msg }: { msg: string | null | undefined }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const r = msg ? ref.current?.getBoundingClientRect() : null;
+    if (r && (r.top < 0 || r.bottom > window.innerHeight - 80)) ref.current!.scrollIntoView({ block: 'center' });
+  }, [msg]);
   return msg ? (
-    <p className="error" role="alert">
+    <p ref={ref} className="error" role="alert">
       {msg}
     </p>
   ) : null;
