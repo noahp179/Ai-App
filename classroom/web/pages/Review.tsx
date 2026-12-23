@@ -1,5 +1,5 @@
 import { PeerReviewTeacherCard } from './Growth';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { type Assignment, type GradeView } from '../../shared';
 import { api, fmtDate, go, useEvents, useLoad } from '../api';
 import { Badge, Empty, Err, Loading, pct, tone, useAction } from '../ui';
@@ -23,6 +23,7 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
   const subs = useLoad<SubRow[]>(`/assignments/${assignmentId}/submissions`);
   useEvents((ev) => ev === 'submitted' && subs.reload());
   const act = useAction();
+  const [checks, setChecks] = useState(0);
   const focus = useFocusCounts(assignmentId, !!a.data?.lockdown);
   if (!a.data) return <Loading page error={a.error} />;
   const x = a.data;
@@ -105,8 +106,11 @@ export function AssignmentResultsPage({ assignmentId }: { assignmentId: string }
           </table>
           <GradingAssistant assignmentId={x.id} waiting={waiting.length} onDone={() => subs.reload()} />
           <details className="fold section-fold">
-            <summary>Class insights and shared mistakes</summary>
-            <InsightsCard assignmentId={x.id} classId={x.classId} />
+            <summary>
+              Class insights and shared mistakes
+              {checks > 0 && <Badge tone="warn">{checks} to check for copying</Badge>}
+            </summary>
+            <InsightsCard assignmentId={x.id} classId={x.classId} onChecks={setChecks} />
             <MisconceptionsCard classId={x.classId} assignmentId={x.id} />
           </details>
           {(x.oralCheck || x.questions.some((q) => q.type === 'long')) && (

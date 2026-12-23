@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { AssignmentInsights, ClassSkillRow, CurriculumView, ExpectationView, IntegrityView, LearningMap, ProgressView, SkillView } from '../../shared';
 import { api, fmtDate, go, useLoad } from '../api';
 import { ExitTicketButton, MisconceptionsCard } from './Tutoring';
@@ -371,9 +371,11 @@ export function SkillTags({ exps, value, onChange }: { exps: ExpectationView[]; 
 }
 
 /** Class insights for one assignment: what went wrong, who to check in with, what to reteach. */
-export function InsightsCard({ assignmentId, classId }: { assignmentId: string; classId: string }) {
+export function InsightsCard({ assignmentId, classId, onChecks }: { assignmentId: string; classId: string; onChecks?: (n: number) => void }) {
   const { data, error } = useLoad<AssignmentInsights>(`/assignments/${assignmentId}/insights`);
   const integrity = useLoad<IntegrityView[]>(`/assignments/${assignmentId}/integrity`);
+  const checks = integrity.data?.length ?? 0;
+  useEffect(() => onChecks?.(checks), [checks, onChecks]);
   if (!data) return <Loading error={error} />;
   return (
     <section className="card insights">

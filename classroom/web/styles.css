@@ -1575,3 +1575,4 @@ body:has(.badge-toast) .toast:not(.badge-toast) { display: none; }
 @media (max-width: 760px) { .mood-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--space-1); } .mood-btn { min-width: 0; padding: var(--space-2) 0; font-size: var(--text-xs); white-space: normal; } }
 .settings { max-width: 720px; }
 .settings .narrow { max-width: none; }
+.section-fold > summary .badge { margin-left: var(--space-2); }
