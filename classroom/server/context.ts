@@ -47,6 +47,7 @@ export interface AppCtx {
   /** Throws unless this user is in the class, as a student or as staff. */
   memberClass: (u: UserRow, classId: string) => ClassRow;
   staffClassIds: (u: UserRow) => string[];
+  markingClassIds: (u: UserRow) => string[];
   isEnrolled: (classId: string, studentId: string) => boolean;
 
   studentsIn: (classId: string) => RosterStudent[];

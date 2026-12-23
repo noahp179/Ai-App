@@ -5,7 +5,7 @@ import { NewsLine, useNews } from './Community';
 import { TodayCard } from './Daily';
 
 interface Dash {
-  classes: { id: string; name: string; subject: string; joinCode: string; studentCount: number; average: number | null; aiAverage: number | null; missing: number; toReview: number; late: number }[];
+  classes: { id: string; name: string; subject: string; joinCode: string; studentCount: number; covering: boolean; average: number | null; aiAverage: number | null; missing: number; toReview: number; late: number }[];
   toReview: { assignmentId: string; title: string; classId: string; className: string; studentId: string; studentName: string; submittedAt: string }[];
   flagged: { sessionId: string; studentId: string; studentName: string; assignmentTitle: string | null; classId: string; className: string; kinds: string[]; count: number; lastAt: string }[];
   atRisk: { studentId: string; name: string; classId: string; className: string; average: number | null; missing: number }[];
@@ -56,6 +56,7 @@ function NewAssignment({ classes }: { classes: Dash['classes'] }) {
       document.removeEventListener('keydown', close);
     };
   }, []);
+  if (!classes.length) return null;
   if (classes.length === 1)
     return (
       <a className="button" href={`#/new-assignment/${classes[0]!.id}`}>
@@ -93,7 +94,7 @@ export function TeacherDashboard({ title, myName }: { title: ReactNode; myName: 
     <>
       <div className="page-head">
         <h1>{title}</h1>
-        <NewAssignment classes={data.classes} />
+        <NewAssignment classes={data.classes.filter((k) => !k.covering)} />
       </div>
       {news
         .filter((a) => a.pinned)

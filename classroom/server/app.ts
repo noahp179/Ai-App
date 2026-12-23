@@ -130,9 +130,12 @@ const SUB_OK = [
   /^PUT (passes|feedback)\/[^/]+$/,
   /^POST ai\/sessions\/[^/]+\/(pause|nudge)$/,
 ];
-/** The only API paths a parent account can use. */
+/** Marks, handed-in work and writing records. A substitute covers a day, so they never see these. */
+const SUB_HIDDEN =
+  /^GET (assignments\/[^/]+\/(submissions|insights|integrity|misconceptions|suggestions|oral-checks|peer-reviews|students\/.+)|submissions\/.+|classes\/[^/]+\/(gradebook|marks|skills|misconceptions|rules|export\/.+|students\/[^/]+(\/(map|progress))?))$/;
 /** Uploads of whole files. Everything else is small. */
 const FILE_ROUTES = /^\/api\/(classes\/[^/]+\/sources|lessons\/[^/]+\/files|project-groups\/[^/]+\/files|school\/library-files)$/;
+/** The only API paths a parent account can use. */
 const PARENT_OK =
   /^\/api\/(auth\/providers|me|me\/timezone|me\/password|me\/reminders|logout|notifications(\/.*)?|parent\/.*|report-cards\/[^/]+\/[^/]+|messages(\/.*)?|students\/[^/]+\/portfolio|interviews\/slots\/[^/]+\/(book|cancel)|forms\/[^/]+\/(respond|pay)|payments\/[^/]+(\/demo-confirm)?|announcements(\/[^/]+\/read)?|calendar(\/feed)?|emergency|surveys(\/[^/]+\/answer)?|demo\/guide|school\/ai-policy|onboarding(\/(welcome|mark|visit|dismiss|restart|quiz))?)$/;
 
@@ -264,6 +267,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       const r = reqCtx.getStore();
       if (r && r.method !== 'GET' && !SUB_OK.some((ok) => ok.test(`${r.method} ${r.path}`)))
         throw new HttpError(403, `Substitutes can’t change this. Ask ${nameOf(k.teacher_id) || 'the class teacher'}.`);
+      if (r && SUB_HIDDEN.test(`${r.method} ${r.path}`)) throw new HttpError(403, `Substitutes can’t see marks or handed-in work. Ask ${nameOf(k.teacher_id) || 'the class teacher'}.`);
     }
     if (role) return k;
     throw new HttpError(403, 'This is not your class.');
@@ -281,6 +285,8 @@ export function createClassroomServer(opts: ClassroomOptions) {
     const extra = db.all<{ class_id: string }>('SELECT class_id FROM class_teachers WHERE user_id = ?', [u.id]).map((r) => r.class_id).filter((id) => coRole(id, u.id));
     return [...new Set([...own, ...extra])];
   };
+  /** The classes whose marks a teacher may see: their own and co-taught, not ones they cover for a day. */
+  const markingClassIds = (u: UserRow): string[] => staffClassIds(u).filter((id) => coRole(id, u.id) !== 'sub');
   const memberClass = (u: UserRow, classId: string): ClassRow => {
     const k = classFor(classId);
     if (u.role === 'student') {
@@ -1429,10 +1435,12 @@ export function createClassroomServer(opts: ClassroomOptions) {
     };
     const weekAgo = new Date(Date.parse(now(opts)) - 7 * 864e5).toISOString();
     for (const k of classes) {
+      // A substitute teaches the day. Marks and work to grade stay with the class's own teachers.
+      const covering = coRole(k.id, u.id) === 'sub';
       const m = classMatrix(k.id);
-      const all = m.students.flatMap((s) => Object.values(m.cells[s.id] ?? {}));
-      out.classes.push({ id: k.id, name: k.name, subject: k.subject, joinCode: k.join_code, studentCount: m.students.length, ...statsOf(all) });
-      for (const s of m.students) {
+      const all = covering ? [] : m.students.flatMap((s) => Object.values(m.cells[s.id] ?? {}));
+      out.classes.push({ id: k.id, name: k.name, subject: k.subject, joinCode: k.join_code, studentCount: m.students.length, covering, ...statsOf(all) });
+      for (const s of covering ? [] : m.students) {
         const st = statsOf(Object.values(m.cells[s.id] ?? {}));
         if ((st.average !== null && st.average < 60) || st.missing >= 2) out.atRisk.push({ studentId: s.id, name: s.name, classId: k.id, className: k.name, ...st });
         for (const a of m.assignments) {
@@ -1451,6 +1459,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
       )) {
         if (!r.flags) continue;
         const kinds = (r.flags as string).split('|').flatMap((f) => (JSON.parse(f) as Flag[]).map((x) => x.kind));
+        if (covering && !kinds.includes('safety')) continue;
         out.flagged.push({ ...r, flags: undefined, classId: k.id, className: k.name, kinds: [...new Set(kinds)], count: kinds.length });
       }
     }
@@ -6897,6 +6906,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     teacherClass,
     memberClass,
     staffClassIds,
+    markingClassIds,
     isEnrolled,
     studentsIn,
     publishedIn,

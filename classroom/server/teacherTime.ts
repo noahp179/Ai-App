@@ -562,7 +562,7 @@ export function registerTeacherTime(ctx: AppCtx) {
   route('POST', '/assistant', async (c) => {
     const u = ctx.requireStaff(c);
     const message = str(c.body, 'message', { max: 2000 });
-    const classes = ctx.staffClassIds(u).map((id) => ctx.classFor(id)).sort((a, b) => a.name.localeCompare(b.name));
+    const classes = ctx.markingClassIds(u).map((id) => ctx.classFor(id)).sort((a, b) => a.name.localeCompare(b.name));
     const asked = saveTurn(u.id, 'teacher', message);
     let out: Answer;
     if (!classes.length) out = { text: 'You don\'t have any classes yet. Make one from Home and I can start helping.' };
