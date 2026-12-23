@@ -1658,7 +1658,7 @@ a.line:focus-visible { outline-offset: -2px; }
   .line, .home-homework .line { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); padding: var(--space-4); }
   .home-homework .line { padding: var(--space-3) 0; }
   .line > :first-child, .line > strong + span { flex: 1 1 100%; }
-  .class-lines > .line > a:first-child { display: flex; flex-wrap: wrap; align-items: center; min-height: 44px; margin: calc(-1 * var(--space-2)) 0; }
+  .class-lines > .line > a:first-child { padding: var(--space-3) 0; margin: calc(-1 * var(--space-3)) 0; }
   .class-lines .button { flex: 1 1 100%; margin-top: var(--space-2); }
   .project-bar .meter { flex: 1 1 100%; }
   .task-edit { margin: var(--space-3) 0; }
