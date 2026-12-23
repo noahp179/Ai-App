@@ -563,7 +563,7 @@ export function InvitePanel({ invite }: { invite: NonNullable<OnboardingView['in
         ))}
       </div>
       <div className="ob-link">
-        <input readOnly value={link} onFocus={(e) => e.target.select()} />
+        <input aria-label="Link to share" readOnly value={link} onFocus={(e) => e.target.select()} />
         <button onClick={() => copy('link', link)}>{copied === 'link' ? 'Copied ✓' : 'Copy link'}</button>
         <button onClick={() => copy('code', invite.code)}>{copied === 'code' ? 'Copied ✓' : 'Copy code'}</button>
       </div>
@@ -961,7 +961,7 @@ function ParentLinkStep() {
         <p className="ob-ok">✓ Connected.</p>
       ) : (
         <div className="row">
-          <input placeholder="Parent code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
+          <input aria-label="Parent code" placeholder="Parent code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
           <button className="primary" disabled={!code.trim() || act.busy} onClick={() => act.run(async () => (await api('POST', '/parent/link', { code }), setOk(true), onboardingChanged()))}>
             Connect
           </button>

@@ -39,7 +39,7 @@ export function RosterImport({ classId, onDone }: { classId: string; onDone: () 
           <p className="muted small">
             Paste the list from your school's student system, or upload the CSV file. Each line needs a name and an email; a group or period is optional. Students sign in with their school Google or Microsoft account, or with the temporary password shown after import.
           </p>
-          <textarea rows={6} placeholder={SAMPLE} value={csv} onChange={(e) => { setCsv(e.target.value); setRows(null); }} />
+          <textarea aria-label="Class list" rows={6} placeholder={SAMPLE} value={csv} onChange={(e) => { setCsv(e.target.value); setRows(null); }} />
           <div className="row">
             <button className="primary" disabled={!csv.trim() || a.busy} onClick={() => preview()}>
               Check the list

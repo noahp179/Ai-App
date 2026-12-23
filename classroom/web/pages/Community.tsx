@@ -699,7 +699,7 @@ function ParentFormCard({ f, onDone }: { f: ParentForm; onDone: () => void }) {
           </div>
           {answer && (
             <div className="row top-gap">
-              <input placeholder="Type your full name to sign" value={name} onChange={(e) => setName(e.target.value)} />
+              <input aria-label="Type your full name to sign" placeholder="Type your full name to sign" value={name} onChange={(e) => setName(e.target.value)} />
               <button className="primary" disabled={act.busy || name.trim().length < 3} onClick={() => act.run(async () => (await api('POST', `/forms/${f.formId}/respond`, { studentId: f.studentId, answer, signedName: name }), onDone()))}>
                 Sign
               </button>
@@ -778,7 +778,7 @@ export function PaymentSettings() {
           <option value="demo">Demo payments (no money moves)</option>
           <option value="stripe">Stripe</option>
         </select>
-        {cur === 'stripe' && <input type="password" placeholder={d.data.hasKey ? 'Secret key saved. Paste a new one to replace it.' : 'Stripe secret key (sk_live_… or sk_test_…)'} value={key} onChange={(e) => setKey(e.target.value)} style={{ minWidth: 340 }} />}
+        {cur === 'stripe' && <input aria-label="Stripe secret key" type="password" placeholder={d.data.hasKey ? 'Secret key saved. Paste a new one to replace it.' : 'Stripe secret key (sk_live_… or sk_test_…)'} value={key} onChange={(e) => setKey(e.target.value)} style={{ minWidth: 340 }} />}
         <button className="primary" disabled={act.busy} onClick={() => act.run(async () => (await api('PUT', '/school/payments', { provider: cur, key }), setKey(''), setProvider(null), d.reload()))}>
           Save payments
         </button>
@@ -941,7 +941,7 @@ export function GuidesPage({ guideId }: { guideId?: string }) {
     <div className="page">
       <h1>How-to guides</h1>
       <p className="muted">Short how-tos. Each one takes a few minutes.</p>
-      <input className="search" placeholder="Search guides" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input aria-label="Search guides" className="search" placeholder="Search guides" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="grid cards top-gap">
         {shown.map((x) => (
           <a key={x.id} className="card guide-card" href={`#/guides/${x.id}`}>
@@ -1197,7 +1197,7 @@ export function SyncTab() {
                 </td>
                 <td>
                   <div className="row">
-                    <input className="mono" style={{ width: 160 }} value={codes[k.id] ?? k.sisCode} onChange={(e) => setCodes({ ...codes, [k.id]: e.target.value.toUpperCase() })} placeholder="Code" />
+                    <input aria-label={`Course code for ${k.name}`} className="mono" style={{ width: 160 }} value={codes[k.id] ?? k.sisCode} onChange={(e) => setCodes({ ...codes, [k.id]: e.target.value.toUpperCase() })} placeholder="Code" />
                     {(codes[k.id] ?? k.sisCode) !== k.sisCode && (
                       <button onClick={() => act.run(async () => (await api('PUT', `/classes/${k.id}/sis-code`, { code: codes[k.id] }), d.reload()))}>Save</button>
                     )}

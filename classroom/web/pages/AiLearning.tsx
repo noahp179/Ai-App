@@ -522,7 +522,7 @@ function ShowMeCard({ classId }: { classId: string }) {
       </div>
       {data.anyTopic && (
         <form className="row mt" onSubmit={(e) => (e.preventDefault(), void start(own))}>
-          <input placeholder="Or name another skill" value={own} onChange={(e) => setOwn(e.target.value)} />
+          <input aria-label="Or name another skill" placeholder="Or name another skill" value={own} onChange={(e) => setOwn(e.target.value)} />
           <button disabled={a.busy || !own.trim()}>Show me</button>
         </form>
       )}

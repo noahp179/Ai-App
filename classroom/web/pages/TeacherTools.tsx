@@ -131,7 +131,7 @@ export function LibraryPage({ meId, isAdmin }: { meId: string; isAdmin: boolean 
       <h1>School library</h1>
       <p className="muted">Assignments and tests your colleagues have shared. Copy one into your class as a draft, then change anything before posting.</p>
       <div className="row wrap toolbar">
-        <input className="search wide" placeholder="Search titles, subjects or questions" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input aria-label="Search titles, subjects or questions" className="search wide" placeholder="Search titles, subjects or questions" value={q} onChange={(e) => setQ(e.target.value)} />
         <span className="muted small">{lib.data ? `${lib.data.length} shared` : ''}</span>
       </div>
       <Err msg={lib.error ?? a.error} />

@@ -30,7 +30,7 @@ export function Stream({ classId, canPost }: { classId: string; canPost: boolean
     <div className="stream">
       {canPost && (
         <div className="card">
-          <textarea rows={3} placeholder="Share an announcement, a reading or a reminder. Markdown works." value={body} onChange={(e) => setBody(e.target.value)} />
+          <textarea aria-label="Post to the class" rows={3} placeholder="Share an announcement, a reading or a reminder. Markdown works." value={body} onChange={(e) => setBody(e.target.value)} />
           <div className="row between">
             <label className="check">
               <input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} /> Pin to top
@@ -87,7 +87,7 @@ function PostCard({ p, canModerate, reload }: { p: Post; canModerate: boolean; r
         </div>
       )}
       <div className="row">
-        <input placeholder="Add a comment" value={reply} onChange={(e) => setReply(e.target.value)} />
+        <input aria-label="Add a comment" placeholder="Add a comment" value={reply} onChange={(e) => setReply(e.target.value)} />
         <button
           disabled={!reply.trim() || a.busy}
           onClick={() =>

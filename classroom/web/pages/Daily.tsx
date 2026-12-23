@@ -335,16 +335,16 @@ function PeriodsEditor({ classId, onSaved }: { classId: string; onSaved: () => v
       <p className="muted small">When this class meets. These fill in the timetable, the Today view and the lesson planner.</p>
       {rows.map((r, i) => (
         <div key={i} className="row period-row">
-          <select value={r.weekday} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, weekday: Number(e.target.value) } : x)))}>
+          <select aria-label="Day" value={r.weekday} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, weekday: Number(e.target.value) } : x)))}>
             {[1, 2, 3, 4, 5, 6, 7].map((d) => (
               <option key={d} value={d}>
                 {DAY[d]}
               </option>
             ))}
           </select>
-          <input type="time" value={r.starts} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, starts: e.target.value } : x)))} />
-          <input type="time" value={r.ends} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, ends: e.target.value } : x)))} />
-          <input placeholder="Room" value={r.room} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, room: e.target.value } : x)))} />
+          <input aria-label="Starts" type="time" value={r.starts} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, starts: e.target.value } : x)))} />
+          <input aria-label="Ends" type="time" value={r.ends} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, ends: e.target.value } : x)))} />
+          <input aria-label="Room" placeholder="Room" value={r.room} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, room: e.target.value } : x)))} />
           <button className="link danger" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
             Remove
           </button>
@@ -393,7 +393,7 @@ export function TeachersCard({ classId, canManage }: { classId: string; canManag
             <option value="co">Co-teacher</option>
             <option value="sub">Substitute for one day</option>
           </select>
-          {f.role === 'sub' && <input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />}
+          {f.role === 'sub' && <input aria-label="Day they are covering" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />}
           <button className="primary" disabled={!f.email.trim() || a.busy} onClick={() => a.run(async () => (await api('POST', `/classes/${classId}/teachers`, f), setF({ ...f, email: '' }), reload()))}>
             Add
           </button>

@@ -203,9 +203,9 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
                     ))}
                   </select>
                 ) : q.type === 'long' ? (
-                  <textarea rows={4} value={answers[q.id] ?? ''} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })} />
+                  <textarea aria-label="Answer" rows={4} value={answers[q.id] ?? ''} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })} />
                 ) : (
-                  <input value={answers[q.id] ?? ''} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })} />
+                  <input aria-label="Answer" value={answers[q.id] ?? ''} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })} />
                 )
               ) : (
                 <div className="answer">{sub?.answers[q.id] || <span className="muted">No answer</span>}</div>
@@ -239,7 +239,7 @@ export function WorkPage({ assignmentId, studentId }: { assignmentId: string; st
         {(editing || sub?.reflection) && (
           <div className="card">
             <strong>Student reflection</strong>
-            {editing ? <textarea rows={2} value={reflection} onChange={(e) => setReflection(e.target.value)} /> : <p>{sub?.reflection}</p>}
+            {editing ? <textarea aria-label="Student reflection" rows={2} value={reflection} onChange={(e) => setReflection(e.target.value)} /> : <p>{sub?.reflection}</p>}
           </div>
         )}
 

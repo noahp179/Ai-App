@@ -91,13 +91,13 @@ export function MarksTab({ classId }: { classId: string }) {
                 {editCats.map((c, i) => (
                   <tr key={i}>
                     <td>
-                      <input className="small-input" value={c.id} onChange={(e) => setEditCats(editCats.map((x, j) => (j === i ? { ...x, id: e.target.value.toUpperCase() } : x)))} />
+                      <input aria-label="Category code" className="small-input" value={c.id} onChange={(e) => setEditCats(editCats.map((x, j) => (j === i ? { ...x, id: e.target.value.toUpperCase() } : x)))} />
                     </td>
                     <td>
-                      <input value={c.name} onChange={(e) => setEditCats(editCats.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+                      <input aria-label="Category name" value={c.name} onChange={(e) => setEditCats(editCats.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
                     </td>
                     <td>
-                      <input className="small-input" type="number" min={0} max={100} value={c.weight} onChange={(e) => setEditCats(editCats.map((x, j) => (j === i ? { ...x, weight: Number(e.target.value) } : x)))} />
+                      <input aria-label="Weight in percent" className="small-input" type="number" min={0} max={100} value={c.weight} onChange={(e) => setEditCats(editCats.map((x, j) => (j === i ? { ...x, weight: Number(e.target.value) } : x)))} />
                     </td>
                     <td>
                       <button className="link danger" onClick={() => setEditCats(editCats.filter((_, j) => j !== i))}>
@@ -185,7 +185,7 @@ export function MarksTab({ classId }: { classId: string }) {
                   <td>{s.aiAverage === null ? '–' : s.aiAverage}</td>
                   <td className="muted">{pct(s.calculated)}</td>
                   <td>
-                    <input
+                    <input aria-label={`Report card mark for ${s.name}`}
                       className="small-input"
                       type="number"
                       min={0}
@@ -399,11 +399,11 @@ export function RubricsPage() {
                 {edit.criteria.map((c, i) => (
                   <tr key={i}>
                     <td>
-                      <input value={c.name} placeholder="e.g. Analysis" onChange={(e) => setEdit({ ...edit, criteria: edit.criteria.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
+                      <input aria-label="Criterion name" value={c.name} placeholder="e.g. Analysis" onChange={(e) => setEdit({ ...edit, criteria: edit.criteria.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
                     </td>
                     {[0, 1, 2, 3].map((l) => (
                       <td key={l}>
-                        <textarea
+                        <textarea aria-label={`Level ${l + 1} description`}
                           rows={3}
                           value={c.levels[l] ?? ''}
                           placeholder={['Limited', 'Some', 'Considerable', 'Thorough'][l]}
@@ -607,7 +607,7 @@ export function MarksSettings() {
       <h4>Terms</h4>
       {terms.map((t, i) => (
         <div key={i} className="row term-row">
-          <input value={t.name} placeholder="Semester 1" onChange={(e) => setTerms(terms.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+          <input aria-label="Term name" value={t.name} placeholder="Semester 1" onChange={(e) => setTerms(terms.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
           <input type="date" aria-label={`First day of ${t.name || "term"}`} value={t.startsOn} onChange={(e) => setTerms(terms.map((x, j) => (j === i ? { ...x, startsOn: e.target.value } : x)))} />
           <input type="date" aria-label={`Last day of ${t.name || "term"}`} value={t.endsOn} onChange={(e) => setTerms(terms.map((x, j) => (j === i ? { ...x, endsOn: e.target.value } : x)))} />
           <button className="link danger" onClick={() => setTerms(terms.filter((_, j) => j !== i))}>

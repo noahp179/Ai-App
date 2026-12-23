@@ -283,7 +283,7 @@ export function GroupPage({ groupId, meId, staff }: { groupId: string; meId: str
               void send(false);
             }}
           >
-            <input placeholder={staff ? 'Post to the group as the teacher' : 'Message the group, or type @facilitator to ask the AI'} value={text} onChange={(e) => setText(e.target.value)} />
+            <input aria-label="Message the group" placeholder={staff ? 'Post to the group as the teacher' : 'Message the group, or type @facilitator to ask the AI'} value={text} onChange={(e) => setText(e.target.value)} />
             <button disabled={a.busy || !text.trim()}>Send</button>
             {!staff && (
               <button type="button" className="primary" disabled={a.busy || !text.trim()} onClick={() => void send(true)}>

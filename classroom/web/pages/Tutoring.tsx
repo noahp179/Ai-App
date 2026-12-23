@@ -448,7 +448,7 @@ export function AdaptivePage({ classId, code }: { classId: string; code: string 
                 ))}
               </div>
             ) : (
-              <input value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Your answer" inputMode={q.type === 'numeric' ? 'decimal' : 'text'} />
+              <input aria-label="Your answer" value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Your answer" inputMode={q.type === 'numeric' ? 'decimal' : 'text'} />
             )}
             {run.explain && (
               <Field label="How did you get it?">

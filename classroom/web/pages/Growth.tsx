@@ -344,7 +344,7 @@ export function GoalsCard({ full }: { full?: boolean }) {
           </div>
           {full && (
             <div className="row top-gap">
-              <input placeholder="Your own goal, e.g. Finish the lab report draft" value={custom} onChange={(e) => setCustom(e.target.value)} />
+              <input aria-label="Your own goal" placeholder="Your own goal, e.g. Finish the lab report draft" value={custom} onChange={(e) => setCustom(e.target.value)} />
               <button disabled={!custom.trim() || act.busy} onClick={() => add({ kind: 'custom', text: custom })}>
                 Add
               </button>
@@ -741,7 +741,7 @@ export function FlashcardsTeacherTab({ classId }: { classId: string }) {
       <div className="card">
         <h3 className="no-margin">Make flashcards from your notes</h3>
         <p className="muted small">Leave this empty to use the notes and readings on your assignments, or paste notes here. Students review the cards with spaced repetition.</p>
-        <textarea rows={3} placeholder="Optional: paste class notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
+        <textarea aria-label="Class notes (optional)" rows={3} placeholder="Optional: paste class notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
         <div className="row top-gap">
           <button
             className="primary"
@@ -764,8 +764,8 @@ export function FlashcardsTeacherTab({ classId }: { classId: string }) {
       <div className="card">
         <h3 className="no-margin">Cards ({cards.data?.length ?? 0})</h3>
         <div className="row top-gap">
-          <input placeholder="Front" value={front} onChange={(e) => setFront(e.target.value)} />
-          <input placeholder="Back" value={back} onChange={(e) => setBack(e.target.value)} />
+          <input aria-label="Front of the card" placeholder="Front" value={front} onChange={(e) => setFront(e.target.value)} />
+          <input aria-label="Back of the card" placeholder="Back" value={back} onChange={(e) => setBack(e.target.value)} />
           <button disabled={!front.trim() || !back.trim()} onClick={() => act.run(async () => (await api('POST', `/classes/${classId}/flashcards`, { front, back }), setFront(''), setBack(''), cards.reload()))}>
             Add card
           </button>
@@ -846,7 +846,7 @@ export function MoodCheckInCard() {
       </div>
       {mood !== null && (
         <>
-          <textarea rows={2} placeholder="Anything you want the counsellor to know? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <textarea aria-label="Anything you want the counsellor to know? (optional)" rows={2} placeholder="Anything you want the counsellor to know? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
           <div className="row top-gap">
             <button className="primary" disabled={act.busy} onClick={() => act.run(async () => (setResult(await api('POST', '/me/mood', { mood, note })), m.reload()))}>
               Send check-in

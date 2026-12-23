@@ -416,7 +416,7 @@ function LiveChat({ s, refresh, onChanged }: { s: LiveSession; refresh: number; 
       </div>
       <ChatLog messages={chat.data?.messages ?? []} viewer="teacher" />
       <div className="row">
-        <input placeholder="Send a note to the student" value={nudge} onChange={(e) => setNudge(e.target.value)} />
+        <input aria-label="Send a note to the student" placeholder="Send a note to the student" value={nudge} onChange={(e) => setNudge(e.target.value)} />
         <button
           disabled={!nudge.trim() || a.busy}
           onClick={() =>
@@ -478,7 +478,7 @@ function Gradebook({ classId }: { classId: string }) {
         </div>
       </div>
       <div className="row wrap toolbar">
-        <input className="search" placeholder="Find a student" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input aria-label="Find a student" className="search" placeholder="Find a student" value={q} onChange={(e) => setQ(e.target.value)} />
         {groups.length > 0 && (
           <select className="auto" aria-label="Group" value={group} onChange={(e) => setGroup(e.target.value)}>
             <option value="">All groups</option>
@@ -706,7 +706,7 @@ function BulkBar({ classId, studentIds, assignments, onDone, onClear }: { classI
         <div className="bulk-group grow">
           <span className="muted small">Reminder</span>
           <div className="row tight">
-            <input className="grow" placeholder="Message (optional)" value={msg} onChange={(e) => setMsg(e.target.value)} />
+            <input aria-label="Message (optional)" className="grow" placeholder="Message (optional)" value={msg} onChange={(e) => setMsg(e.target.value)} />
             <button disabled={a.busy} onClick={() => run('remind', { message: msg }, 'Reminder sent')}>
               Send reminder
             </button>

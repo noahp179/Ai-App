@@ -544,7 +544,7 @@ export function OralCheckCard({ assignmentId }: { assignmentId: string }) {
           </div>
           {c.status === 'open' && (
             <form className="oral-answer" onSubmit={send}>
-              <textarea rows={3} value={text} placeholder="Press Speak and explain out loud, or type here." onChange={(e) => (setText(e.target.value), setSpoken(false))} />
+              <textarea aria-label="Your answer" rows={3} value={text} placeholder="Press Speak and explain out loud, or type here." onChange={(e) => (setText(e.target.value), setSpoken(false))} />
               <div className="row between wrap">
                 <MicButton d={dict} label="Speak my answer" />
                 <button className="primary" disabled={busy || !text.trim()}>

@@ -395,7 +395,7 @@ export function QuestionEditor({
           {(q.choices ?? []).map((c, ci) => (
             <div key={ci} className="row">
               <input type="radio" name={`ans-${q.id}`} checked={!!c && q.answer === c} onChange={() => set({ answer: c })} aria-label={`Choice ${ci + 1} is correct`} title="Correct answer" />
-              <input
+              <input aria-label={`Choice ${ci + 1}`}
                 placeholder={`Choice ${ci + 1}`}
                 value={c}
                 onChange={(e) => {

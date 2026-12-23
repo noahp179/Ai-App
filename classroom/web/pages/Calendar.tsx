@@ -226,7 +226,7 @@ function AddEventCard({ classes, onDone }: { classes: ClassSummary[]; onDone: ()
         </label>
       </div>
       <div className="row">
-        <input placeholder="Title, e.g. Unit 3 test" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
+        <input aria-label="Title" placeholder="Title, e.g. Unit 3 test" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
         <button disabled={a.busy || !f.title.trim()} onClick={add}>
           Add
         </button>
@@ -364,7 +364,7 @@ function SyncCard() {
       ) : (
         <>
           <div className="row">
-            <input readOnly value={url} onFocus={(e) => e.target.select()} />
+            <input aria-label="Calendar link" readOnly value={url} onFocus={(e) => e.target.select()} />
             <button onClick={() => void copyText(url).then(setCopied)}>{copied ? 'Copied' : 'Copy'}</button>
           </div>
           <div className="row wrap sync-links">

@@ -38,8 +38,8 @@ export function BanksPage({ bankId }: { bankId?: string }) {
       <div className="card narrow">
         <h3>New question bank</h3>
         <div className="row wrap">
-          <input placeholder="Title, e.g. Linear equations" value={title} onChange={(e) => setTitle(e.target.value)} />
-          <input placeholder="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
+          <input aria-label="Title" placeholder="Title, e.g. Linear equations" value={title} onChange={(e) => setTitle(e.target.value)} />
+          <input aria-label="Subject" placeholder="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
         </div>
         <Field label="Start with the questions from an assignment (optional)">
           <ImportPicker classes={classes.data ?? []} value={from} onChange={setFrom} />
@@ -68,7 +68,7 @@ function ImportPicker({ classes, value, onChange }: { classes: ClassSummary[]; v
   const list = useLoad<Assignment[]>(cls ? `/classes/${cls}/assignments` : null, [cls]);
   return (
     <div className="row">
-      <select value={cls} onChange={(e) => (setCls(e.target.value), onChange(''))}>
+      <select aria-label="Class" value={cls} onChange={(e) => (setCls(e.target.value), onChange(''))}>
         <option value="">Pick a class</option>
         {classes.map((k) => (
           <option key={k.id} value={k.id}>
@@ -77,7 +77,7 @@ function ImportPicker({ classes, value, onChange }: { classes: ClassSummary[]; v
         ))}
       </select>
       {cls && (
-        <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <select aria-label="Assignment" value={value} onChange={(e) => onChange(e.target.value)}>
           <option value="">Pick an assignment</option>
           {(list.data ?? []).map((x) => (
             <option key={x.id} value={x.id}>

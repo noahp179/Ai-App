@@ -171,7 +171,7 @@ export function TutorPanel({ assignmentId, getDraft, closed, review, classId, sc
         <div className="notice">The tutor is closed because you submitted.</div>
       ) : (
         <form className="tutor-form" onSubmit={send}>
-          <input placeholder={scenario ? (scenario.kind === 'debate' ? 'I think…' : 'Say or ask something') : s.kind === 'review' ? 'Ask about any question, e.g. explain number 1' : 'Ask how or why, not just what…'} value={text} onChange={(e) => (setText(e.target.value), setSpokenIn(false))} disabled={busy || s.remaining === 0} />
+          <input aria-label="Message" placeholder={scenario ? (scenario.kind === 'debate' ? 'I think…' : 'Say or ask something') : s.kind === 'review' ? 'Ask about any question, e.g. explain number 1' : 'Ask how or why, not just what…'} value={text} onChange={(e) => (setText(e.target.value), setSpokenIn(false))} disabled={busy || s.remaining === 0} />
           <button type="button" className={dict.on ? 'mic icon on' : 'mic icon'} onClick={dict.toggle} aria-pressed={dict.on} aria-label={dict.on ? 'Stop listening' : 'Speak your question'} title={canListen() ? 'Speak your question' : 'Speaking needs Chrome or Edge'} disabled={busy || s.remaining === 0}>
             <span className="mic-dot" aria-hidden />
           </button>
