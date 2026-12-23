@@ -71,7 +71,7 @@ const CLASS_TABS: TabGroup[] = [
     label: 'Students',
     tabs: [
       { id: 'students', label: 'Class list' },
-      { id: 'groups', label: 'Study groups' },
+      { id: 'groups', label: 'Study groups', part: 'studyGroups' },
       { id: 'flashcards', label: 'Flashcards and challenges' },
     ],
   },

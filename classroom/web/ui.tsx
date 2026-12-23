@@ -3,6 +3,8 @@ import { lazy, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStor
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import type { FeatureId } from '../features';
+import { useOn } from './useOn';
 
 export function Md({ text }: { text: string }) {
   return (
@@ -43,12 +45,15 @@ export function Tabs({ tabs, active, onChange }: { tabs: { id: string; label: Re
 export interface TabGroup {
   id: string;
   label: string;
-  tabs: { id: string; label: string }[];
+  /** `part` ties a tab to a feature the school can turn off. */
+  tabs: { id: string; label: string; part?: FeatureId }[];
 }
 
 /** Tabs in two short rows for pages with many sections: pick an area, then a page inside it. On a phone, one menu holds them all. */
-export function GroupedTabs({ groups, active, onChange }: { groups: TabGroup[]; active: string; onChange: (id: string) => void }) {
+export function GroupedTabs({ groups: all, active, onChange }: { groups: TabGroup[]; active: string; onChange: (id: string) => void }) {
   const phone = usePhone();
+  const on = useOn();
+  const groups = all.map((g) => ({ ...g, tabs: g.tabs.filter((t) => on(t.part)) })).filter((g) => g.tabs.length);
   const group = groups.find((g) => g.tabs.some((t) => t.id === active)) ?? groups[0]!;
   if (phone)
     return (

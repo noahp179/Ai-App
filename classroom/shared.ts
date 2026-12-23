@@ -1237,6 +1237,8 @@ export interface FillPlan {
   left: { id: string; name: string; why: string }[];
   /** Students with no marks yet. They are spread evenly. */
   unmarked: number;
+  /** Students whose other classes leave only one of these classes open to them. */
+  tied: number;
 }
 export interface Bookable {
   id: string;

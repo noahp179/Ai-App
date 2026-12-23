@@ -108,3 +108,43 @@ test('a teacher gets back an assignment, a post and a grade comment they had not
   await page.getByRole('button', { name: /Previous student/ }).click();
   await expect(page.getByLabel('Comment for the student')).toHaveValue('Lovely detail about leaves');
 });
+
+test('an administrator sets up the day and one class’s times, and a teacher plans for a substitute', async () => {
+  await quiet(kit.admin);
+  await quiet(kit.teacher);
+  await kit.call('PUT', '/school/bells', kit.admin, { bells: [{ name: 'Period 1', starts: '09:00', ends: '10:00', isBreak: false }, { name: 'Period 2', starts: '10:05', ends: '11:05', isBreak: false }] });
+  await open('#/');
+  await signIn('t@x.test');
+  await expect(page.getByRole('link', { name: 'Manage school' })).toBeVisible();
+
+  await open('#/school/timetable');
+  await page.locator('summary', { hasText: 'The year' }).click();
+  await page.getByRole('button', { name: 'One full year' }).click();
+  await page.getByRole('button', { name: 'Save the year' }).click();
+  await expect(page.locator('summary', { hasText: 'The year' })).toContainText('Full year');
+  await page.locator('.tt-untimed button').first().click();
+  await page.getByLabel('Monday, Period 1').check();
+  await page.getByRole('button', { name: 'Save times' }).click();
+  await expect(page.locator('button.week-class')).toHaveCount(1);
+  await expect(page.getByRole('heading', { name: 'Timetable' })).toBeVisible();
+
+  // A menu group opens and closes, whichever page is showing.
+  const group = page.locator('button.nav-head').first();
+  const was = await group.getAttribute('aria-expanded');
+  await group.click();
+  await expect(group).toHaveAttribute('aria-expanded', was === 'true' ? 'false' : 'true');
+  await group.click();
+  await expect(group).toHaveAttribute('aria-expanded', was!);
+
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signIn('b@x.test');
+  await expect(page.getByRole('heading', { name: /Mr\. B/ })).toBeVisible();
+  const monday = new Date();
+  monday.setDate(monday.getDate() + ((8 - monday.getDay()) % 7 || 7));
+  await open(`#/sub-plan/${monday.toLocaleDateString('en-CA')}`);
+  await page.getByRole('button', { name: 'Write a plan for this day' }).click();
+  await page.getByLabel(/What should the substitute do/).fill('Watch the film, then answer the questions.');
+  await page.getByRole('button', { name: 'Save plan' }).click();
+  await page.reload();
+  await expect(page.getByText('Watch the film, then answer the questions.')).toBeVisible();
+});

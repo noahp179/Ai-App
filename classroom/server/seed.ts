@@ -2,6 +2,7 @@
 // full classes, a term of assignments, graded and ungraded work, and AI tutor
 // chats from students who use AI well and badly. Uses the built-in demo tutor.
 import { CHARACTERS, SCENARIO_STARTERS } from './tutorModes';
+import { seedSchool } from './seedSchool';
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../../src/core/db/database';
 import type { AiPolicy, Flag, OralTurn, Question } from '../shared';
@@ -1696,7 +1697,7 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   // ---------- round 18: schools ----------
   (
     [['Period 1', '08:45', '10:00'], ['Period 2', '10:15', '11:30'], ['Lunch', '11:30', '12:30'], ['Period 3', '12:30', '13:45'], ['Period 4', '14:00', '15:15']] as const
-  ).forEach(([name, starts, ends], i) => db.run('INSERT INTO bell_periods (school_id, ord, name, starts, ends) VALUES (?, ?, ?, ?, ?)', [school, i, name, starts, ends]));
+  ).forEach(([name, starts, ends], i) => db.run('INSERT INTO bell_periods (school_id, ord, name, starts, ends, is_break) VALUES (?, ?, ?, ?, ?, ?)', [school, i, name, starts, ends, name === 'Lunch' ? 1 : 0]));
   const bookable = (kind: 'room' | 'equipment', name: string, details: string, quantity: number) => {
     const id = randomUUID();
     db.run('INSERT INTO bookables (id, school_id, kind, name, details, quantity) VALUES (?, ?, ?, ?, ?, ?)', [id, school, kind, name, details, quantity]);
@@ -1741,6 +1742,8 @@ export async function seedDemo(db: Db): Promise<{ teacher: string; students: str
   trained(teacher, ['teachaid-start', 'ai-basics', 'read-chats']);
   trained(okafor, ['ai-basics', 'support']);
   db.run('INSERT INTO training_lessons (id, school_id, title, body, minutes, created_at) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), school, 'Our field trip checklist', '1. Send the permission form two weeks ahead.\n2. Book the bus with the office.\n3. Carry the medical list and a first aid kit.\n4. Leave a class list at the front desk.', 5, iso(NOW - 30 * D)]);
+
+  seedSchool(db, { school, hash, now: NOW, rnd: rng(40417), dueAt });
 
   // Demo accounts have used the app for a term already, so they skip onboarding.
   db.run('UPDATE users SET onboarding = ?', [JSON.stringify({ welcomed: true, dismissed: true })]);

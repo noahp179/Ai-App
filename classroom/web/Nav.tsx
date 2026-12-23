@@ -1,7 +1,9 @@
 import { Component, useEffect, useState, type ReactNode } from 'react';
-import { ChevronDown, CircleUser, Menu, X, type LucideIcon } from 'lucide-react';
+import { ChevronDown, Menu, X, type LucideIcon } from 'lucide-react';
 import type { Me } from '../shared';
 import { api, setToken } from './api';
+import type { FeatureId } from '../features';
+import { useOn } from './useOn';
 import { HelpMenu, setMenuOpen, useMenuOpen } from './pages/Onboarding';
 
 export interface NavItem {
@@ -14,6 +16,8 @@ export interface NavItem {
   count?: number;
   tag?: string;
   tour?: string;
+  /** The feature this belongs to, when the school can turn it off. */
+  part?: FeatureId;
 }
 export interface NavGroup {
   id: string;
@@ -59,7 +63,9 @@ function NavLink({ item }: { item: NavItem }) {
  * The menu and page area every signed-in person sees. On a computer the menu is a column on the left. On a
  * phone it slides in from the Menu button, and the first four items sit in a bar along the bottom.
  */
-export function AppFrame({ me, role, avatar, groups, staff, bar, pageKey, children }: { me: Me; role: string; avatar?: string; groups: NavGroup[]; staff: boolean; bar?: ReactNode; pageKey: string; children: ReactNode }) {
+export function AppFrame({ me, role, avatar, groups: all, staff, bar, pageKey, children }: { me: Me; role: string; avatar?: string; groups: NavGroup[]; staff: boolean; bar?: ReactNode; pageKey: string; children: ReactNode }) {
+  const on = useOn();
+  const groups = all.map((g) => ({ ...g, items: g.items.filter((x) => on(x.part)) }));
   const open = useMenuOpen();
   const [folds, setFolds] = useState(readFolds);
   const fold = (id: string, closed: boolean) => {
@@ -123,7 +129,7 @@ export function AppFrame({ me, role, avatar, groups, staff, bar, pageKey, childr
         <HelpMenu staff={staff} />
         <div className="me">
           <a className="me-link" href="#/account" title="My account">
-            {avatar ? <span className="me-avatar">{avatar}</span> : <CircleUser size={26} aria-hidden />}
+            {avatar && <span className="me-avatar">{avatar}</span>}
             <span>
               <strong>{me.name}</strong>
               <span className="muted small">{role}</span>

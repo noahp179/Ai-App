@@ -48,12 +48,12 @@ export function fillSections(students: FillStudent[], sections: FillSection[], m
 
   if (mix === 'similar') {
     // The strongest fill the first section, and so on down. Each section takes an equal share, up to its limit.
-    const goal = Math.ceil((sections.reduce((t, s) => t + s.staying.length, 0) + students.length) / Math.max(1, sections.length));
-    // Unmarked students are spread afterwards, so leave each section some places for them.
-    const share = Math.max(1, goal - Math.round(unmarked.length / Math.max(1, sections.length)));
+    // Students with no marks are spread afterwards, on top of that share.
+    const share = Math.ceil((sections.reduce((t, s) => t + s.staying.length, 0) + marked.length) / Math.max(1, sections.length));
     for (const st of marked) {
       const can = open(st);
-      const s = can.find((x) => total.get(x.id)! < share) ?? (can.length ? smallest(can) : null);
+      // When every share is used up, the students still to place are the lowest, so they join the last section.
+      const s = can.find((x) => total.get(x.id)! < share) ?? can[can.length - 1];
       if (s) put(st, s);
       else miss(st);
     }
@@ -98,10 +98,11 @@ export function registerSchoolControl(ctx: AppCtx, timetable: Timetable) {
   });
 
   // ---------- how much AI help a class gets ----------
-  const postedWork = (classId: string) => Number(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM assignments WHERE class_id = ? AND status = 'published' AND kind != 'test' AND practice_for IS NULL AND (due_at IS NULL OR due_at > ?)", [classId, now()])!.n);
+  /** Open homework that was posted with another level. */
+  const otherLevel = (classId: string) => Number(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM assignments WHERE class_id = ? AND status = 'published' AND kind != 'test' AND practice_for IS NULL AND (due_at IS NULL OR due_at > ?) AND ai_mode != ?", [classId, now(), ctx.classAi(classId).level])!.n);
   /** Only the people who teach the class. An administrator recommends a level and can see the one in use. */
   const picksLevel = (u: UserRow, k: ClassRow) => k.teacher_id === u.id || ctx.markingClassIds(u).includes(k.id);
-  const levelView = (u: UserRow, k: ClassRow): ClassAiLevel & { openWork: number } => ({ ...ctx.classAi(k.id), canChange: picksLevel(u, k), openWork: postedWork(k.id) });
+  const levelView = (u: UserRow, k: ClassRow): ClassAiLevel & { openWork: number } => ({ ...ctx.classAi(k.id), canChange: picksLevel(u, k), openWork: otherLevel(k.id) });
   route('GET', '/classes/:id/ai-level', (c, [id]) => {
     const u = ctx.requireStaff(c);
     return levelView(u, ctx.teacherClass(u, id!));
@@ -152,7 +153,7 @@ export function registerSchoolControl(ctx: AppCtx, timetable: Timetable) {
       levels,
       noClass: students.filter((s) => !inAny.has(s.id)).length,
       everyone: students.length,
-      classes: db.all<{ id: string; name: string; subject: string; teacherName: string; students: number }>('SELECT k.id, k.name, k.subject, t.name AS teacherName, (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = k.id) AS students FROM classes k JOIN users t ON t.id = k.teacher_id WHERE k.school_id = ? ORDER BY k.subject, k.name', [u.school_id]),
+      classes: db.all<{ id: string; name: string; subject: string; grade: number | null; teacherName: string; students: number }>('SELECT k.id, k.name, k.subject, k.grade, t.name AS teacherName, (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = k.id) AS students FROM classes k JOIN users t ON t.id = k.teacher_id WHERE k.school_id = ? ORDER BY k.subject, k.name', [u.school_id]),
     };
   });
   route('POST', '/school/fill-classes', (c) => {
@@ -230,6 +231,7 @@ export function registerSchoolControl(ctx: AppCtx, timetable: Timetable) {
       }),
       left: [...left].map(([id, why]) => ({ id, name: nameById.get(id) ?? '', why: why === 'full' ? 'Every class is full.' : 'Has another class at the same time as every class with places left.' })),
       unmarked: toPlace.filter((id) => score(id) === null).length,
+      tied: targets.length > 1 ? toPlace.filter((id) => targets.length - clashOf(id).size === 1).length : 0,
     };
     return plan;
   });
@@ -296,7 +298,8 @@ export function registerSchoolControl(ctx: AppCtx, timetable: Timetable) {
     const seatMean = (list: typeof marks) => mean(perSeat(list).map((x) => x.average));
 
     const monday = addDays(today, 1 - ctx.weekdayOf(today));
-    const weeks = Array.from({ length: 10 }, (_, i) => addDays(monday, (i - 9) * 7))
+    // Only finished weeks: one test handed back on a Monday would look like the whole week.
+    const weeks = Array.from({ length: 10 }, (_, i) => addDays(monday, (i - 10) * 7))
       .filter((w) => addDays(w, 6) >= since)
       .map((week) => {
         const end = addDays(week, 6);

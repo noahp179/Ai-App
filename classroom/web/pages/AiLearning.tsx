@@ -1,7 +1,8 @@
 // Round 15, AI and learning: materials the tutor quotes, the school's AI library, tutor characters, debates and
 // role-plays, worked examples that fade out, reading levels, and revise and resubmit.
 import { useEffect, useRef, useState } from 'react';
-import type { ReadingLevel, ReadingVersions, ResubmitPolicy, Scenario, ShowMeView, SourceFile, SourceKind, StudentAssignment, TutorCharacter, WorkVersion } from '../../shared';
+import type { AiMode, ClassAiLevel, ReadingLevel, ReadingVersions, ResubmitPolicy, Scenario, ShowMeView, SourceFile, SourceKind, StudentAssignment, TutorCharacter, WorkVersion } from '../../shared';
+import { AI_MODE_LABELS } from '../../shared';
 import { api, fmtDate, go, useLoad, noStop } from '../api';
 import { Badge, Empty, Err, Field, Loading, Md, PhoneFold, pct, sure, useAction } from '../ui';
 import { TutorPanel } from './Chat';
@@ -220,9 +221,72 @@ export function SourcePage({ id, page }: { id: string; page: number }) {
 }
 
 // ---------- teacher: the class's "AI tutor" tab ----------
+type AiLevelView = ClassAiLevel & { openWork: number };
+
+/** The teacher picks how much AI this class gets. Until they do, the class follows what the school recommends. */
+function AiLevelCard({ classId }: { classId: string }) {
+  const { data, setData, error } = useLoad<AiLevelView>(`/classes/${classId}/ai-level`);
+  const [picked, setPicked] = useState(false);
+  const a = useAction();
+  if (!data) return <Loading error={error} />;
+  const save = (level: AiMode, openWork = false) =>
+    a.run(async () => {
+      setData({ ...data, level });
+      // Picking the recommended level means following it, so it moves if the school changes its mind.
+      const r = await api<AiLevelView>('PUT', `/classes/${classId}/ai-level`, { level: level === data.recommended ? null : level, openWork }).catch((e: unknown) => {
+        setData(data);
+        throw e;
+      });
+      setData(r);
+      setPicked(!openWork);
+    });
+  return (
+    <section className="card">
+      <h3>AI in this class</h3>
+      <p className="muted small">
+        {!data.canChange
+          ? 'The teacher of this class chooses this.'
+          : data.own
+            ? 'You chose this level for your class. New homework starts with it.'
+            : 'This class follows your school’s recommendation. Pick another level to choose for yourself.'}
+      </p>
+      <div className="mode-pick" role="radiogroup" aria-label="AI level for this class">
+        {(['off', 'hints', 'tutor', 'open'] as AiMode[]).map((m) => (
+          <label key={m} className={data.level === m ? 'mode-opt tall active' : 'mode-opt tall'}>
+            <input type="radio" name="ai-level" checked={data.level === m} disabled={a.busy || !data.canChange} onChange={() => save(m)} />
+            <span>
+              <strong>{AI_MODE_LABELS[m]}</strong>
+              {data.recommended === m && <Badge tone="info">School recommends</Badge>}
+              <span className="muted small block">{CLASS_MODE_HELP[m]}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {picked && data.openWork > 0 && (
+        <p className="notice row between wrap">
+          <span>
+            {data.openWork} {data.openWork === 1 ? 'assignment that is still open keeps its' : 'assignments that are still open keep their'} old level.
+          </span>
+          <button disabled={a.busy} onClick={() => save(data.level, true)}>
+            Change {data.openWork === 1 ? 'it' : 'them'} too
+          </button>
+        </p>
+      )}
+      <Err msg={a.error} />
+    </section>
+  );
+}
+const CLASS_MODE_HELP: Record<AiMode, string> = {
+  off: 'Students can’t use the AI tutor on homework.',
+  hints: 'Asks guiding questions and gives one small hint at a time.',
+  tutor: 'Explains ideas with similar examples, never the assigned questions.',
+  open: 'Students can use AI freely. You still see every message.',
+};
+
 export function ClassTutorTab({ classId }: { classId: string }) {
   return (
     <div className="stack">
+      <AiLevelCard classId={classId} />
       <TutorStyleCard classId={classId} />
       <ClassSourcesCard classId={classId} canEdit />
       <PhoneFold title="Tutor characters">

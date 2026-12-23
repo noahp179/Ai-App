@@ -70,9 +70,9 @@ export function ParentShell({ me }: { me: Me }) {
       tour: 'forms',
       items: [
         { href: '#/absences', label: 'Report an absence', icon: CalendarX2, active: at('absences') },
-        { href: '#/forms', label: 'Forms and fees', icon: FileSignature, active: at('forms', 'pay') },
-        { href: '#/interviews', label: 'Book an interview', icon: Users, active: at('interviews') },
-        { href: '#/lunch-bus', label: 'Lunch and bus', icon: Bus, active: at('lunch-bus') },
+        { href: '#/forms', label: 'Forms and fees', icon: FileSignature, active: at('forms', 'pay'), part: 'forms' },
+        { href: '#/interviews', label: 'Book an interview', icon: Users, active: at('interviews'), part: 'interviews' },
+        { href: '#/lunch-bus', label: 'Lunch and bus', icon: Bus, active: at('lunch-bus'), part: 'lunchBus' },
       ],
     },
     {
@@ -80,8 +80,8 @@ export function ParentShell({ me }: { me: Me }) {
       label: 'More',
       folded: true,
       items: [
-        { href: '#/events', label: 'Events', icon: Ticket, active: at('events') },
-        { href: '#/surveys', label: 'Surveys', icon: Vote, active: at('surveys') },
+        { href: '#/events', label: 'Events', icon: Ticket, active: at('events'), part: 'events' },
+        { href: '#/surveys', label: 'Surveys', icon: Vote, active: at('surveys'), part: 'surveys' },
         { href: '#/alerts', label: 'What to tell me about', icon: BellRing, active: at('alerts') },
         { href: '#/ai-policy', label: 'AI rules', icon: ShieldCheck, active: at('ai-policy') },
       ],
@@ -310,10 +310,12 @@ function DigestPage({ studentId, name }: { studentId: string; name: string }) {
         <div className="card email-preview" dir={data.language === 'ar' || data.language === 'ur' ? 'rtl' : undefined}>
           <div className="email-head">
             <div>
-              <span className="muted small">From</span> TeachAID
+              <span className="muted small">From</span>
+              <span>TeachAID</span>
             </div>
             <div>
-              <span className="muted small">Subject</span> <strong>{data.subject}</strong>
+              <span className="muted small">Subject</span>
+              <strong>{data.subject}</strong>
             </div>
           </div>
           <p className="lead">{data.headline}</p>

@@ -1,8 +1,8 @@
 // The office's list of everyone at the school. Only school admins can open it.
 import { Fragment, useEffect, useState } from 'react';
 import type { SchoolPerson } from '../../shared';
-import { api, go, useLoad } from '../api';
-import { Badge, Empty, Err, Field, Loading, Table, sure, useAction } from '../ui';
+import { api, useLoad } from '../api';
+import { Empty, Err, Field, Loading, Table, sure, useAction } from '../ui';
 import { ResetPassword } from './Account';
 
 const KINDS = [
@@ -11,26 +11,6 @@ const KINDS = [
   { id: 'parents', label: 'Parents' },
 ] as const;
 type Kind = (typeof KINDS)[number]['id'];
-
-/** The search box on the administrator's home page. It opens the people list with the search filled in. */
-export function FindStudent() {
-  const [q, setQ] = useState('');
-  return (
-    <form
-      className="row find-person"
-      role="search"
-      onSubmit={(e) => {
-        e.preventDefault();
-        go(`school/people/${encodeURIComponent(q.trim())}`);
-      }}
-    >
-      <input type="search" aria-label="Find a student" placeholder="Find a student by name or email" value={q} onChange={(e) => setQ(e.target.value)} />
-      <button type="submit" className="primary">
-        Find
-      </button>
-    </form>
-  );
-}
 
 export function PeopleTab({ find }: { find?: string }) {
   const [kind, setKind] = useState<Kind>('students');
@@ -77,7 +57,7 @@ export function PeopleTab({ find }: { find?: string }) {
                 <th>Email</th>
                 {kind === 'staff' && <th>Role</th>}
                 <th>{kind === 'staff' ? 'Teaches' : kind === 'parents' ? 'Children' : 'Classes'}</th>
-                <th>
+                <th data-label="">
                   <span className="sr-only">Manage</span>
                 </th>
               </tr>
@@ -101,7 +81,7 @@ export function PeopleTab({ find }: { find?: string }) {
                             </span>
                           ))}
                     </td>
-                    <td>
+                    <td className="main">
                       {p.me ? (
                         <span className="muted">You</span>
                       ) : (

@@ -274,7 +274,7 @@ export function registerSchoolLife(ctx: AppCtx, { bells, allSlots }: Timetable) 
   route('GET', '/bookings', (c) => {
     const u = ctx.requireStaff(c);
     const day = isDate(c.url.searchParams.get('date')) ? c.url.searchParams.get('date')! : ctx.todayOf(u.id);
-    const periods = bells(u.school_id).filter((b) => !b.isBreak);
+    const periods = bells(u.school_id);
     const slots = allSlots(u.school_id);
     return {
       day,
@@ -293,7 +293,7 @@ export function registerSchoolLife(ctx: AppCtx, { bells, allSlots }: Timetable) 
     const u = ctx.requireStaff(c);
     const it = db.get<Item>('SELECT * FROM bookables WHERE id = ? AND school_id = ?', [str(c.body, 'itemId', { max: 64 }), u.school_id]);
     if (!it) throw new HttpError(404, 'That is no longer on the list.');
-    const span = bells(u.school_id).filter((b) => !b.isBreak)[Number(c.body.period)];
+    const span = bells(u.school_id)[Number(c.body.period)];
     if (!span) throw new HttpError(400, 'Pick a period.');
     if (!isDate(c.body.date) || c.body.date < ctx.todayOf(u.id)) throw new HttpError(400, 'Pick a day that is still to come.');
     const quantity = Math.round(num(c.body, 'quantity', 1, 1, it.quantity)!);

@@ -1,5 +1,6 @@
 import { ChallengesCard } from './Growth';
 import { LearnTab, ReadingNotes, ReviseCard, VersionsCard } from './AiLearning';
+import { useOn } from '../useOn';
 import { AskForPass } from './LiveClass';
 import { LateMark, LateNote } from './TeacherTime';
 import { useEffect, useRef, useState } from 'react';
@@ -20,6 +21,7 @@ import { ProjectsTab } from './Together';
 
 export function StudentClassPage({ classId, tab }: { classId: string; tab: string }) {
   const k = useLoad<{ name: string; subject: string; teacherName: string }>(`/classes/${classId}`);
+  const on = useOn();
   return (
     <div className="page">
       <div className="page-head">
@@ -28,7 +30,7 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
           <div className="muted">{[k.data?.subject, k.data?.teacherName].filter(Boolean).join(' · ')}</div>
           <Err msg={k.error} />
         </div>
-        <AskForPass classId={classId} />
+        {on('passes') && <AskForPass classId={classId} />}
       </div>
       <Tabs
         active={tab}
@@ -38,7 +40,7 @@ export function StudentClassPage({ classId, tab }: { classId: string; tab: strin
           { id: 'learn', label: 'Learn' },
           { id: 'skills', label: 'My skills' },
           { id: 'projects', label: 'Group projects' },
-          { id: 'groups', label: 'Study groups' },
+          ...(on('studyGroups') ? [{ id: 'groups', label: 'Study groups' }] : []),
           { id: 'stream', label: 'Posts' },
         ]}
       />

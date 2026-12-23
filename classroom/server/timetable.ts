@@ -21,6 +21,7 @@ export interface FillClass {
   mask: number;
   room: string;
   students: string[];
+  grade?: number | null;
 }
 export interface Placed {
   classId: string;
@@ -48,6 +49,8 @@ export function fillTimetable(input: FillInput): { placed: Placed[]; short: { cl
   const load = new Map<string, number>();
   const add = (key: string) => load.set(key, (load.get(key) ?? 0) + 1);
   for (const k of classes) for (const who of [k.teacherId, ...k.students]) add(who);
+  const inGrade = new Map<number, Set<string>>();
+  for (const k of classes) if (typeof k.grade === 'number') inGrade.set(k.grade, new Set([...(inGrade.get(k.grade) ?? []), ...k.students]));
   // The classes that are hardest to place go first: those with the busiest people in them.
   const hard = (k: FillClass) => Math.max(load.get(k.teacherId) ?? 0, ...k.students.map((s) => load.get(s) ?? 0)) * 100 + k.students.length;
   const order = classes.map((k) => ({ k, h: hard(k) })).sort((a, b) => b.h - a.h);
@@ -65,6 +68,11 @@ export function fillTimetable(input: FillInput): { placed: Placed[]; short: { cl
     };
     const used = new Map<string, Placed[]>();
     const filled = new Array<number>(days.length * periods).fill(0);
+    // A class with nobody in it yet goes where most of its grade is free, so there is someone to fill it with.
+    const away = (k: FillClass, at: number) => {
+      const grade = k.students.length || typeof k.grade !== 'number' ? undefined : inGrade.get(k.grade);
+      return grade?.size ? [...grade].filter((s) => (busy.get(`s:${s}`)?.[at] ?? 0) & k.mask).length / grade.size : 0;
+    };
     for (const p of kept) {
       const k = byId.get(p.classId);
       if (!k || !days.includes(p.day)) continue;
@@ -83,6 +91,8 @@ export function fillTimetable(input: FillInput): { placed: Placed[]; short: { cl
         const rows = whoIn(k).map((w) => busy.get(w)).filter((x) => x !== undefined);
         let pick: { day: number; period: number } | null = null;
         let low = Infinity;
+        // The first meeting goes to a time of day these people have free most days, so the class can keep it all week.
+        const taken = mine.length ? [] : Array.from({ length: periods }, (_, period) => days.filter((day) => rows.some((r) => (r[cell(day, period)]! & k.mask) !== 0)).length / days.length);
         for (const day of days)
           for (let period = 0; period < periods; period++) {
             const at = cell(day, period);
@@ -90,8 +100,11 @@ export function fillTimetable(input: FillInput): { placed: Placed[]; short: { cl
             const today = mine.filter((m) => m.day === day);
             // One meeting a day where that is possible, spread through the week, at the same time of day.
             const near = Math.min(3, ...mine.filter((m) => m.day !== day).map((m) => Math.abs(days.indexOf(m.day) - days.indexOf(day))));
-            const score = today.length * 50 + (mine.length && !mine.some((m) => m.period === period) ? 4 : 0) - near + filled[at]! * 0.6 + rnd() * 0.5;
-            if (score < low) ((low = score), (pick = { day, period }));
+            const score = today.length * 50 + (mine.length && !mine.some((m) => m.period === period) ? 4 : 0) - near + filled[at]! * 0.6 + away(k, at) * 30 + (taken[period] ?? 0) * 6 + rnd() * 0.5;
+            if (score < low) {
+              low = score;
+              pick = { day, period };
+            }
           }
         if (!pick) continue;
         const p = { classId: k.id, ...pick };
@@ -179,7 +192,7 @@ export function registerTimetable(ctx: AppCtx) {
     const terms = termsOf(schoolId);
     const inClass = new Map<string, string[]>();
     for (const e of db.all<{ class_id: string; student_id: string }>('SELECT e.class_id, e.student_id FROM enrollments e JOIN classes k ON k.id = e.class_id WHERE k.school_id = ?', [schoolId])) inClass.set(e.class_id, [...(inClass.get(e.class_id) ?? []), e.student_id]);
-    return classesOf(schoolId).map((k) => ({ id: k.id, name: k.name, teacherId: k.teacherId, mask: maskOf(terms, k.termId), room: slots.find((s) => s.classId === k.id && s.room)?.room ?? '', students: inClass.get(k.id) ?? [] }));
+    return classesOf(schoolId).map((k) => ({ id: k.id, name: k.name, teacherId: k.teacherId, mask: maskOf(terms, k.termId), room: slots.find((s) => s.classId === k.id && s.room)?.room ?? '', students: inClass.get(k.id) ?? [], grade: k.grade }));
   };
   /** How often each class can meet and still leave the busiest student and teacher without a clash. */
   const suggest = (classes: FillClass[], cells: number, days: number) => {

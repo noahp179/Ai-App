@@ -20,7 +20,7 @@ export function MarksTab({ classId }: { classId: string }) {
   const a = useAction();
   useEffect(() => setOver(Object.fromEntries((data?.students ?? []).map((s) => [s.id, s.override === null ? '' : String(s.override)]))), [data]);
   if (!data) return <Loading error={error} />;
-  if (!data.term) return <Empty>Your school admin hasn't set up terms yet. They can add them under School, then Settings.</Empty>;
+  if (!data.term) return <Empty>Your school admin hasn't set up terms yet. They can add them under Manage school, then Timetable.</Empty>;
   const t = data.term;
   const saveOverride = (sid: string) =>
     a.run(async () => {
@@ -627,24 +627,16 @@ export function RubricGrader({
   );
 }
 
-/** School grade scale and terms, for the admin's settings. */
+/** How marks are shown across the school, for the administrator's settings. The parts of the year are set with the timetable. */
 export function MarksSettings() {
   const { data, error, reload } = useLoad<{ scale: GradeScale; scales: Record<GradeScale, string>; terms: Term[] }>('/school/marks');
-  const [scale, setScale] = useState<GradeScale>('percent');
-  const [terms, setTerms] = useState<(Term | Omit<Term, 'id'>)[]>([]);
-  const [saved, setSaved] = useState(false);
   const a = useAction();
-  useEffect(() => {
-    if (!data) return;
-    setScale(data.scale);
-    setTerms(data.terms);
-  }, [data]);
   if (!data) return <Loading error={error} />;
   return (
     <div className="card narrow">
-      <h3>Marks and terms</h3>
+      <h3>Marks</h3>
       <Field label="Show marks as" hint="Used on term marks and report cards. Assignment marks stay as percentages.">
-        <select value={scale} onChange={(e) => setScale(e.target.value as GradeScale)}>
+        <select value={data.scale} disabled={a.busy} onChange={(e) => void a.run(async () => (await api('PUT', '/school/marks', { scale: e.target.value }), reload()))}>
           {(Object.keys(data.scales) as GradeScale[]).map((s) => (
             <option key={s} value={s}>
               {data.scales[s]}
@@ -652,37 +644,10 @@ export function MarksSettings() {
           ))}
         </select>
       </Field>
-      <h4>Terms</h4>
-      {terms.map((t, i) => (
-        <div key={i} className="row term-row">
-          <input aria-label="Term name" value={t.name} placeholder="Semester 1" onChange={(e) => setTerms(terms.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
-          <input type="date" aria-label={`First day of ${t.name || "term"}`} value={t.startsOn} onChange={(e) => setTerms(terms.map((x, j) => (j === i ? { ...x, startsOn: e.target.value } : x)))} />
-          <input type="date" aria-label={`Last day of ${t.name || "term"}`} value={t.endsOn} onChange={(e) => setTerms(terms.map((x, j) => (j === i ? { ...x, endsOn: e.target.value } : x)))} />
-          <button className="link danger" onClick={() => setTerms(terms.filter((_, j) => j !== i))}>
-            Remove
-          </button>
-        </div>
-      ))}
-      <button className="link" onClick={() => setTerms([...terms, { name: '', startsOn: '', endsOn: '' }])}>
-        Add term
-      </button>
       <Err msg={a.error} />
-      <div className="row">
-        <button
-          className="primary"
-          disabled={a.busy}
-          onClick={() =>
-            a.run(async () => {
-              await api('PUT', '/school/marks', { scale, terms });
-              setSaved(true);
-              reload();
-            })
-          }
-        >
-          Save marks and terms
-        </button>
-        {saved && <span className="ok small">Saved.</span>}
-      </div>
+      <p className="small">
+        <span className="muted">Terms: {data.terms.map((t) => t.name).join(', ') || 'none yet'}.</span> <a href="#/school/timetable">Change the school year</a>
+      </p>
     </div>
   );
 }

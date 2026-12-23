@@ -42,7 +42,7 @@ function Trend({ rows }: { rows: Profile['rows'] }) {
     );
   const W = 420;
   const H = 120;
-  const x = (i: number) => 20 + (i * (W - 40)) / (pts.length - 1);
+  const x = (i: number) => 36 + (i * (W - 56)) / (pts.length - 1);
   const lo = Math.max(0, Math.floor((Math.min(...pts.map((q) => q.p)) - 10) / 10) * 10);
   const y = (p: number) => 10 + ((100 - Math.max(lo, Math.min(100, p))) * (H - 20)) / (100 - lo);
   const n = pts.length;
@@ -62,7 +62,7 @@ function Trend({ rows }: { rows: Profile['rows'] }) {
       <svg viewBox={`0 0 ${W} ${H}`} className="trend" role="img" aria-label={`Grades trend: ${verdict.t}`}>
         {[25, 50, 75, 100].filter((g) => g > lo).map((g) => (
           <g key={g}>
-            <line x1={20} x2={W - 20} y1={y(g)} y2={y(g)} className="grid-line" />
+            <line x1={36} x2={W - 8} y1={y(g)} y2={y(g)} className="grid-line" />
             <text x={0} y={y(g) + 4} className="axis">
               {g}
             </text>
@@ -154,7 +154,7 @@ export function StudentProfilePage({ classId, studentId }: { classId: string; st
         <div className="card stat">
           <div className="muted small">Average</div>
           <div className="mid-num">
-            <Badge tone={tone(s.average)}>{pct(s.average)}</Badge>
+            {pct(s.average)}
           </div>
         </div>
         <div className="card stat">

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AI_MODE_HELP, AI_MODE_LABELS, type AiMode, type Assignment, type Question, type QuestionType, type ResubmitPolicy, type StudentTool } from '../../shared';
+import { AI_MODE_HELP, AI_MODE_LABELS, type AiMode, type Assignment, type ClassAiLevel, type Question, type QuestionType, type ResubmitPolicy, type StudentTool } from '../../shared';
 import { api, go, useLoad } from '../api';
 import { Restored, useKeptForm } from '../keep';
 import { Err, Field, Loading, sure, useAction } from '../ui';
@@ -73,14 +73,16 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
     setQuestions(x.questions.length ? x.questions : [blank()]);
     setReady(true);
   }, [existing.data]);
-  // New assignments start from the school's AI policy.
+  // New assignments start from the school's recommended AI settings.
   const policy = useLoad<{ policy: { mode: AiMode; maxMessages: number; aiWeight: number; blockedTopics: string[]; tools: StudentTool[]; showThinking: boolean; oralCheck: boolean } }>(assignmentId ? null : '/school/ai-policy');
+  // The level comes from the class: its teacher's choice, or the school's recommendation.
+  const level = useLoad<ClassAiLevel>(!assignmentId && classId ? `/classes/${classId}/ai-level` : null);
   useEffect(() => {
     const p = policy.data?.policy;
-    if (!p || assignmentId) return;
+    if (!p || assignmentId || (classId && !level.data && !level.error)) return;
     setF((cur) => ({
       ...cur,
-      aiMode: cur.kind === 'test' ? 'off' : p.mode,
+      aiMode: cur.kind === 'test' ? 'off' : (level.data?.level ?? p.mode),
       aiMaxMessages: p.maxMessages,
       aiWeight: p.aiWeight,
       aiBlockedTopics: p.blockedTopics.join(', '),
@@ -89,7 +91,7 @@ export function AssignmentEditor({ assignmentId, classId, initialCodes }: { assi
       oralCheck: p.oralCheck,
     }));
     setReady(true);
-  }, [policy.data, assignmentId]);
+  }, [policy.data, assignmentId, classId, level.data, level.error]);
   const cls = classId ?? existing.data?.classId;
   const cur = useLoad<{ curriculum: CurriculumView | null }>(cls ? `/classes/${cls}/curriculum` : null, [cls]);
   const exps = cur.data?.curriculum?.expectations ?? [];

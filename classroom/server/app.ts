@@ -4307,7 +4307,7 @@ export function createClassroomServer(opts: ClassroomOptions) {
     return {
       date,
       closed: schoolDates.closedOn(u.school_id, date)?.name ?? '',
-      classes: classes.filter((k) => meets(k.id)).map((k) => {
+      classes: classes.filter((k) => meets(k.id) && db.get('SELECT 1 FROM enrollments WHERE class_id = ?', [k.id])).map((k) => {
         const rows = db.all<{ name: string; status: string; note: string; student_id: string }>('SELECT u.name, a.status, a.note, a.student_id FROM attendance a JOIN users u ON u.id = a.student_id WHERE a.class_id = ? AND a.date = ? ORDER BY u.name', [k.id, date]);
         return { id: k.id, name: k.name, teacherName: k.teacher_name, taken: rows.length > 0, absent: rows.filter((r) => r.status === 'absent').map((r) => ({ id: r.student_id, name: r.name, note: r.note })), late: rows.filter((r) => r.status === 'late').map((r) => r.name) };
       }),

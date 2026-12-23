@@ -202,6 +202,19 @@ describe('timetables that are not a plain week', () => {
       }
     }
   });
+
+  it('gives a class with nobody in it yet a time when students in its grade are free', () => {
+    const half = (from: number) => Array.from({ length: 26 }, (_, i) => `s${from + i}`);
+    const made = (id: string, students: string[], teacherId = id): FillClass => ({ id, name: id, teacherId, mask: -1, room: '', students, grade: 9 });
+    const days = [1, 2, 3, 4, 5];
+    const at = (classId: string, period: number) => days.map((day) => ({ classId, day, period }));
+    const classes = [made('eA', half(0)), made('mA', half(0)), made('sA', half(0)), made('eB', half(26)), made('mB', half(26)), made('sB', half(26)), made('gA', [], 'geo'), made('gB', [], 'geo')];
+    const kept = [...at('eA', 0), ...at('mA', 1), ...at('sA', 2), ...at('mB', 1), ...at('sB', 2), ...at('eB', 3)];
+    const out = fillTimetable({ classes, days, periods: 4, meets: 5, kept, had: new Map(classes.slice(0, 6).map((c) => [c.id, 5])), rnd: rng(3) });
+    expect(out.short).toEqual([]);
+    const when = (id: string) => [...new Set(out.placed.filter((p) => p.classId === id).map((p) => p.period))];
+    expect([when('gA'), when('gB')].sort()).toEqual([[0], [3]]);
+  });
 });
 
 describe('filling classes', () => {
@@ -214,6 +227,16 @@ describe('filling classes', () => {
   };
   const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 
+  it('never drops the lowest student into the strongest class, whatever the numbers', () => {
+    // 51 with marks and one without used to leave the last student over, who then joined the first class.
+    const odd: FillStudent[] = [...Array.from({ length: 51 }, (_, i) => ({ id: `m${i}`, score: 95 - i, blocked: new Set<string>() })), { id: 'new', score: null, blocked: new Set<string>() }];
+    const { placed } = fillSections(odd, sections(2, 30), 'similar', rng(8));
+    const inFirst = odd.filter((s) => s.score !== null && placed.get(s.id) === placed.get('m0')).map((s) => s.score!);
+    const inSecond = odd.filter((s) => s.score !== null && placed.get(s.id) !== placed.get('m0')).map((s) => s.score!);
+    expect(Math.min(...inFirst)).toBeGreaterThan(Math.max(...inSecond));
+    expect(Math.abs(inFirst.length - inSecond.length)).toBeLessThanOrEqual(1);
+    expect(placed.size).toBe(52);
+  });
   it('keeps similar levels together, strongest first', () => {
     const all = students(40);
     const out = byClass(fillSections(all, sections(2), 'similar', rng(3)).placed, all);
