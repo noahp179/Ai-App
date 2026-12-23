@@ -1503,7 +1503,6 @@ body:has(.badge-toast) .toast:not(.badge-toast) { display: none; }
 .demo-strip select { width: auto; height: 34px; padding: 0 var(--space-2); font-weight: 600; }
 .demo-strip button { height: 34px; padding: 0 var(--space-3); font-size: var(--text-sm); }
 .demo-buttons { display: flex; gap: var(--space-2); }
-.demo-narrow { display: none; }
 .ob-modal.demo-box { width: min(520px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; padding: var(--space-5); }
 .demo-box-head { align-items: center; margin-bottom: var(--space-2); }
 .demo-box-head h2 { margin: 0; font-size: var(--text-xl); }
@@ -1524,11 +1523,12 @@ body:has(.badge-toast) .toast:not(.badge-toast) { display: none; }
 .demo-who button { display: grid; justify-content: start; justify-items: start; gap: var(--space-1); height: auto; padding: var(--space-4) var(--space-4); text-align: left; white-space: normal; line-height: 1.35; }
 .demo-who strong { font-size: var(--text-md); }
 @media (max-width: 760px) {
-  .demo-strip { padding: var(--space-2) var(--space-3); gap: var(--space-2); }
+  .demo-strip { flex-wrap: wrap; padding: var(--space-2) var(--space-4); gap: var(--space-2); }
+  .demo-strip label { flex: 1 1 0; min-width: 0; }
+  .demo-strip [role='alert'] { order: 1; flex-basis: 100%; }
   .demo-wide, .demo-strip button svg { display: none; }
-  .demo-narrow { display: inline; }
-  .demo-strip button { padding: 0 var(--space-2); }
-  .demo-strip select { padding: 0 var(--space-1); }
+  .demo-strip button { height: 44px; padding: 0 var(--space-2); }
+  .demo-strip select { width: 100%; min-width: 0; height: 44px; padding: 0 var(--space-2); }
   .demo-buttons { gap: var(--space-2); }
 }
 @media print { .demo-strip { display: none; } }
@@ -1739,6 +1739,8 @@ main :is(p, .hint) { max-width: 76ch; }
 }
 .split-back, .report-open, .phone-only { display: none; }
 .crumbs + h1 { margin-top: var(--space-2); }
+:is(.row, .crumbs):has(> .row.nowrap:last-child) > :first-child { flex: 1 1 0; min-width: 0; }
+:is(.row, .crumbs) > .row.nowrap:last-child { flex: none; }
 .att, button.pick { white-space: normal; height: auto; min-height: var(--control); line-height: 1.35; text-align: left; }
 .att > * { max-width: 100%; }
 .day-table .seg { display: grid; grid-template-columns: repeat(5, 1fr); margin: var(--space-3) 0; }

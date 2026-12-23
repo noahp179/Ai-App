@@ -251,7 +251,6 @@ export function DemoStrip({ me }: { me: Me }) {
       <div className="demo-strip" role="region" aria-label="Demo">
         <label>
           <span className="demo-wide">Demo school. You are the</span>
-          <span className="demo-narrow">You are</span>
           <select aria-label="Who you are in the demo" value={who} disabled={a.busy} onChange={(e) => void change(e.target.value)}>
             {DEMO_PEOPLE.map((p) => (
               <option key={p.who} value={p.who}>
@@ -301,7 +300,7 @@ export function DemoWelcome({ onAuthed, onSignIn }: { onAuthed: (token: string, 
               })
             }
           >
-            <strong>I’m a {p.label.toLowerCase()}</strong>
+            <strong>I’m {p.who === 'admin' ? 'an' : 'a'} {p.label.toLowerCase()}</strong>
             <span className="muted">{WHAT[p.who]}</span>
           </button>
         ))}

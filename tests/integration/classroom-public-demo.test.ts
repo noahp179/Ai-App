@@ -159,6 +159,14 @@ describe('public demo', () => {
     await expect(v.call('PUT', '/school/payments', { provider: 'stripe', key: 'sk_x' })).rejects.toMatchObject({ status: 403 });
   });
 
+  it('lets a visitor switch from the parent to anyone else', async () => {
+    const v = await new Visitor().as('parent');
+    for (const who of ['ava', 'teacher', 'admin'] as const) {
+      await v.as('parent');
+      await expect(v.as(who)).resolves.toBeTruthy();
+    }
+  });
+
   it('points each person at something real to try', async () => {
     const v = new Visitor();
     expect((await (await v.as('teacher')).call<{ flagged: string }>('GET', '/demo/guide')).flagged).toMatch(/^class\/.+\/live\/.+/);
